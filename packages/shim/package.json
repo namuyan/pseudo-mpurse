@@ -1,0 +1,19 @@
+{
+  "name": "@pseudo-mpurse/shim",
+  "version": "0.0.0",
+  "private": true,
+  "description": "サイトが読み込む pseudo-mpurse.js（単一の IIFE）",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@pseudo-mpurse/core": "0.0.0",
+    "@pseudo-mpurse/protocol": "0.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "@pseudo-mpurse/wallet",
+  "version": "0.0.0",
+  "private": true,
+  "description": "ウォレット本体（PWA）",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@pseudo-mpurse/core": "0.0.0",
+    "@pseudo-mpurse/protocol": "0.0.0",
+    "preact": "^10.26.0"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.0",
+    "vite": "^7.0.0"
+  }
+}

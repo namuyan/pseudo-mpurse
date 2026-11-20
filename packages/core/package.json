@@ -1,0 +1,18 @@
+{
+  "name": "@pseudo-mpurse/core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "鍵・導出・署名・取引のパーサ・MP/DAM のデコーダ・転送バンドル（DOM にも Node にも依存しない）",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "node --test \"test/**/*.test.ts\""
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0"
+  }
+}

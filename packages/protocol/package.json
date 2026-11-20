@@ -1,0 +1,14 @@
+{
+  "name": "@pseudo-mpurse/protocol",
+  "version": "0.0.0",
+  "private": true,
+  "description": "シムとウォレットの間でやり取りするメッセージの型（両方から import する）",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}
