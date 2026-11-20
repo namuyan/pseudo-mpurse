@@ -1,0 +1,25 @@
+{
+  "name": "pseudo-mpurse",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Mpurse 互換の Web ウォレット（PWA）と、サイトに読み込むシム pseudo-mpurse.js",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "workspaces": [
+    "packages/core",
+    "packages/protocol",
+    "packages/shim",
+    "packages/wallet"
+  ],
+  "scripts": {
+    "build": "npm run build -w @pseudo-mpurse/shim -w @pseudo-mpurse/wallet",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present"
+  },
+  "devDependencies": {
+    "typescript": "6.0.2"
+  }
+}

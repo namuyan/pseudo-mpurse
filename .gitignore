@@ -1,0 +1,24 @@
+# 依存とビルド成果物
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.vite/
+.vercel/
+
+# 環境ごとの設定・秘密情報
+.env
+.env.*
+*.local
+
+# 非公開の設計書・手順書（このリポジトリには置かない）
+impl/
+PROCEDURE.md
+HANDOFF*.md
+
+# OS・エディタ
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
