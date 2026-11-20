@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { electrum1Seed, electrum1WordsFromSeed, isValidElectrum1, bytesToHex } from '../src/index.ts';
+import { bytesToHex } from '@noble/hashes/utils.js';
+import { electrum1Seed, electrum1WordsFromSeed, isValidElectrum1 } from '../src/index.ts';
 import { ELECTRUM1_WORDS } from '../src/electrum1-words.ts';
 import { vectors, reference, referenceWordList } from './_vectors.ts';
 

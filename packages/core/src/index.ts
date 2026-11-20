@@ -5,7 +5,6 @@
 //
 // 鍵まわりは、参照実装（Mpurse）のテストベクタに全件一致することをリリースの条件にする。
 
-export { bytesToHex, hexToBytes, concatBytes, equalBytes } from './bytes.ts';
 export {
   MAINNET,
   TESTNET,
@@ -20,18 +19,8 @@ export { electrum1Seed, electrum1WordsFromSeed, isValidElectrum1, splitElectrum1
 export { checkPassword, PASSWORD_MIN_LENGTH } from './password.ts';
 export type { PasswordCheck, PasswordProblem } from './password.ts';
 export {
-  base64urlEncode,
-  base64urlDecode,
-  crc32,
-  crc32Hex,
-  crockfordEncode,
-  crockfordDecode,
-  randomBytes,
-} from './encoding.ts';
-export {
   TRANSFER_PASSWORD_BYTES,
   formatTransferPassword,
   generateTransferPassword,
-  normalizeTransferPassword,
   parseTransferPassword,
 } from './transfer-password.ts';

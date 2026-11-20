@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  generateTransferPassword, formatTransferPassword, normalizeTransferPassword, parseTransferPassword,
+  generateTransferPassword, formatTransferPassword, parseTransferPassword,
   TRANSFER_PASSWORD_BYTES,
 } from '../src/index.ts';
 
@@ -21,7 +21,6 @@ test('正規化: 小文字、ハイフンなし、空白あり、I/L/O の読み
   assert.deepEqual(parseTransferPassword(text.toLowerCase()), bytes);
   assert.deepEqual(parseTransferPassword(text.replaceAll('-', '')), bytes);
   assert.deepEqual(parseTransferPassword(` ${text.replaceAll('-', ' ')}\n`), bytes);
-  assert.equal(normalizeTransferPassword('o-0 i-1 l-L'), '00111' + '1');
   const zeros = formatTransferPassword(new Uint8Array(20));
   assert.deepEqual(parseTransferPassword(zeros.replaceAll('0', 'o')), new Uint8Array(20));
   const ones = formatTransferPassword(crockfordBytesOf1());
