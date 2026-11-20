@@ -17,3 +17,21 @@ export {
 } from './networks.ts';
 export type { Network, NetworkName } from './networks.ts';
 export { electrum1Seed, electrum1WordsFromSeed, isValidElectrum1, splitElectrum1 } from './electrum1.ts';
+export { checkPassword, PASSWORD_MIN_LENGTH } from './password.ts';
+export type { PasswordCheck, PasswordProblem } from './password.ts';
+export {
+  base64urlEncode,
+  base64urlDecode,
+  crc32,
+  crc32Hex,
+  crockfordEncode,
+  crockfordDecode,
+  randomBytes,
+} from './encoding.ts';
+export {
+  TRANSFER_PASSWORD_BYTES,
+  formatTransferPassword,
+  generateTransferPassword,
+  normalizeTransferPassword,
+  parseTransferPassword,
+} from './transfer-password.ts';
