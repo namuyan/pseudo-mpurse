@@ -25,6 +25,8 @@ export interface Reference {
   electrum1Seed(words: string, wordList: string[]): Uint8Array;
   bip39Seed(mnemonic: string): Uint8Array;
   derive(seed: Uint8Array, path: string, nonCompliant?: boolean): { key: Uint8Array; chainCode: Uint8Array };
+  address(priv: Uint8Array, network?: string): string;
+  wif(priv: Uint8Array, network?: string): string;
   mpurseKey(seed: Uint8Array, basePath: string, index: number): Uint8Array;
   [k: string]: unknown;
 }
