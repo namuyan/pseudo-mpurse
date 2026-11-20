@@ -7,6 +7,11 @@
 
 import { build } from 'esbuild';
 import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+
+// new URL(...).pathname は Windows で "/D:/..." になり esbuild が解決できないので、
+// 必ず fileURLToPath でファイルシステムのパスに変換する。
+const fromHere = (rel) => fileURLToPath(new URL(rel, import.meta.url));
 
 const DEV_ORIGIN = 'http://localhost:5173';
 const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
@@ -22,8 +27,8 @@ if (new URL(origin).origin !== origin) {
 }
 
 await build({
-  entryPoints: [new URL('../src/index.ts', import.meta.url).pathname],
-  outfile: new URL('../dist/pseudo-mpurse.js', import.meta.url).pathname,
+  entryPoints: [fromHere('../src/index.ts')],
+  outfile: fromHere('../dist/pseudo-mpurse.js'),
   bundle: true,
   format: 'iife',
   target: 'es2020',
