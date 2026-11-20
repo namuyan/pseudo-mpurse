@@ -16,6 +16,8 @@ export {
 } from './networks.ts';
 export type { Network, NetworkName } from './networks.ts';
 export { electrum1Seed, electrum1WordsFromSeed, isValidElectrum1, splitElectrum1 } from './electrum1.ts';
+export { bip39Seed, masterKey, childKey, parsePath, derive, accountKey } from './hd.ts';
+export type { HDKey, DeriveOptions } from './hd.ts';
 export { checkPassword, PASSWORD_MIN_LENGTH } from './password.ts';
 export type { PasswordCheck, PasswordProblem } from './password.ts';
 export {
