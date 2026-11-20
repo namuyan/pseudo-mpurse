@@ -6,3 +6,14 @@
 // 鍵まわりは、参照実装（Mpurse）のテストベクタに全件一致することをリリースの条件にする。
 
 export { bytesToHex, hexToBytes, concatBytes, equalBytes } from './bytes.ts';
+export {
+  MAINNET,
+  TESTNET,
+  getNetwork,
+  ELECTRUM1_PATH,
+  BIP39_PATH_MAINNET,
+  BIP39_PATH_TESTNET,
+  defaultBip39Path,
+} from './networks.ts';
+export type { Network, NetworkName } from './networks.ts';
+export { electrum1Seed, electrum1WordsFromSeed, isValidElectrum1, splitElectrum1 } from './electrum1.ts';
