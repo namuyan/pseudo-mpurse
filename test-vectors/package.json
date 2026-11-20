@@ -1,0 +1,6 @@
+{
+  "name": "@pseudo-mpurse/test-vectors",
+  "private": true,
+  "type": "commonjs",
+  "description": "参照実装（Mpurse）から移植したテストベクタ。移植元が CommonJS のため、この階層だけ commonjs にしている"
+}

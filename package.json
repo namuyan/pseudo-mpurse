@@ -17,7 +17,8 @@
   "scripts": {
     "build": "npm run build -w @pseudo-mpurse/shim -w @pseudo-mpurse/wallet",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present"
+    "test": "npm run test --workspaces --if-present && npm run test:vectors",
+    "test:vectors": "node test-vectors/run.js"
   },
   "devDependencies": {
     "typescript": "6.0.2"
