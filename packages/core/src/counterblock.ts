@@ -1,0 +1,261 @@
+// counterblock の JSON-RPC クライアント（参照実装 `extension_scripts/util.mpchain.ts` の移植。05 章）。
+//
+// 戻り値の形（`mona_balance`・`quantity`・`divisible` など）と、reject の値の形は、参照実装と同じにする。
+// reject の値は文字列とは限らない: `{ error: 'api dead' }`・`{ error: 'Invalid argument' }`、または JSON-RPC の
+// 応答そのもの（`{ jsonrpc, error: { code, message, data }, id }`）。サイトはこの値を直接受け取る。
+//
+// 参照実装との違い（意図的）:
+// - decimal.js の代わりに `decimal.ts`（BigInt）を使う。
+// - ネットワーク例外（fetch の失敗）は `{ error: 'api dead' }` にする（参照実装は TypeError のまま通過し、
+//   ポートを渡るうちに `{}` に化けた。05 章）。
+// - エンドポイントと fetch は、インスタンスごとに受け取る（参照実装は static で、API_URL の書き換えだった）。
+
+import { parseDecimal, shiftDecimal, toFixed, type Decimal } from './decimal.ts';
+
+/** `fetch` の最小の型（core は DOM の型に依存しない）。テストでは差し替える。 */
+export type FetchLike = (
+  url: string,
+  init: { method: 'POST'; headers: Record<string, string>; body: string },
+) => Promise<{ json(): Promise<unknown> }>;
+
+export interface CounterblockError {
+  readonly error: unknown;
+}
+
+const ZERO = '0.00000000';
+
+// サーバーの応答は信用しない。使う項目だけを、`unknown` で持つ型で読む。
+type Json = Record<string, unknown>;
+interface Balance {
+  asset?: unknown;
+  quantity?: unknown;
+  normalized_quantity?: unknown;
+  owner?: unknown;
+}
+interface AssetInfo {
+  asset?: unknown;
+  divisible?: unknown;
+  asset_longname?: unknown;
+  description?: unknown;
+}
+
+const fail = (error: string): never => {
+  // 参照実装と同じく、文字列ではなく `{ error }` のオブジェクトで reject する。
+  throw { error } satisfies CounterblockError;
+};
+
+/** プレーンなオブジェクトか（配列・null・文字列などは false）。参照実装の `isObject` と同じ判定。 */
+const isObject = (value: unknown): value is Json => Object.prototype.toString.call(value) === '[object Object]';
+
+const dec = (value: unknown): Decimal => parseDecimal(value) ?? fail('Unexpected response');
+
+export interface MpchainParams {
+  address?: string;
+  asset?: string;
+  page?: number;
+  limit?: number;
+  tx_hex?: string;
+}
+
+export class Counterblock {
+  readonly url: string;
+  private readonly fetchFn: FetchLike;
+
+  constructor(url: string, fetchFn?: FetchLike) {
+    this.url = url;
+    this.fetchFn = fetchFn ?? ((globalThis as { fetch?: FetchLike }).fetch as FetchLike);
+    if (!this.fetchFn) throw new Error('counterblock: fetch is not available');
+  }
+
+  private async httpPost(body: string): Promise<{ result?: unknown }> {
+    let json: unknown;
+    try {
+      const response = await this.fetchFn(this.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+      json = await response.json();
+    } catch {
+      return fail('api dead');
+    }
+    if (json === null || typeof json !== 'object') return fail('api dead');
+    if ('code' in json || 'error' in json) throw json;
+    return json as { result?: unknown };
+  }
+
+  /** counterblock のメソッドを呼び、`result` を返す。 */
+  async cb(method: string, params: unknown): Promise<any> {
+    if (!isObject(params)) return fail('Invalid argument');
+    const json = await this.httpPost(JSON.stringify({ jsonrpc: '2.0', id: 0, method, params }));
+    return json.result;
+  }
+
+  /** counterparty-server のメソッドを、counterblock の経由で呼ぶ。 */
+  async cp(method: string, params: unknown): Promise<any> {
+    if (!isObject(params)) return fail('Invalid argument');
+    return this.cb('proxy_to_counterpartyd', { method, params });
+  }
+
+  /** `window.mpurse.mpchain()` の入口。counterblock で答えられるメソッドだけを持つ。 */
+  async mp(method: string, params: unknown): Promise<any> {
+    if (!isObject(params)) return fail('Invalid argument');
+    const p = params as MpchainParams;
+    const has = (...keys: string[]): boolean => keys.every((k) => k in p);
+    switch (method) {
+      case 'address':
+        return has('address') ? this.getAddressInfo(p.address!) : fail('Invalid argument');
+      case 'asset':
+        return has('asset') ? this.getAsset(p.asset!) : fail('Invalid argument');
+      case 'balances':
+        return has('address') ? this.getBalances(p.address!, 'page' in p ? p.page! : 1, 'limit' in p ? p.limit! : 10) : fail('Invalid argument');
+      case 'balance':
+        return has('address', 'asset') ? this.getBalance(p.address!, p.asset!) : fail('Invalid argument');
+      case 'mempool':
+        return has('address') ? this.getMempool(p.address!, 'page' in p ? p.page! : 1, 'limit' in p ? p.limit! : 10) : fail('Invalid argument');
+      case 'send_tx':
+        return has('tx_hex') ? this.sendTx(p.tx_hex!) : fail('Invalid argument');
+      default:
+        return fail(`Method not supported: ${method}. Use counterBlock() or counterParty() instead.`);
+    }
+  }
+
+  async getAddressInfo(address: string): Promise<any> {
+    const [chain, balances] = await Promise.all([
+      this.cb('get_chain_address_info', { addresses: [address], with_uxtos: false, with_last_txn_hashes: 0 }),
+      this.getNormalizedBalances(address),
+    ]);
+    const info = chainInfo(chain, address);
+    const xmp = balances.find((b) => b.asset === 'XMP');
+    const held = balances.filter((b) => b.asset !== 'MONA' && b.asset !== 'XMP' && hasBalance(b));
+    return {
+      address,
+      assets: { held: held.length, owned: held.filter((b) => b.owner === true).length },
+      mona_balance: monaAmount(info, 'balance'),
+      unconfirmed_mona_balance: monaAmount(info, 'unconfirmedBalance'),
+      xmp_balance: xmp ? formatAmount(xmp, true) : ZERO,
+      unconfirmed_xmp_balance: ZERO,
+    };
+  }
+
+  async getAsset(asset: string): Promise<any> {
+    if (asset === 'MONA') {
+      return { asset: 'MONA', asset_longname: '', description: '', divisible: true, locked: true, issuer: '', owner: '', supply: '' };
+    }
+    const infos = await this.getAssetsInfo([asset]);
+    if (infos.length === 0) return fail(`Asset not found: ${asset}`);
+    return infos[0];
+  }
+
+  /** そのアドレスが持つアセット（MONA と XMP は別に表示するので除く）。 */
+  async getBalances(address: string, page: number, limit: number): Promise<any> {
+    const all = (await this.getNormalizedBalances(address))
+      .filter((b) => b.asset !== 'MONA' && b.asset !== 'XMP' && hasBalance(b))
+      .sort((a, b) => (String(a.asset) < String(b.asset) ? -1 : String(a.asset) > String(b.asset) ? 1 : 0));
+    const start = (Math.max(page, 1) - 1) * limit;
+    const slice = all.slice(start, start + limit);
+    const infos = slice.length ? await this.getAssetsInfo(slice.map((b) => String(b.asset))) : [];
+    return {
+      address,
+      total: all.length,
+      data: slice.map((b) => {
+        const info = infos.find((i) => i.asset === b.asset);
+        const divisible = info ? info.divisible !== false : true;
+        return {
+          asset: b.asset,
+          asset_longname: info?.asset_longname ? info.asset_longname : '',
+          description: info?.description ? info.description : '',
+          quantity: formatAmount(b, divisible),
+          unconfirmed_quantity: ZERO,
+        };
+      }),
+    };
+  }
+
+  async getBalance(address: string, asset: string): Promise<any> {
+    if (asset === 'MONA') {
+      const summary = await this.getAddressInfo(address);
+      return { address, asset, quantity: summary.mona_balance };
+    }
+    const balances = await this.getNormalizedBalances(address);
+    const found = balances.find((b) => b.asset === asset);
+    const info = found ? (await this.getAssetsInfo([asset]))[0] : null;
+    return { address, asset, quantity: found ? formatAmount(found, info ? info.divisible !== false : true) : ZERO };
+  }
+
+  /** そのアドレスが関わる、未確認の取引。 */
+  async getMempool(address: string, page: number, limit: number): Promise<any> {
+    const mempool: unknown[] = (await this.cp('get_mempool', {})) || [];
+    const mine = mempool.filter((entry) => JSON.stringify(entry).includes(`"${address}"`));
+    const start = (Math.max(page, 1) - 1) * limit;
+    return { address, total: mine.length, data: mine.slice(start, start + limit) };
+  }
+
+  /** 署名済みの tx を送る。`{ tx_hash }` で resolve する。 */
+  async sendTx(txHex: string): Promise<{ tx_hash: string }> {
+    const result = await this.cb('broadcast_tx', { signed_tx_hex: txHex });
+    if (typeof result === 'string') return { tx_hash: result };
+    if (isObject(result) && 'tx_hash' in result) return result as { tx_hash: string };
+    if (isObject(result) && 'txid' in result) return { tx_hash: String((result as { txid?: unknown }).txid) };
+    return fail('Unexpected broadcast response');
+  }
+
+  createSend(
+    source: string,
+    destination: string,
+    asset: string,
+    quantity: number,
+    memo: string,
+    memoIsHex: boolean,
+    feePerKb: number,
+    disableUtxoLocks: boolean,
+  ): Promise<any> {
+    return this.cp('create_send', {
+      source,
+      destination,
+      asset,
+      quantity,
+      memo,
+      memo_is_hex: memoIsHex,
+      fee_per_kb: feePerKb,
+      allow_unconfirmed_inputs: true,
+      extended_tx_info: true,
+      disable_utxo_locks: disableUtxoLocks,
+    });
+  }
+
+  getScriptPubKey(txHash: string, voutIndex: number): Promise<any> {
+    return this.cb('get_script_pub_key', { tx_hash: txHash, vout_index: voutIndex });
+  }
+
+  private async getNormalizedBalances(address: string): Promise<Balance[]> {
+    const result = await this.cb('get_normalized_balances', { addresses: [address] });
+    return Array.isArray(result) ? result : [];
+  }
+
+  private async getAssetsInfo(assets: string[]): Promise<AssetInfo[]> {
+    const result = await this.cb('get_assets_info', { assetsList: assets });
+    return Array.isArray(result) ? result : [];
+  }
+}
+
+function chainInfo(chain: unknown, address: string): Json {
+  if (!Array.isArray(chain)) return {};
+  const entry = chain.find((c) => c && c.addr === address) ?? chain[0];
+  return entry && entry.info ? entry.info : {};
+}
+
+/** チェーン情報の MONA の額。整数の `<key>Sat` を優先し、なければ MONA 単位の `<key>`。どちらも無ければ 0。 */
+function monaAmount(info: Json, key: string): string {
+  const present = (v: unknown): boolean => v !== undefined && v !== null && v !== '';
+  const sat = info[`${key}Sat`];
+  if (present(sat)) return toFixed(shiftDecimal(dec(sat), 8), 8);
+  const coin = info[key];
+  if (present(coin)) return toFixed(dec(coin), 8);
+  return ZERO;
+}
+
+const hasBalance = (b: Balance): boolean => Number(b.quantity) > 0;
+
+/** 残高の表示: divisible は最小単位 → 8 桁、そうでなければ整数。`quantity` が無ければ `normalized_quantity`。 */
+function formatAmount(b: Balance, divisible: boolean): string {
+  const quantity = b.quantity !== undefined && b.quantity !== null;
+  if (divisible) return quantity ? toFixed(shiftDecimal(dec(b.quantity), 8), 8) : toFixed(dec(b.normalized_quantity), 8);
+  return toFixed(dec(quantity ? b.quantity : b.normalized_quantity), 0);
+}

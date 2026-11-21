@@ -46,3 +46,6 @@ export type { PasswordCheck, PasswordProblem } from './password.ts';
 export { addDecimal, compareDecimal, parseDecimal, shiftDecimal, toBigInt, toFixed } from './decimal.ts';
 export type { Decimal } from './decimal.ts';
 export { isAmountWithin, isFeeCovered, SATOSHI, toDecimal, toFeePerKb, toQuantity } from './amount.ts';
+export { findMaxSendAmount } from './max-send.ts';
+export { Counterblock } from './counterblock.ts';
+export type { CounterblockError, FetchLike, MpchainParams } from './counterblock.ts';
