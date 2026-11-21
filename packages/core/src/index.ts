@@ -49,3 +49,7 @@ export { isAmountWithin, isFeeCovered, SATOSHI, toDecimal, toFeePerKb, toQuantit
 export { findMaxSendAmount } from './max-send.ts';
 export { Counterblock } from './counterblock.ts';
 export type { CounterblockError, FetchLike, MpchainParams } from './counterblock.ts';
+export { MAX_TX_BYTES, parseTx, serializeTx, serializeTxHex, txid } from './tx.ts';
+export type { Tx, TxInput, TxOutput } from './tx.ts';
+export { classifyScript, MAX_NULLDATA_BYTES, p2pkhScript } from './script.ts';
+export type { ScriptInfo } from './script.ts';
