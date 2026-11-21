@@ -5,7 +5,7 @@ import { ripemd160 } from '@noble/hashes/legacy.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { concatBytes } from '@noble/hashes/utils.js';
 import { createBase58check } from '@scure/base';
-import { getNetwork, type NetworkName } from './networks.ts';
+import { getNetwork, MAINNET, TESTNET, type NetworkName } from './networks.ts';
 
 const base58check = createBase58check(sha256);
 
@@ -43,4 +43,31 @@ export function privateKeyFromWif(text: string, network: NetworkName): Uint8Arra
   const key = payload.slice(1, 33);
   publicKey(key); // 0・曲線の位数以上の鍵を拒否する
   return key;
+}
+
+export interface DecodedAddress {
+  readonly network: NetworkName;
+  readonly type: 'p2pkh' | 'p2sh';
+  /** hash160（20 バイト）。 */
+  readonly hash: Uint8Array;
+}
+
+/**
+ * Base58Check のアドレス（P2PKH・P2SH）を読む。バージョンバイトからネットワークを決める。
+ * チェックサム・長さ・バージョンバイトが合わなければ null（segwit の bech32 は v2）。
+ */
+export function decodeAddress(text: string): DecodedAddress | null {
+  let payload: Uint8Array;
+  try {
+    payload = base58check.decode(text);
+  } catch {
+    return null;
+  }
+  if (payload.length !== 21) return null;
+  const version = payload[0];
+  for (const net of [MAINNET, TESTNET]) {
+    if (version === net.pubkeyhash) return { network: net.name, type: 'p2pkh', hash: payload.slice(1) };
+    if (version === net.scripthash) return { network: net.name, type: 'p2sh', hash: payload.slice(1) };
+  }
+  return null;
 }

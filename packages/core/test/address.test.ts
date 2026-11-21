@@ -73,3 +73,23 @@ test('不正な秘密鍵（長さ違い・0）では、アドレスも WIF も�
   assert.throws(() => address(new Uint8Array(32), 'mainnet'));
   assert.throws(() => wif(new Uint8Array(32), 'mainnet'));
 });
+
+test('decodeAddress: P2PKH・P2SH・ネットワークの判別。不正なものは null', async () => {
+  const { decodeAddress, address: addr, hash160: h160, publicKey: pub } = await import('../src/address.ts');
+  const key = new Uint8Array(32).fill(1);
+  for (const network of ['mainnet', 'testnet'] as const) {
+    const d = decodeAddress(addr(key, network))!;
+    assert.deepEqual([d.network, d.type], [network, 'p2pkh']);
+    assert.deepEqual(d.hash, h160(pub(key)));
+  }
+  const { createBase58check } = await import('@scure/base');
+  const { sha256 } = await import('@noble/hashes/sha2.js');
+  const b58c = createBase58check(sha256);
+  const p2sh = decodeAddress(b58c.encode(Uint8Array.of(55, ...new Uint8Array(20).fill(9))))!;
+  assert.deepEqual([p2sh.network, p2sh.type], ['mainnet', 'p2sh']);
+  assert.deepEqual(decodeAddress(b58c.encode(Uint8Array.of(117, ...new Uint8Array(20))))!.network, 'testnet');
+  const good = addr(key, 'mainnet');
+  for (const bad of ['', 'x', `${good}1`, good.slice(0, -1), good.slice(0, -1) + (good.endsWith('a') ? 'b' : 'a'), b58c.encode(Uint8Array.of(0, ...new Uint8Array(20))), b58c.encode(Uint8Array.of(50, ...new Uint8Array(19)))]) {
+    assert.equal(decodeAddress(bad), null, bad);
+  }
+});

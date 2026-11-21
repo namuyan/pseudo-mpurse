@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { MAX_TX_BYTES, parseTx, serializeTx, serializeTxHex, txid, type Tx } from '../src/tx.ts';
+import { classifyScript } from '../src/script.ts';
+import { realTxs } from './_real-txs.ts';
 import { txVectors } from './_tx-vectors.ts';
 
 const rejects = (fn: () => unknown, m: RegExp = /^Error: tx: /): void => assert.throws(fn, (e: Error) => m.test(`${e.name}: ${e.message}`));
@@ -103,4 +105,13 @@ test('読んだ tx の中身は、元のバイト列と共有しない（書き�
   const tx = parseTx(bytes);
   tx.inputs[0]!.script.fill(0);
   assert.equal(bytesToHex(bytes), first.hex);
+});
+
+test('mainnet の実取引（send・issuance・sweep）を読み、書き戻すと元の hex に戻る。txid と出力の分類が合う', () => {
+  for (const r of realTxs) {
+    const tx = parseTx(r.hex);
+    assert.equal(serializeTxHex(tx), r.hex, r.kind);
+    assert.equal(txid(tx), r.txid, r.kind);
+    assert.deepEqual(tx.outputs.map((o) => classifyScript(o.script).type), r.outputs, r.kind);
+  }
 });
