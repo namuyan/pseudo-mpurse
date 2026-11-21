@@ -5,3 +5,5 @@
 declare const __WALLET_ORIGIN__: string;
 /** シムのバージョン（package.json の version）。 */
 declare const __SHIM_VERSION__: string;
+/** 読み取り系（counterBlock など）がつなぐ API（ネットワークごとに別のビルド。10 章）。 */
+declare const __API_URL__: string;

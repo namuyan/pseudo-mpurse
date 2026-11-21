@@ -7,13 +7,15 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "node --test \"test/**/*.test.ts\""
   },
   "dependencies": {
     "@pseudo-mpurse/core": "0.0.0",
     "@pseudo-mpurse/protocol": "0.0.0"
   },
   "devDependencies": {
-    "esbuild": "^0.25.0"
+    "esbuild": "^0.25.0",
+    "@types/node": "^22.18.0"
   }
 }
