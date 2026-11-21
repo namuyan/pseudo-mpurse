@@ -9,7 +9,7 @@
 // nonce は RFC6979（`@noble/curves` の既定。同じ鍵・同じメッセージなら同じ署名）。s は low-S（bitcore も同じ）。
 
 import { secp256k1 } from '@noble/curves/secp256k1.js';
-import { numberToBytesLE } from '@noble/curves/utils.js';
+import { equalBytes, numberToBytesLE } from '@noble/curves/utils.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { concatBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 import { base64, createBase58check } from '@scure/base';
@@ -62,9 +62,7 @@ export function verifyMessage(address: string, message: string, signature: strin
     );
     // 圧縮フラグのない署名は、圧縮なしの公開鍵のアドレスに対応する（bitcore と同じ）。
     const pub = compressed ? recovered : secp256k1.Point.fromBytes(recovered).toBytes(false);
-    const expected = payload.subarray(1);
-    const actual = hash160(pub);
-    return expected.length === actual.length && expected.every((b, i) => b === actual[i]);
+    return equalBytes(payload.subarray(1), hash160(pub));
   } catch {
     return false;
   }
