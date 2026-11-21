@@ -21,11 +21,16 @@ import {
   seedBytes,
   sendAsset,
   signMessage,
+  decodeAddress,
+  inspectRaw,
+  sendInspected,
+  signInspected,
   BIP39_WORDLISTS,
   defaultBip39Path,
   ELECTRUM1_PATH,
   type Bip39Language,
   type Counterblock,
+  type Inspected,
   type NetworkName,
   type SeedSpec,
   type SendParams,
@@ -322,6 +327,34 @@ export class WalletService {
   async sign(address: string, message: string): Promise<string> {
     assertAllowed('spend', this.deps.gate());
     return this.deps.session.withKey(address, (key) => signMessage(key, message));
+  }
+
+  /** 生の取引を読んで判定する（署名しない。鍵は使わない）。判定は署名の直前にもう一度行う。 */
+  async inspectRaw(address: string, txHex: string): Promise<Inspected> {
+    assertAllowed('spend', this.deps.gate());
+    return inspectRaw(this.deps.cb, txHex, this.verifyOptions(address));
+  }
+
+  /** 生の取引に署名する（署名済み hex を返す）。判定が不可なら例外。 */
+  async signRaw(address: string, txHex: string): Promise<string> {
+    assertAllowed('spend', this.deps.gate());
+    const options = this.verifyOptions(address);
+    const inspected = await inspectRaw(this.deps.cb, txHex, options);
+    return this.deps.session.withKey(address, (key) => signInspected(inspected, key, options).hex);
+  }
+
+  /** 生の取引に署名して送る。返るのは `{ tx_hash }`（参照実装と同じ）。判定が不可なら例外。 */
+  async sendRaw(address: string, txHex: string): Promise<{ tx_hash: string }> {
+    assertAllowed('spend', this.deps.gate());
+    const options = this.verifyOptions(address);
+    const inspected = await inspectRaw(this.deps.cb, txHex, options);
+    return this.deps.session.withKey(address, (key) => sendInspected(this.deps.cb, inspected, key, options));
+  }
+
+  private verifyOptions(address: string): { network: NetworkName; selfHash: Uint8Array } {
+    const decoded = decodeAddress(address);
+    if (decoded === null || decoded.type !== 'p2pkh' || decoded.network !== this.deps.network) return fail('invalid address');
+    return { network: this.deps.network, selfHash: decoded.hash };
   }
 
   // ---- 内部

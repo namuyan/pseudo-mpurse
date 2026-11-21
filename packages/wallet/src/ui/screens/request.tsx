@@ -4,6 +4,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { ERRORS } from '@pseudo-mpurse/protocol';
 import { useApp } from '../app.ts';
 import { Addr, Screen, Spinner } from '../components.tsx';
+import { RawTx } from './raw-tx.tsx';
 import { Send, Sign } from './wallet.tsx';
 
 const walletUrl = import.meta.env.BASE_URL;
@@ -78,6 +79,21 @@ export function Request() {
         <Sign
           key={cur.id}
           request={{ account, message: (cur.params as { message: string }).message, cancel, done: (sig) => broker.respond(cur.id, { result: sig, address: account.address }) }}
+        />
+      );
+    case 'signRawTransaction':
+    case 'sendRawTransaction':
+      return (
+        <RawTx
+          key={cur.id}
+          request={{
+            account,
+            tx: (cur.params as { tx: string }).tx,
+            send: cur.method === 'sendRawTransaction',
+            cancel,
+            reject: () => broker.respond(cur.id, { error: ERRORS.unverifiable }),
+            done: (result) => broker.respond(cur.id, { result, address: account.address }),
+          }}
         />
       );
     default:

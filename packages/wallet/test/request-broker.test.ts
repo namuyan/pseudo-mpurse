@@ -74,14 +74,15 @@ test('引数が不正なら Invalid argument、同じ id の再送は 1 度だ�
   assert.equal(sent.at(-1)!.message.error, 'Too many requests');
 });
 
-test('生の取引の署名・送信は、検証ができるまで、画面に出さず拒否する', () => {
+test('生の取引の署名・送信も、ほかの要求と同じようにキューに入る（検証は画面とサービスの側）', () => {
   const { broker, sent, req } = setup();
   req('a', 'signRawTransaction', { tx: 'aa' });
-  assert.equal(sent.at(-1)!.message.error, 'Rejected: unverifiable transaction');
   req('b', 'sendRawTransaction', { tx: 'aa' });
+  assert.equal(broker.size, 2);
+  assert.equal(sent.length, 0);
+  broker.respond('a', { error: 'Rejected: unverifiable transaction' });
   assert.equal(sent.at(-1)!.message.error, 'Rejected: unverifiable transaction');
-  assert.equal(broker.size, 0);
-  assert.equal(broker.answered, 2); // 画面に出さなかったものも、応答として数える
+  assert.equal(broker.size, 1);
 });
 
 test('購読は要求の追加・応答で呼ばれる。rejectAll は残りをすべて返す。opener が無ければ何もしない', () => {

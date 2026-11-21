@@ -2,7 +2,8 @@
 //   ウォレット: http://localhost:4173（`vite preview`）／ サイト: http://localhost:4174（`context.route` で配る）
 import { readFileSync } from 'node:fs';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { createWallet, newContext, PASSWORD } from './helpers.ts';
+import { decodeAddress, p2pkhScript, parseTx, serializeTxHex } from '@pseudo-mpurse/core';
+import { ADDRESS_1, createWallet, newContext, PASSWORD } from './helpers.ts';
 
 const SITE = 'http://localhost:4174';
 const SHIM = readFileSync(new URL('../../shim/dist/pseudo-mpurse.js', import.meta.url), 'utf8');
@@ -11,6 +12,8 @@ const PAGE = `<!doctype html><meta charset=utf-8><title>site</title><script src=
 <button id=sign>signMessage</button>
 <button id=send>sendAsset</button>
 <button id=sendfree>sendAssetFree</button>
+<button id=raw>signRawTransaction</button>
+<button id=rawsend>sendRawTransaction</button>
 <pre id=out></pre>
 <script>
 const show = (p) => p.then((v) => out.textContent = 'ok:' + JSON.stringify(v), (e) => out.textContent = 'ng:' + JSON.stringify(e));
@@ -18,6 +21,8 @@ addr.onclick = () => show(window.mpurse.getAddress());
 sign.onclick = () => show(window.mpurse.signMessage('hello'));
 send.onclick = () => show(window.mpurse.sendAsset('MKdqxpWJ1ZbtBhwjV7f61BrHFACtSfe4Jn', 'MONA', 0.5, 'no', ''));
 sendfree.onclick = () => show(window.mpurse.sendAsset('', '', 0, 'no', ''));
+raw.onclick = () => show(window.mpurse.signRawTransaction(window.RAW));
+rawsend.onclick = () => show(window.mpurse.sendRawTransaction(window.RAW));
 </script>`;
 
 async function setup(browser: Parameters<typeof newContext>[0]): Promise<{ context: BrowserContext; site: Page; address: string; broadcast: string[] }> {
@@ -128,4 +133,61 @@ test('直接開いた /connect/ は案内だけ（opener が無い）', async ({
   const page = await context.newPage();
   await page.goto('http://localhost:4173/connect/');
   await expect(page.getByText('ここはサイトから開く入口です')).toBeVisible();
+});
+
+/** 自分のアドレスの入力 1 つ（0.5 MONA）から、他人へ 0.1 MONA・自分へ 0.39 MONA を払う、データなしの未署名 tx。 */
+function plainTx(address: string, to: string): string {
+  const me = decodeAddress(address)!;
+  const other = decodeAddress(to)!;
+  return serializeTxHex({
+    version: 1,
+    lockTime: 0,
+    inputs: [{ txid: 'cd'.repeat(32), vout: 1, script: p2pkhScript(me.hash), sequence: 0xffffffff }],
+    outputs: [
+      { value: 10_000_000n, script: p2pkhScript(other.hash) },
+      { value: 39_990_000n, script: p2pkhScript(me.hash) },
+    ],
+  });
+}
+
+/** 前の出力を答えるモック（後から登録したものが先に使われる）。`owner` のアドレスの出力として答える。 */
+async function mockPrevout(context: BrowserContext, owner: string): Promise<void> {
+  await context.route(/\/_t?_?api$/u, async (route) => {
+    const req = route.request();
+    const body = JSON.parse(req.postData() ?? '{}') as { method: string };
+    if (req.method() === 'OPTIONS' || body.method !== 'get_script_pub_key') return route.fallback();
+    const result = { n: 1, value: 0.5, scriptPubKey: { hex: Buffer.from(p2pkhScript(decodeAddress(owner)!.hash)).toString('hex') } };
+    return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: 0, result }) });
+  });
+}
+
+test('signRawTransaction: 自分の入力だけの取引は、宛先と手数料が見え、署名した hex が返る', async ({ browser }) => {
+  const { context, site, address } = await setup(browser);
+  await mockPrevout(context, address);
+  await site.evaluate((hex) => ((window as unknown as { RAW: string }).RAW = hex), plainTx(address, ADDRESS_1));
+  const popup = await openPopup(site, 'raw');
+  await unlock(popup);
+  await popup.getByRole('button', { name: '承認' }).click();
+  await expect(popup.getByText('0.1 MONA')).toBeVisible();
+  await expect(popup.getByText('手数料 0.0001 MONA')).toBeVisible();
+  await popup.getByRole('button', { name: '署名', exact: true }).click();
+  await expect(site.locator('#out')).toHaveText(/^ok:"[0-9a-f]+"$/u);
+  const hex = JSON.parse((await site.locator('#out').innerText()).slice(3)) as string;
+  expect(parseTx(hex).inputs[0]!.script.length).toBeGreaterThan(100); // <署名> <公開鍵>
+  await popup.waitForEvent('close');
+});
+
+test('signRawTransaction: 他人の入力を含む取引は、理由が出て、拒否して返すと Rejected: unverifiable transaction', async ({ browser }) => {
+  const { context, site, address } = await setup(browser);
+  await mockPrevout(context, ADDRESS_1); // 前の出力が自分のものではない
+  await site.evaluate((hex) => ((window as unknown as { RAW: string }).RAW = hex), plainTx(address, ADDRESS_1));
+  const popup = await openPopup(site, 'raw');
+  await unlock(popup);
+  await popup.getByRole('button', { name: '承認' }).click();
+  await expect(popup.getByText('この取引には署名できません。')).toBeVisible();
+  await expect(popup.getByText('このアカウント以外の入力を含みます')).toBeVisible();
+  await expect(popup.getByRole('button', { name: '署名', exact: true })).toHaveCount(0);
+  await popup.getByRole('button', { name: '拒否して返す' }).click();
+  await expect(site.locator('#out')).toHaveText('ng:"Rejected: unverifiable transaction"');
+  await popup.waitForEvent('close');
 });
