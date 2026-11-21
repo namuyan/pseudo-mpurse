@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { acceptTerms, ADDRESS_0, ADDRESS_1, BROWSER_PASSWORD, createWallet, newContext, PASSWORD, wallet } from './helpers.ts';
+import { acceptTerms, ADDRESS_0, ADDRESS_1, BROWSER_PASSWORD, createWallet, newContext, nonCompliant, PASSWORD, pickWord, wallet } from './helpers.ts';
 
 test('アプリ: 作成 → ロック → 間違ったパスワードは拒否 → 解錠。残高が出る', async ({ browser }) => {
   const { page } = await newContext(browser, 'app');
@@ -14,7 +14,7 @@ test('アプリ: 作成 → ロック → 間違ったパスワードは拒否 �
   await expect(page.getByText('パスワードが違います')).toBeVisible();
   await page.locator('input[type=password]').fill(PASSWORD);
   await page.locator('#unlock-btn').click();
-  await expect(page.locator('main strong', { hasText: 'Account 1' })).toBeVisible();
+  await expect(page.locator('.addr-block .addr')).toBeVisible();
 });
 
 test('ブラウザ文脈: 生成の入口が無い。復元でアカウントを探索し、送金できる', async ({ browser }) => {
@@ -32,12 +32,13 @@ test('ブラウザ文脈: 生成の入口が無い。復元でアカウントを
   await expect(page.getByRole('heading', { name: 'ウォレットを用意する' })).toBeVisible();
 
   await page.getByRole('button', { name: 'シードまたは秘密鍵で復元する' }).click();
-  await page.locator('select').selectOption('Electrum1');
-  await page.locator('textarea').fill(wallet.mnemonic);
+  await page.locator('select').first().selectOption('Electrum1');
+  for (const w of wallet.mnemonic.split(' ')) await pickWord(page, w);
+  await expect(page.locator('.chips .chip')).toHaveCount(12);
   await page.locator('input[type=password]').nth(0).fill(BROWSER_PASSWORD);
   await page.locator('input[type=password]').nth(1).fill(BROWSER_PASSWORD);
   await page.getByRole('button', { name: '復元する' }).click();
-  await expect(page.locator('main strong', { hasText: 'Account 1' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('.addr-block .addr')).toBeVisible({ timeout: 30_000 });
 
   // アカウントの一覧: 探索で 2 つ（ADDRESS_1 に取引がある）。アドレスは参照実装のベクタと同じ
   await page.getByRole('link', { name: 'リスト' }).click();
@@ -67,4 +68,76 @@ test('サイトから開く入口（/connect/）: 案内だけで、作成・書
   await page.goto('/connect/#/create');
   await expect(page.getByText('ここはサイトから開く入口です')).toBeVisible();
   await expect(page.getByRole('button', { name: '生成する' })).toHaveCount(0);
+});
+
+test('復元: 候補から登録する。語が足りないうちは復元できず、チェックサムが合わなければ「すべて消す」が出る', async ({ browser }) => {
+  const { page } = await newContext(browser, 'browser');
+  await page.goto('/');
+  await acceptTerms(page);
+  await page.getByRole('button', { name: 'シードまたは秘密鍵で復元する' }).click();
+  // BIP39（english）。1 文字では候補が出ない。2 文字以上で、前方一致が 6 つ以下のとき出る
+  await page.locator('input.word-input').fill('a');
+  await expect(page.locator('button.cand')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '復元する' })).toHaveCount(0);
+  for (let i = 0; i < 11; i++) await pickWord(page, 'abandon');
+  await expect(page.locator('input[type=password]')).toHaveCount(0); // パスワード欄は、正しい語数・チェックサムになるまで出ない
+  await pickWord(page, 'abandon'); // 12 語目が合わない（正しいのは about）
+  await expect(page.getByText('正しいシードフレーズではありません')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'すべて消す' })).toBeVisible();
+  await expect(page.locator('input[type=password]')).toHaveCount(0);
+  await page.getByRole('button', { name: '1 つ戻す' }).click();
+  await pickWord(page, 'about');
+  await expect(page.locator('input[type=password]')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'すべて消す' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '復元する' })).toBeVisible();
+});
+
+test('Mona 送金にはメモ欄が無く、アセット送信にはある。残高画面にアカウント名と枠は無い', async ({ browser }) => {
+  const { page } = await newContext(browser, 'app');
+  await createWallet(page);
+  await expect(page.getByText('Account 1')).toHaveCount(0);
+  await expect(page.locator('main .card')).toHaveCount(0);
+  await page.getByRole('link', { name: '送金' }).click();
+  await expect(page.getByLabel('メモタイプ')).toHaveCount(0);
+  await page.getByRole('button', { name: 'アセット送信' }).click();
+  await expect(page.getByLabel('メモタイプ')).toBeVisible();
+  await page.getByRole('button', { name: 'Mona送金' }).click();
+  await expect(page.getByLabel('メモタイプ')).toHaveCount(0);
+  await page.getByRole('link', { name: 'リスト' }).click();
+  await expect(page.getByRole('button', { name: '変更', exact: true })).toBeVisible();
+});
+
+test('導出バグの影響を受けるシードの復元: 橙色の注意が出る', async ({ browser }) => {
+  const { page } = await newContext(browser, 'browser');
+  await page.goto('/');
+  await acceptTerms(page);
+  await page.getByRole('button', { name: 'シードまたは秘密鍵で復元する' }).click();
+  for (const w of nonCompliant.mnemonic.split(' ')) await pickWord(page, w);
+  await page.locator('input[type=password]').nth(0).fill(BROWSER_PASSWORD);
+  await page.locator('input[type=password]').nth(1).fill(BROWSER_PASSWORD);
+  await page.getByRole('button', { name: '復元する' }).click();
+  await expect(page.getByRole('heading', { name: '注意: 導出の互換性' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('.caution')).toHaveCount(2); // 橙色の見出しと、引っ越しの案内
+  await expect(page.locator('.caution').first()).toHaveCSS('color', 'rgb(217, 100, 10)');
+});
+
+test('テストネットへ切り替えたアプリは、メインネットのシードから導出できる（導出パスが違うのでアドレスは別）', async ({ browser }) => {
+  const { page } = await newContext(browser, 'app');
+  const mainAddress = await createWallet(page);
+  expect(mainAddress).toMatch(/^M/u);
+  await page.evaluate(() => localStorage.setItem('pseudo-mpurse/network', 'testnet'));
+  await page.goto('/app/');
+  await page.getByRole('button', { name: 'メインネットのシードから導出する' }).click();
+  await page.locator('input[type=password]').fill(PASSWORD);
+  await page.getByRole('button', { name: '導出する' }).click();
+  await expect(page.locator('.addr-block .addr')).toBeVisible({ timeout: 30_000 });
+  const testAddress = (await page.locator('.addr').first().innerText()).replace(/\s+/gu, '');
+  expect(testAddress).toMatch(/^[mn]/u);
+  // メインネットへ戻すと、元の Vault のまま（上書きされていない）
+  await page.evaluate(() => localStorage.setItem('pseudo-mpurse/network', 'mainnet'));
+  await page.goto('/app/');
+  await page.locator('input[type=password]').fill(PASSWORD);
+  await page.locator('#unlock-btn').click();
+  await expect(page.locator('.addr-block .addr')).toBeVisible();
+  expect((await page.locator('.addr').first().innerText()).replace(/\s+/gu, '')).toBe(mainAddress);
 });

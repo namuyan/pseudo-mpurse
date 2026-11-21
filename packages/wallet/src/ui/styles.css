@@ -6,6 +6,7 @@
   --secondary: #0cd1e8;
   --tertiary: #7044ff;
   --danger: #eb445a;
+  --caution: #d9640a;
   --warning: #ffc409;
   --success: #2dd36f;
   --bg: #ffffff;
@@ -16,7 +17,7 @@
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #121212; --bg-alt: #1e1e1e; --text: #f2f2f2; --muted: #9ca3af; --border: #3a3a3c; }
+  :root { --bg: #121212; --caution: #ff9f40; --bg-alt: #1e1e1e; --text: #f2f2f2; --muted: #9ca3af; --border: #3a3a3c; }
 }
 /* ブラウザ文脈は褐色の基調にして、アプリ（青）と見分けやすくする。 */
 body[data-ctx=browser] { --primary: #8a5a2b; --primary-shade: #6f4620; }
@@ -34,6 +35,8 @@ h2 { font-size: 1.05rem; margin: 1.25rem 0 .5rem; }
 p { margin: .5rem 0; }
 .muted { color: var(--muted); font-size: .9rem; }
 .warn { color: var(--danger); font-weight: 600; }
+.caution { color: var(--caution); font-weight: 700; }
+.notice.caution-box { border-left-color: var(--caution); }
 .notice { padding: .75rem; border-radius: 8px; background: var(--bg-alt); border-left: 4px solid var(--primary); }
 .card { padding: .75rem; border: 1px solid var(--border); border-radius: 8px; margin: .5rem 0; }
 label { display: block; margin: .75rem 0 .25rem; font-size: .9rem; color: var(--muted); }
@@ -49,6 +52,14 @@ button:disabled { opacity: .5; cursor: default; }
 .row { display: flex; gap: .5rem; } .row > * { flex: 1; }
 .mono { font-family: ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
 .addr strong { color: var(--primary); }
+.addr-block { margin: 2rem 0; word-break: break-all; font-size: 1.05rem; }
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: .4rem 0; }
+.chips button, .chips .chip { width: auto; margin: 0; padding: .45rem .8rem; border-radius: 999px; font-family: ui-monospace, Menlo, monospace; }
+.chip { display: inline-block; background: var(--bg-alt); border: 1px solid var(--border); color: var(--text); }
+.chip i { color: var(--muted); font-size: .75rem; font-style: normal; margin-right: .25rem; }
+.cands { min-height: 2.6rem; }
+input.word-input { width: 13ch; max-width: 100%; }
+.pick-row { margin: .75rem 0; } .pick-row .label { display: block; font-size: .9rem; color: var(--muted); }
 .words { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; padding: 0; list-style: none; counter-reset: w; }
 .words li { counter-increment: w; padding: .4rem; background: var(--bg-alt); border-radius: 6px; font-family: ui-monospace, Menlo, monospace; }
 .words li::before { content: counter(w) '. '; color: var(--muted); font-size: .75rem; }

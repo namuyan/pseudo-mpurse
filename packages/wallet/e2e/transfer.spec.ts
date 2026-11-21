@@ -45,7 +45,7 @@ test('転送の往復: アプリ → ブラウザ（別のストレージ）。�
   await web.page.locator('input[type=password]').nth(0).fill(BROWSER_PASSWORD);
   await web.page.locator('input[type=password]').nth(1).fill(BROWSER_PASSWORD);
   await web.page.getByRole('button', { name: '取り込む' }).click();
-  await expect(web.page.locator('main strong', { hasText: 'Account 1' })).toBeVisible({ timeout: 30_000 });
+  await expect(web.page.locator('.addr-block .addr')).toBeVisible({ timeout: 30_000 });
   expect((await web.page.locator('.addr').first().innerText()).replace(/\s+/gu, '')).toBe(address);
 });
 

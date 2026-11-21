@@ -1,24 +1,28 @@
 // 作成・復元・ロック解除の画面。
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import {
   BIP39_WORDLISTS,
   ELECTRUM1_PATH,
+  ELECTRUM1_WORDS,
   defaultBip39Path,
-  detectBip39Language,
   mnemonicWords,
   seedProblem,
   type Bip39Language,
   type SeedSpec,
   type SeedVersion,
 } from '@pseudo-mpurse/core';
-import { ErrorLine, Field, NewPassword, Screen, passwordOk, useAction } from '../components.tsx';
+import { DiffersNotice, ErrorLine, Field, NewPassword, Screen, WordPicker, passwordOk, useAction } from '../components.tsx';
 import { useApp } from '../app.ts';
-import { pickPositions, wordMatches } from '../../ui-logic.ts';
+import { maxPhraseWords, phraseState, pickPositions, wordMatches } from '../../ui-logic.ts';
 import type { MessageKey } from '../../i18n.ts';
 
 const random = (max: number): number => crypto.getRandomValues(new Uint32Array(1))[0]! % max;
 
-type CreateStep = 'choose' | 'show' | 'check' | 'password';
+/** シードの種類・言語に対応する単語表。 */
+const wordList = (version: SeedVersion, language: Bip39Language): readonly string[] =>
+  version === 'Electrum1' ? ELECTRUM1_WORDS : BIP39_WORDLISTS[language];
+
+type CreateStep = 'choose' | 'derive' | 'differs' | 'show' | 'check' | 'password';
 
 /** 新しいシードの作成（アプリだけ）。生成 → 表示 → 控えの確認 → パスワード → Vault の作成。 */
 export function Create() {
@@ -32,7 +36,15 @@ export function Create() {
   const [answers, setAnswers] = useState<string[]>(['', '', '']);
   const [checkWrong, setCheckWrong] = useState(false);
   const [pw, setPw] = useState<[string, string]>(['', '']);
+  const [hasOther, setHasOther] = useState(false);
+  const [otherPw, setOtherPw] = useState('');
   const action = useAction();
+  const otherNetwork = t(network === 'mainnet' ? 'common.network.testnet' : 'common.network.mainnet');
+
+  // もう一方のネットワークに Vault があれば、そのシードから導出する入口を出す。
+  useEffect(() => {
+    void service.hasOtherNetworkVault().then(setHasOther, () => {});
+  }, []);
 
   const defaultPath = version === 'Electrum1' ? ELECTRUM1_PATH : defaultBip39Path(network);
 
@@ -70,6 +82,42 @@ export function Create() {
         <ErrorLine error={action.error} />
         <button disabled={action.busy} onClick={generate}>{t('seed.generate')}</button>
         <button class="secondary" onClick={() => go('restore')}>{t('restore.title')}</button>
+        {hasOther && <button class="secondary" onClick={() => setStep('derive')}>{t('seed.deriveOther', { network: otherNetwork })}</button>}
+      </Screen>
+    );
+  }
+
+  if (step === 'derive') {
+    return (
+      <Screen title={t('seed.title')} back={() => { action.clear(); setStep('choose'); }}>
+        <p class="notice">{t('seed.deriveOtherNote', { network: otherNetwork })}</p>
+        <Field label={t('common.password')}>
+          <input type="password" autocomplete="current-password" value={otherPw} onInput={(e) => setOtherPw(e.currentTarget.value)} />
+        </Field>
+        <ErrorLine error={action.error} />
+        <button
+          disabled={otherPw === '' || action.busy}
+          onClick={() =>
+            void action.run(async () => {
+              const r = await service.deriveFromOtherNetwork(otherPw);
+              setOtherPw('');
+              await refresh();
+              if (r.differsFromBip32) setStep('differs');
+              else go('home');
+            })
+          }
+        >
+          {action.busy ? t('common.loading') : t('seed.deriveOtherButton')}
+        </button>
+      </Screen>
+    );
+  }
+
+  if (step === 'differs') {
+    return (
+      <Screen title={t('restore.differsTitle')}>
+        <DiffersNotice />
+        <button onClick={() => go('home')}>{t('common.ok')}</button>
       </Screen>
     );
   }
@@ -98,20 +146,35 @@ export function Create() {
   }
 
   if (step === 'check' && spec) {
+    const list = wordList(version, language);
+    const next = answers.findIndex((a) => a === ''); // 次に選ぶ位置
     return (
       <Screen title={t('seed.checkTitle')} back={() => setStep('show')}>
         <p>{t('seed.checkMessage')}</p>
         {positions.map((p, i) => (
-          <Field key={p} label={t('seed.checkWord', { value: String(p + 1) })}>
-            <input class="mono" autocomplete="off" autocapitalize="none" spellcheck={false} value={answers[i]}
-              onInput={(e) => setAnswers(answers.map((a, k) => (k === i ? e.currentTarget.value : a)))} />
-          </Field>
+          <div class="pick-row" key={p}>
+            <span class="label">{t('seed.checkWord', { value: String(p + 1) })}</span>
+            {answers[i] !== '' ? (
+              // 選んだ語を押すと、そこからやり直せる
+              <div class="chips">
+                <button class="secondary" onClick={() => { setAnswers(answers.map((a, k) => (k >= i ? '' : a))); setCheckWrong(false); }}>{answers[i]}</button>
+              </div>
+            ) : i === next ? (
+              <WordPicker list={list} onPick={(w) => setAnswers(answers.map((a, k) => (k === i ? w : a)))} />
+            ) : (
+              <span class="muted">—</span>
+            )}
+          </div>
         ))}
         {checkWrong && <p class="warn">{t('seed.checkWrong')}</p>}
         <button
+          disabled={next !== -1}
           onClick={() => {
             if (positions.every((p, i) => wordMatches(words[p]!, answers[i]!))) setStep('password');
-            else setCheckWrong(true);
+            else {
+              setAnswers(['', '', '']);
+              setCheckWrong(true);
+            }
           }}
         >
           {t('common.next')}
@@ -143,12 +206,13 @@ export function Create() {
 
 type RestoreTab = 'seed' | 'wif' | 'file';
 
-/** 復元（どちらの文脈でも可）: シードフレーズ・WIF・バックアップファイル。 */
+/** 復元（どちらの文脈でも可）: シードフレーズ・WIF・バックアップファイル。シードフレーズは、候補から 1 語ずつ登録する。 */
 export function Restore() {
   const { t, service, gate, network, go, refresh } = useApp();
   const [tab, setTab] = useState<RestoreTab>('seed');
-  const [mnemonic, setMnemonic] = useState('');
   const [version, setVersion] = useState<SeedVersion>('Bip39');
+  const [language, setLanguage] = useState<Bip39Language>('english');
+  const [phrase, setPhrase] = useState<string[]>([]);
   const [basePath, setBasePath] = useState('');
   const [wif, setWif] = useState('');
   const [file, setFile] = useState('');
@@ -159,6 +223,10 @@ export function Restore() {
   const action = useAction();
 
   const path = basePath.trim() !== '' ? basePath.trim() : version === 'Electrum1' ? ELECTRUM1_PATH : defaultBip39Path(network);
+  const mnemonic = phrase.join(' ');
+  // 必要な語数に達したとき、シードフレーズとして正しいか（導出パスの誤りは別に扱う）
+  const state = phraseState(phrase.length, version, () => seedProblem({ seedVersion: version, mnemonic, basePath: path }) !== 'mnemonic');
+  const seedReady = state === 'valid';
 
   async function done() {
     await refresh();
@@ -168,14 +236,22 @@ export function Restore() {
   if (differs) {
     return (
       <Screen title={t('restore.differsTitle')}>
-        <p class="notice">{t('restore.differs')}</p>
+        <DiffersNotice />
         <button onClick={() => void done()}>{t('common.ok')}</button>
       </Screen>
     );
   }
 
   const tabs: [RestoreTab, MessageKey][] = [['seed', 'restore.seed'], ['wif', 'restore.wif'], ['file', 'restore.file']];
-  const needsNewPassword = tab !== 'file';
+  // 新しいパスワードが要るのは、シード（登録が済んだとき）と WIF。ファイルは、元のパスワードで開く
+  const showPassword = tab === 'wif' || (tab === 'seed' && seedReady);
+  const showRestore = tab !== 'seed' || seedReady;
+  const changeType = (v: SeedVersion, l: Bip39Language) => {
+    setVersion(v);
+    setLanguage(l);
+    setPhrase([]); // 単語表が変わるので、登録はやり直し
+    setProblem(null);
+  };
 
   return (
     <Screen title={t('restore.title')} back={() => go(gate.context === 'app' ? 'create' : 'gate')}>
@@ -183,14 +259,34 @@ export function Restore() {
       {tab === 'seed' && (
         <>
           <Field label={t('seed.type')}>
-            <select value={version} onChange={(e) => setVersion(e.currentTarget.value as SeedVersion)}>
+            <select value={version} onChange={(e) => changeType(e.currentTarget.value as SeedVersion, language)}>
               <option value="Bip39">BIP39</option>
               <option value="Electrum1">Electrum1</option>
             </select>
           </Field>
-          <Field label={t('restore.mnemonic')}>
-            <textarea value={mnemonic} autocomplete="off" autocapitalize="none" spellcheck={false} onInput={(e) => setMnemonic(e.currentTarget.value)} />
-          </Field>
+          {version === 'Bip39' && (
+            <Field label={t('seed.language')}>
+              <select value={language} onChange={(e) => changeType(version, e.currentTarget.value as Bip39Language)}>
+                {Object.keys(BIP39_WORDLISTS).map((l) => <option key={l} value={l}>{l}</option>)}
+              </select>
+            </Field>
+          )}
+          <p class="muted">{t('seed.pickHint')}</p>
+          <p class="muted">{t('seed.registered', { value: String(phrase.length) })}</p>
+          <div class="chips">
+            {phrase.length === 0 && <span class="muted">{t('seed.noneRegistered')}</span>}
+            {phrase.map((w, i) => <span class="chip" key={i}><i>{i + 1}</i>{w}</span>)}
+          </div>
+          {state === 'invalid' && <p class="warn">{t('seed.invalidPhrase')}</p>}
+          {!seedReady && phrase.length < maxPhraseWords(version) && <WordPicker list={wordList(version, language)} onPick={(w) => setPhrase([...phrase, w])} />}
+          {phrase.length > 0 && (
+            <div class="row">
+              <button class="secondary" onClick={() => setPhrase(phrase.slice(0, -1))}>{t('seed.undo')}</button>
+              {(state === 'invalid' || phrase.length >= maxPhraseWords(version)) && !seedReady && (
+                <button class="danger" onClick={() => setPhrase([])}>{t('seed.clearAll')}</button>
+              )}
+            </div>
+          )}
           <details>
             <summary>{t('seed.advanced')}</summary>
             <Field label={t('restore.path')}>
@@ -218,7 +314,7 @@ export function Restore() {
           </Field>
         </>
       )}
-      {needsNewPassword && (
+      {showPassword && (
         <>
           <p class="muted">{gate.context === 'app' ? t('password.messageVault') : t('password.messageBrowser')}</p>
           <NewPassword value={pw} onChange={setPw} />
@@ -226,34 +322,35 @@ export function Restore() {
       )}
       {action.busy && <p class="muted">{t('restore.scanning')}</p>}
       <ErrorLine error={action.error} />
-      <button
-        disabled={action.busy || (needsNewPassword ? !passwordOk(pw) : filePw === '' || file.trim() === '')}
-        onClick={() =>
-          void action.run(async () => {
-            setProblem(null);
-            if (tab === 'seed') {
-              const spec: SeedSpec = { seedVersion: version, mnemonic: mnemonic.trim(), basePath: path };
-              const p = seedProblem(spec);
-              if (p !== null) {
-                setProblem(p === 'path' ? 'restore.invalidPath' : 'restore.invalidMnemonic');
-                return;
+      {showRestore && (
+        <button
+          disabled={action.busy || (showPassword ? !passwordOk(pw) : filePw === '' || file.trim() === '')}
+          onClick={() =>
+            void action.run(async () => {
+              setProblem(null);
+              if (tab === 'seed') {
+                const spec: SeedSpec = { seedVersion: version, mnemonic, basePath: path };
+                const p = seedProblem(spec);
+                if (p !== null) {
+                  setProblem(p === 'path' ? 'restore.invalidPath' : 'restore.invalidMnemonic');
+                  return;
+                }
+                const r = await service.restoreFromSeed(spec, pw[0]);
+                if (r.differsFromBip32) setDiffers(true);
+                else await done();
+              } else if (tab === 'wif') {
+                await service.restoreFromWif(wif.trim(), pw[0]);
+                await done();
+              } else {
+                await service.importVaultFile(file, filePw);
+                await done();
               }
-              if (version === 'Bip39' && detectBip39Language(mnemonic) === null) return;
-              const r = await service.restoreFromSeed(spec, pw[0]);
-              if (r.differsFromBip32) setDiffers(true);
-              else await done();
-            } else if (tab === 'wif') {
-              await service.restoreFromWif(wif.trim(), pw[0]);
-              await done();
-            } else {
-              await service.importVaultFile(file, filePw);
-              await done();
-            }
-          })
-        }
-      >
-        {t('restore.restore')}
-      </button>
+            })
+          }
+        >
+          {t('restore.restore')}
+        </button>
+      )}
     </Screen>
   );
 }

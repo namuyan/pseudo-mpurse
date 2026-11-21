@@ -32,6 +32,7 @@ function createServices() {
   const cb = new Counterblock(API_URL, (url, init) => fetch(url, { ...init, credentials: 'omit', referrerPolicy: 'no-referrer' }));
   const service = new WalletService({
     store: new IdbVaultStore(NETWORK),
+    other: { network: NETWORK === 'mainnet' ? ('testnet' as const) : ('mainnet' as const), store: new IdbVaultStore(NETWORK === 'mainnet' ? 'testnet' : 'mainnet') },
     session,
     network: NETWORK,
     gate: () => gateStateOf(readEnvironment()),

@@ -2,7 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { describeError, type ErrorText } from '../errors.ts';
 import { errorMessage } from '../i18n.ts';
-import { cleanPasted, MAX_PASTE_LENGTH, passwordState, splitAddress } from '../ui-logic.ts';
+import { cleanPasted, MAX_PASTE_LENGTH, passwordState, splitAddress, wordCandidates } from '../ui-logic.ts';
 import { useApp } from './app.ts';
 import type { MessageKey } from '../i18n.ts';
 
@@ -203,4 +203,53 @@ export function PersistLine() {
   const { persisted } = useStorage();
   const key = persisted === 'true' ? 'storage.yes' : persisted === 'false' ? 'storage.no' : 'storage.unknown';
   return <p class={persisted === 'false' ? 'warn' : 'muted'}>{t(key)}</p>;
+}
+
+/** 単語の入力: 2 文字以上を入力すると候補（6 つまで）が出る。候補を押すと `onPick` が呼ばれる（打ち間違いを減らす。復元・控えの確認）。 */
+export function WordPicker(props: { list: readonly string[]; onPick: (word: string) => void }) {
+  const { t } = useApp();
+  const [input, setInput] = useState('');
+  const field = useRef<HTMLInputElement>(null);
+  const candidates = wordCandidates(props.list, input);
+  return (
+    <div>
+      <input
+        ref={field}
+        class="mono word-input"
+        autocomplete="off"
+        autocapitalize="none"
+        spellcheck={false}
+        placeholder={t('seed.inputPlaceholder')}
+        value={input}
+        onInput={(e) => setInput(e.currentTarget.value)}
+      />
+      <div class="chips cands">
+        {candidates.map((w) => (
+          <button
+            key={w}
+            class="cand"
+            onClick={() => {
+              props.onPick(w);
+              setInput('');
+              field.current?.focus();
+            }}
+          >
+            {w}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** 非準拠導出の影響を受けるシードの注意（復元後・シードフレーズの表示で出す。06 章 2.5）。橙色で目立たせる。 */
+export function DiffersNotice() {
+  const { t } = useApp();
+  return (
+    <div class="notice caution-box">
+      <p class="caution">{t('restore.differs.head')}</p>
+      <p>{t('restore.differs')}</p>
+      <p class="caution">{t('restore.differs.sweep')}</p>
+    </div>
+  );
 }

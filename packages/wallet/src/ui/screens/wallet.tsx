@@ -72,10 +72,9 @@ export function Home() {
           {accounts.map((a) => <option key={a.address} value={a.address}>{a.name}</option>)}
         </select>
       )}
-      <div class="card">
-        <strong>{selected.name}</strong>
-        <div><Addr address={selected.address} /></div>
-        {link && <ExternalLink href={link}>{t('home.explorer')}</ExternalLink>}
+      <div class="addr-block">
+        <Addr address={selected.address} />
+        {link && <div><ExternalLink href={link}>{t('home.explorer')}</ExternalLink></div>}
       </div>
       <div class="row">
         <button onClick={() => go('send')}>{t('home.send')}</button>
@@ -148,7 +147,7 @@ export function Send() {
   const asset = kind === 'mona' ? 'MONA' : form.asset || assets[0]?.asset || '';
   const chooseKind = (k: 'mona' | 'asset') => {
     setKind(k);
-    setForm({ ...form, asset: k === 'mona' ? 'MONA' : assets[0]?.asset ?? '', amount: '' });
+    setForm({ ...form, asset: k === 'mona' ? 'MONA' : assets[0]?.asset ?? '', amount: '', memoType: 'no', memoValue: '' }); // Mona 送金のメモは使わない（誰でも見られるため）
     setFee(null);
   };
   const params = {
@@ -156,8 +155,8 @@ export function Send() {
     destination: form.to.trim(),
     asset,
     amount: form.amount.trim(),
-    memoType: form.memoType,
-    memoValue: form.memoType === 'no' ? '' : form.memoValue,
+    memoType: kind === 'mona' ? ('no' as const) : form.memoType,
+    memoValue: kind === 'mona' || form.memoType === 'no' ? '' : form.memoValue,
     feeRate: form.feeRate.trim(),
   };
 
@@ -176,7 +175,7 @@ export function Send() {
 
   const review = () =>
     void action.run(async () => {
-      const problem = sendFormProblem({ ...form, asset }, network);
+      const problem = sendFormProblem({ ...form, asset, memoType: params.memoType, memoValue: params.memoValue }, network);
       setFormError(problem);
       if (problem) return;
       setFee((await service.estimate(params)).fee);
@@ -238,17 +237,21 @@ export function Send() {
           </button>
         </>
       )}
-      <Field label={t('send.memoType')}>
-        <select value={form.memoType} onChange={(e) => set('memoType', e.currentTarget.value as MemoType)}>
-          <option value="no">{t('send.memo.no')}</option>
-          <option value="hex">{t('send.memo.hex')}</option>
-          <option value="plain">{t('send.memo.plain')}</option>
-        </select>
-      </Field>
-      {form.memoType !== 'no' && (
-        <Field label={t('send.memo')}>
-          <input class="mono" value={form.memoValue} onInput={(e) => set('memoValue', e.currentTarget.value)} />
+      {kind === 'asset' && (
+        <>
+        <Field label={t('send.memoType')}>
+          <select value={form.memoType} onChange={(e) => set('memoType', e.currentTarget.value as MemoType)}>
+            <option value="no">{t('send.memo.no')}</option>
+            <option value="hex">{t('send.memo.hex')}</option>
+            <option value="plain">{t('send.memo.plain')}</option>
+          </select>
         </Field>
+        {form.memoType !== 'no' && (
+          <Field label={t('send.memo')}>
+            <input class="mono" value={form.memoValue} onInput={(e) => set('memoValue', e.currentTarget.value)} />
+          </Field>
+        )}
+        </>
       )}
       <Field label={t('send.fee')}>
         <input class="mono" inputMode="decimal" value={form.feeRate} onInput={(e) => set('feeRate', e.currentTarget.value)} />

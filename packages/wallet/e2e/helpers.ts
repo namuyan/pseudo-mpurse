@@ -20,6 +20,7 @@ window.matchMedia = (q) => q.includes('display-mode: standalone')
 export const PASSWORD = 'Passw0rd-e2e';
 export const BROWSER_PASSWORD = 'Browser-pass9';
 export const wallet = vectors.wallets.find((w) => w.name.startsWith('Electrum1 "'))!;
+export const nonCompliant = vectors.wallets.find((w) => w.name.includes('non-compliant') && w.mnemonic.split(' ').length === 12)!;
 export const ADDRESS_0 = wallet.accounts[0]![0];
 export const ADDRESS_1 = wallet.accounts[1]![0];
 
@@ -104,6 +105,12 @@ export async function newContext(browser: Browser, kind: 'app' | 'browser', opts
   return { context, page };
 }
 
+/** 単語を入力して、候補から選ぶ（シードフレーズの復元・控えの確認）。 */
+export async function pickWord(page: Page, word: string): Promise<void> {
+  await page.locator('input.word-input').fill(word);
+  await page.locator('button.cand').filter({ hasText: new RegExp(`^${word}$`, 'u') }).click();
+}
+
 export async function acceptTerms(page: Page): Promise<void> {
   await page.getByRole('button', { name: '同意して始める' }).click();
 }
@@ -116,16 +123,17 @@ export async function createWallet(page: Page, password = PASSWORD): Promise<str
   const words = (await page.locator('.words li').allInnerTexts()).map((w) => w.replace(/^\d+\.\s*/u, '').trim());
   expect(words).toHaveLength(12);
   await page.getByRole('button', { name: 'シードフレーズを書き留めました' }).click();
-  const labels = await page.locator('main label').allInnerTexts();
-  const inputs = page.locator('main input');
-  for (const [i, label] of labels.entries()) {
+  // 控えの確認: 3 つの位置の単語を、入力 → 候補から選ぶ
+  const labels = await page.locator('.pick-row .label').allInnerTexts();
+  expect(labels).toHaveLength(3);
+  for (const label of labels) {
     const n = Number(/(\d+)/u.exec(label)![1]);
-    await inputs.nth(i).fill(words[n - 1]!);
+    await pickWord(page, words[n - 1]!);
   }
   await page.getByRole('button', { name: '次へ' }).click();
   await page.locator('input[type=password]').nth(0).fill(password);
   await page.locator('input[type=password]').nth(1).fill(password);
   await page.getByRole('button', { name: '同意して始める' }).click();
-  await expect(page.locator('main strong', { hasText: 'Account 1' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('.addr-block .addr')).toBeVisible({ timeout: 30_000 });
   return (await page.locator('.addr').first().innerText()).replace(/\s+/gu, '');
 }

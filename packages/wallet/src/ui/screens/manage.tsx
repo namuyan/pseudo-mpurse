@@ -1,7 +1,7 @@
 // アカウント管理とエクスポート。変更・秘密の表示は、パスワードを毎回確認する（06 章 6.1）。
 import { useState } from 'preact/hooks';
-import { mnemonicWords, type SeedSpec } from '@pseudo-mpurse/core';
-import { Addr, CopyButton, ErrorLine, Field, Screen, useAction } from '../components.tsx';
+import { differsFromBip32, mnemonicWords, seedBytes, type SeedSpec } from '@pseudo-mpurse/core';
+import { Addr, CopyButton, DiffersNotice, ErrorLine, Field, Screen, useAction } from '../components.tsx';
 import { useApp } from '../app.ts';
 
 type Dialog =
@@ -81,6 +81,16 @@ export function Accounts() {
   );
 }
 
+/** このシードが、BIP32 に従う他のウォレットと別のアドレスになるか（06 章 2.5）。 */
+function seedDiffers(spec: SeedSpec): boolean {
+  const seed = seedBytes(spec);
+  try {
+    return differsFromBip32(seed, `${spec.basePath}0`);
+  } finally {
+    seed.fill(0);
+  }
+}
+
 type Reveal = { kind: 'seed'; spec: SeedSpec } | { kind: 'wif'; value: string } | { kind: 'file'; text: string };
 
 /** シードフレーズ・WIF・バックアップファイルの書き出し（アプリだけ）。表示のたびにパスワードを再入力する。 */
@@ -117,6 +127,7 @@ export function Export() {
           <p class="warn">{t('export.warning')}</p>
           {shown.kind === 'seed' && (
             <>
+              {seedDiffers(shown.spec) && <DiffersNotice />}
               <ol class="words">{mnemonicWords(shown.spec).map((w, i) => <li key={i}>{w}</li>)}</ol>
               <p class="muted">{t('seed.path')}: <span class="mono">{shown.spec.basePath}</span></p>
             </>
