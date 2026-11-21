@@ -5,4 +5,4 @@
 - `gen-message-vectors.cjs` / `check-message-with-reference.cjs`: メッセージ署名のテストベクタの生成と、参照実装との相互検証（06 章 4）。
 - `gen-tx-vectors.cjs`: tx のテストベクタ（未署名 tx・txid・署名済み hex）を bitcore-lib から生成する（`packages/core/test/_tx-vectors.ts`）。
 - `compare-mpchain-with-reference.mjs`: counterblock クライアントを、参照実装 `util.mpchain.ts` と同じ偽のサーバーで比べる。
-- `check-counterblock`（予定）: counterblock API の応答と CORS を確認する。参照実装の `tools/check-counterblock.js` を移植する。
+- `check-counterblock.mjs`: counterblock のエンドポイントの応答と CORS を確かめる（参照実装の `tools/check-counterblock.js` の移植）。`node tools/check-counterblock.mjs <アドレス> [エンドポイント] [txid]`。呼び出しは 3 秒おく。
