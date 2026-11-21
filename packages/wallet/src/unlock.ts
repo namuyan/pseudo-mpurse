@@ -15,7 +15,7 @@ export const CHECK_INTERVAL_MS = 30_000;
 export class UnlockSession {
   private keys = new Map<string, Uint8Array>();
   private lastOperation = 0;
-  private readonly timeoutMs: number;
+  private timeoutMs: number;
   private readonly now: () => number;
 
   constructor(timeoutMs: number = AUTO_LOCK_MS, now: () => number = Date.now) {
@@ -32,6 +32,12 @@ export class UnlockSession {
     this.lock();
     for (const [address, key] of keys) this.keys.set(address, key);
     this.lastOperation = this.now();
+  }
+
+  /** 自動ロックまでの時間を変える（設定の変更。今の解錠にも次の判定から効く）。 */
+  setTimeoutMs(ms: number): void {
+    if (!Number.isFinite(ms) || ms <= 0) throw new Error('unlock: invalid timeout');
+    this.timeoutMs = ms;
   }
 
   /** 解錠状態か。経過していれば、ここでロックする。 */

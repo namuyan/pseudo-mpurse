@@ -186,6 +186,38 @@ test('送金: 解錠した鍵で署名して送る。ロック中は unlock: loc
   await assert.rejects(service.send({ ...params, source: dst }), /unknown address/);
 });
 
+test('見積もり: 鍵を使わず手数料を返す。全額は、残高から手数料を引いた額を探す', async () => {
+  const key = deriveAccountKey(spec, 0);
+  const src = address(key, 'mainnet');
+  const dst = address(deriveAccountKey(spec, 1), 'mainnet');
+  const script = (k: Uint8Array) => p2pkhScript(hash160(publicKey(k)));
+  const calls: unknown[] = [];
+  const { cb } = fakeCb(new Set(), (method, params) => {
+    if (method === 'get_assets_info') return params.assetsList.map((a: string) => ({ asset: a, divisible: true }));
+    if (method === 'proxy_to_counterpartyd') {
+      calls.push(params.params.quantity);
+      const q = BigInt(params.params.quantity);
+      return {
+        btc_fee: 20_000,
+        tx_hex: serializeTxHex({
+          version: 1, lockTime: 0,
+          inputs: [{ txid: 'ab'.repeat(32), vout: 0, script: script(key), sequence: 0xffffffff }],
+          outputs: [{ value: q, script: script(deriveAccountKey(spec, 1)) }],
+        }),
+      };
+    }
+    return undefined;
+  });
+  const { service } = setup({ gate: BROWSER, cb });
+  await service.restoreFromSeed(spec, PASSWORD);
+  service.lock(); // 見積もりは鍵を使わないので、ロック中でも動く
+  const base = { source: src, destination: dst, feeRate: 101 };
+  assert.deepEqual(await service.estimate({ ...base, asset: 'MONA', amount: '1' }), { fee: 20_000 });
+  const max = await service.maxMona(base, 100_000_000);
+  assert.equal(max, 100_000_000 - 20_000);
+  assert.ok(calls.length >= 2);
+});
+
 test('Vault の削除（初期化）: ロックして保存を消す', async () => {
   const { service } = setup();
   await service.restoreFromWif(vectors.imported.wif, PASSWORD);

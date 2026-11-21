@@ -81,3 +81,12 @@ test('不正なタイムアウトは拒否する', () => {
   assert.throws(() => new UnlockSession(0), /invalid timeout/);
   assert.throws(() => new UnlockSession(Number.NaN), /invalid timeout/);
 });
+
+test('自動ロックの時間を変えると、次の判定から効く。不正な値は拒否', () => {
+  const { clock, session, key } = setup();
+  session.unlock(new Map([['M1', key]]));
+  session.setTimeoutMs(60_000);
+  clock.advance(60_000);
+  assert.equal(session.check(), false);
+  assert.throws(() => session.setTimeoutMs(0), /invalid timeout/);
+});

@@ -7,7 +7,9 @@
 // - ロック中の送金・署名は `unlock: locked`。画面はパスワードを入力させて `unlock` してから、もう一度呼ぶ（Q31 ④）。
 
 import {
+  buildSend,
   calibrateIterations,
+  findMaxSendAmount,
   countUsedAccounts,
   decryptVault,
   encryptVault,
@@ -255,6 +257,23 @@ export class WalletService {
     assertAllowed('spend', this.deps.gate());
     const full: SendParams = { ...params, network: this.deps.network };
     return this.deps.session.withKey(params.source, (key) => sendAsset(this.deps.cb, full, key));
+  }
+
+  /** 送金の手数料の見積もり（`create_send` で試しの tx を作る。UTXO はロックしない）。鍵は使わない。 */
+  async estimate(params: Omit<SendParams, 'network'>): Promise<{ fee: number }> {
+    assertAllowed('spend', this.deps.gate());
+    const built = await buildSend(this.deps.cb, { ...params, network: this.deps.network });
+    return { fee: built.fee };
+  }
+
+  /** MONA を、手数料を払って最大いくら送れるか（satoshi）。`balanceSat` は MONA の残高。 */
+  async maxMona(params: Omit<SendParams, 'network' | 'asset' | 'amount'>, balanceSat: number): Promise<number> {
+    assertAllowed('spend', this.deps.gate());
+    const rate = Number(params.feeRate);
+    return findMaxSendAmount(balanceSat, rate, async (sat) => {
+      const amount = `${Math.floor(sat / 1e8)}.${String(sat % 1e8).padStart(8, '0')}`;
+      return (await this.estimate({ ...params, asset: 'MONA', amount })).fee;
+    });
   }
 
   /** メッセージに署名する（Bitcoin 方式の compact 署名の Base64）。ロック中は `unlock: locked`。 */
