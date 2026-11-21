@@ -4,7 +4,7 @@
 // Android・PC の Chrome ではアプリとブラウザのストレージが共有されるので、この制限は構造的な分離ではなく、
 // コードによる制限である（オリジン分離は見送り。Q24）。
 
-import type { RunContext } from './context.ts';
+import { contextOf, type Environment, type RunContext } from './context.ts';
 
 export type Action =
   /** 新しいシードの生成。アプリだけ。 */
@@ -31,6 +31,12 @@ export interface GateState {
   /** サイトからの要求を処理している画面（シムが開いたポップアップ）か。 */
   readonly request: boolean;
 }
+
+/** 環境から文脈ゲートの状態を作る。`/connect/`（シムが開く入口）は、最初から要求処理中として扱う（Q23）。 */
+export const gateStateOf = (env: Environment): GateState => ({
+  context: contextOf(env),
+  request: env.entry === 'connect',
+});
 
 interface Rule {
   readonly app: boolean;
