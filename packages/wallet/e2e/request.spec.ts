@@ -224,3 +224,32 @@ test('アカウント: 承認のあとウォレットで Account 2 を選ぶと�
   await expect(site.locator('#out')).toHaveText(/^ok:"[A-Za-z0-9+/=]{88}"$/u);
   await popup.waitForEvent('close');
 });
+
+// Phase 5 の実機確認用の tx（`create_send` で作った XMP 0.01 の enhanced send。送り先はデータの中にあり、出力には無い）。
+// 入力とおつりを、この試験のアカウントのものに差し替える（データの ARC4 の鍵は vin[0] の txid なので、変わらない）。
+const ENHANCED_SEND =
+  '0100000001bfc9bb0e41b1fb16983ed7c7ef6019aa516e60bff1f77948536b8dc8cfc41cbf010000001976a914bb630bd2fdfebf50acee6ecd8f1b79f40447d7a788acffffffff020000000000000000306a2ea61c48494df3179cb1da9f89d7e156bfdc4282704dd23ecf53a55a624181109844f1d83b829a6c1a818485fe39ea3998c304000000001976a914bb630bd2fdfebf50acee6ecd8f1b79f40447d7a788ac00000000';
+const ENHANCED_TO = 'MMqUwRJbAUA7UVybDederPLthcyXzZMQT2';
+
+test('signRawTransaction: enhanced send の送り先（データの中）と数量が、承認画面に出る。署名した hex が返る', async ({ browser }) => {
+  const { context, site, address } = await setup(browser);
+  await mockPrevout(context, address);
+  const me = decodeAddress(address)!;
+  const t = parseTx(ENHANCED_SEND);
+  const hex = serializeTxHex({
+    ...t,
+    inputs: [{ ...t.inputs[0]!, script: p2pkhScript(me.hash) }],
+    outputs: t.outputs.map((o, i) => (i === 1 ? { ...o, value: 49_975_000n, script: p2pkhScript(me.hash) } : o)), // 前の出力は 0.5 MONA、手数料 0.00025
+  });
+  await site.evaluate((h) => ((window as unknown as { RAW: string }).RAW = h), hex);
+  const popup = await openPopup(site, 'raw');
+  await unlock(popup);
+  await popup.getByRole('button', { name: '承認' }).click();
+  await expect(popup.getByText('XMP を 1000000（最小単位）送ります。')).toBeVisible();
+  await expect(popup.getByRole('heading', { name: 'アセットの送り先' })).toBeVisible();
+  const row = popup.locator('li', { hasText: 'XMP 1000000（最小単位）' });
+  expect((await row.locator('.addr').innerText()).replace(/\s+/gu, '')).toBe(ENHANCED_TO);
+  await popup.getByRole('button', { name: '署名', exact: true }).click();
+  await expect(site.locator('#out')).toHaveText(/^ok:"[0-9a-f]+"$/u);
+  await popup.waitForEvent('close');
+});

@@ -2,9 +2,10 @@
 // 取引を読んだ結果（宛先・手数料・MP/DAM の解釈・拒否の理由）を見せ、署名してよい取引だけ署名できる。
 // 判定はサービス側で署名の直前にもう一度行う（この画面の表示を信用しない）。
 import { useEffect, useState } from 'preact/hooks';
-import type { Inspected, MpMessage, DamMessage } from '@pseudo-mpurse/core';
+import type { AssetRecipient, Inspected, MpMessage, DamMessage } from '@pseudo-mpurse/core';
 import type { AccountInfo } from '../../accounts.ts';
 import { describeError, type ErrorText } from '../../errors.ts';
+import { escapeInvisible } from '../../ui-logic.ts';
 import type { MessageKey } from '../../i18n.ts';
 import { useApp } from '../app.ts';
 import { Addr, ErrorLine, Screen, Spinner, useAction } from '../components.tsx';
@@ -29,34 +30,76 @@ export function formatSat(sat: bigint): string {
 }
 
 
-function mpText(t: (k: MessageKey, p?: Record<string, string>) => string, m: MpMessage): string {
+type Translate = (k: MessageKey, p?: Record<string, string>) => string;
+
+/** メモのバイト列を、読める形にする（UTF-8 として読めれば文字、読めなければ 16 進）。サイトが決めた文字列なので、見えない文字は見える形にする。 */
+function memoText(bytes: Uint8Array, isHex = false): string {
+  const hex = `0x${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+  if (isHex) return hex;
+  try {
+    return escapeInvisible(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    return hex;
+  }
+}
+
+const short = (hash: string): string => `${hash.slice(0, 8)}…${hash.slice(-8)}`;
+
+function mpText(t: Translate, m: MpMessage): string {
+  const q = (n: bigint): string => n.toString();
   switch (m.type) {
     case 'send':
-      return t('raw.mp.send', { asset: m.asset, quantity: m.quantity.toString() });
+      return t('raw.mp.send', { asset: m.asset, quantity: q(m.quantity) });
     case 'enhanced_send':
-      return t('raw.mp.enhancedSend', { asset: m.asset, quantity: m.quantity.toString() });
+      return t('raw.mp.enhancedSend', { asset: m.asset, quantity: q(m.quantity) }) + (m.memo.length > 0 ? ` ${t('raw.mp.memo', { memo: memoText(m.memo) })}` : '');
+    case 'mpma':
+      return t('raw.mp.mpma', { count: String(m.sends.length) });
     case 'issuance':
-      return t('raw.mp.issuance', { asset: m.asset, quantity: m.quantity.toString(), description: m.description });
+      return t('raw.mp.issuance', { asset: m.asset, quantity: q(m.quantity), description: escapeInvisible(m.description) });
+    case 'subasset_issuance':
+      return t('raw.mp.subasset', { subasset: m.subasset, asset: m.asset, quantity: q(m.quantity), description: escapeInvisible(m.description) });
     case 'sweep':
       return t('raw.mp.sweep');
+    case 'order':
+      return t('raw.mp.order', { giveAsset: m.giveAsset, giveQuantity: q(m.giveQuantity), getAsset: m.getAsset, getQuantity: q(m.getQuantity), expiration: String(m.expiration), fee: q(m.feeRequired) });
+    case 'btcpay':
+      return t('raw.mp.btcpay', { tx0: short(m.tx0Hash), tx1: short(m.tx1Hash) });
+    case 'cancel':
+      return t('raw.mp.cancel', { hash: short(m.offerHash) });
+    case 'dividend':
+      return t('raw.mp.dividend', { asset: m.asset, perUnit: q(m.quantityPerUnit), dividendAsset: m.dividendAsset });
+    case 'destroy':
+      return t('raw.mp.destroy', { asset: m.asset, quantity: q(m.quantity), tag: m.tag });
+    case 'broadcast':
+      return t('raw.mp.broadcast', { text: escapeInvisible(m.text), timestamp: String(m.timestamp), value: String(m.value), fee: String(m.feeFraction / 1e6) });
+    case 'dispenser':
+      return m.status === 'open'
+        ? t('raw.mp.dispenserOpen', { asset: m.asset, give: q(m.giveQuantity), escrow: q(m.escrowQuantity), rate: formatSat(m.mainchainRate) })
+        : t('raw.mp.dispenserClose', { asset: m.asset });
     default:
       return t('raw.mp.unsupported', { id: String(m.id) });
   }
 }
 
-function damText(t: (k: MessageKey, p?: Record<string, string>) => string, m: DamMessage): string {
+function damText(t: Translate, m: DamMessage): string {
   switch (m.type) {
     case 'thread_create':
-      return t('raw.dam.threadCreate', { title: m.title });
+      return t('raw.dam.threadCreate', { title: escapeInvisible(m.title) });
     case 'thread_meta':
       return t('raw.dam.threadMeta', { id: String(m.threadId) });
     case 'thread_post':
-      return t('raw.dam.threadPost', { id: String(m.threadId), text: m.text });
+      return t('raw.dam.threadPost', { id: String(m.threadId), text: escapeInvisible(m.text) });
     case 'thread_tipping':
-      return t('raw.dam.threadTipping', { id: String(m.threadId), comment: m.comment });
+      return t('raw.dam.threadTipping', { id: String(m.threadId), comment: escapeInvisible(m.comment) });
     default:
       return t('raw.dam.profileMeta');
   }
+}
+
+/** アセットの送り先の 1 行。 */
+function recipientText(t: Translate, r: AssetRecipient): string {
+  if (r.asset === '*') return t('raw.recipient.all');
+  return r.quantity === null ? t('raw.recipient.right', { asset: r.asset }) : t('raw.recipient.amount', { asset: r.asset, quantity: r.quantity.toString() });
 }
 
 export function RawTx(props: { request: RawRequest }) {
@@ -109,6 +152,16 @@ export function RawTx(props: { request: RawRequest }) {
       {verdict.mp && <p><strong>{t('raw.kindMp')}</strong> {mpText(t, verdict.mp)}</p>}
       {verdict.dam && <p><strong>{t('raw.kindDam')}</strong> {damText(t, verdict.dam)}</p>}
       {verdict.kind === 'plain' && <p>{t('raw.kindPlain')}</p>}
+      {verdict.recipients.length > 0 && (
+        <>
+          <h2>{t('raw.assetTo')}</h2>
+          <ul>
+            {verdict.recipients.map((r, i) => (
+              <li key={i}><Addr address={r.address} /> {recipientText(t, r)}</li>
+            ))}
+          </ul>
+        </>
+      )}
       {flow.toOthers.length > 0 && (
         <>
           <h2>{t('raw.toOthers')}</h2>

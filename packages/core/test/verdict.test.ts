@@ -38,12 +38,14 @@ test('実取引の enhanced send（MP）: 署名してよい。他人宛ての M
   }
 });
 
-test('実取引の sweep は既定で不可（allowSweep で許す）。subasset 発行（未対応）は不可', () => {
+test('実取引の sweep は既定で不可（allowSweep で許す）。subasset 発行は署名してよい', () => {
   const sweep = fromReal('6923117f');
   assert.equal(problems(verify(sweep.tx, sweep.prev, sweep.self)), 'mp-sweep');
   assert.equal(verify(sweep.tx, sweep.prev, sweep.self, { allowSweep: true }).allowed, true);
   const sub = fromReal('1a03f753');
-  assert.equal(problems(verify(sub.tx, sub.prev, sub.self)), 'mp-unsupported');
+  const subVerdict = verify(sub.tx, sub.prev, sub.self);
+  assert.equal(subVerdict.allowed, true);
+  assert.equal(subVerdict.mp?.type, 'subasset_issuance');
   const iss = fromReal('d52d6fcb');
   assert.equal(verify(iss.tx, iss.prev, iss.self).mp?.type, 'issuance');
 });

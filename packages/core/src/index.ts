@@ -72,11 +72,11 @@ export {
 } from './seed.ts';
 export type { Bip39Language, SeedProblem, SeedSpec, SeedVersion } from './seed.ts';
 export { arc4 } from './arc4.ts';
-export { assetName, decodeMp, MP_PREFIX } from './mp.ts';
-export type { MpDecode, MpMessage } from './mp.ts';
+export { assetName, decodeMp, mpAddress, MP_PREFIX } from './mp.ts';
+export type { MpDecode, MpMemo, MpMessage, MpmaSend } from './mp.ts';
 export { DAM_MAINNET_MAGIC, DAM_PROTO_VERSION, isDamMagic, parseDam } from './dam.ts';
 export type { DamMessage, DamOptions, DamParse } from './dam.ts';
 export { MAX_FEE_PER_BYTE, MAX_FEE_SAT, verifyTx } from './verdict.ts';
-export type { PrevOut, Problem, Recipient, Verdict, VerifyOptions } from './verdict.ts';
+export type { AssetRecipient, PrevOut, Problem, Recipient, Verdict, VerifyOptions } from './verdict.ts';
 export { inspectRaw, MAX_RAW_INPUTS, sendInspected, signInspected } from './raw.ts';
 export type { Inspected } from './raw.ts';

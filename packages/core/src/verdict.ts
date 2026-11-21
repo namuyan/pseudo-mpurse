@@ -11,7 +11,7 @@
 
 import { encodeAddress } from './address.ts';
 import { parseDam, type DamMessage } from './dam.ts';
-import { decodeMp, type MpMessage } from './mp.ts';
+import { decodeMp, mpAddress, type MpMessage } from './mp.ts';
 import { classifyScript, type ScriptInfo } from './script.ts';
 import { MAX_DATA_OUTPUT_SAT } from './send.ts';
 import type { NetworkName } from './networks.ts';
@@ -32,6 +32,7 @@ export type Problem =
   | 'data-undecodable' // MP のデータがあるが解釈できない（P2SH エンコードなど）
   | 'mp-unsupported' // 未対応の MP の種別
   | 'mp-sweep' // MP の sweep（全残高・全発行権の移転）
+  | 'mp-destination' // MP の送り先が、このネットワークで使えない形・数（誰も使えないアドレスへ送ることになる）
   | 'pays-others' // データのある取引で、他人へ多額の MONA を払う
   | 'data-output-value' // データの出力に、多額の MONA が載っている
   | 'fee-negative'
@@ -42,12 +43,21 @@ export interface Recipient {
   readonly value: bigint;
 }
 
+/** アセットの送り先（メッセージが名指しする、または宛先の出力が示すもの）。`quantity` が null は数量の無い移転（発行権・全資産）。 */
+export interface AssetRecipient {
+  readonly address: string;
+  readonly asset: string;
+  readonly quantity: bigint | null;
+}
+
 export interface Verdict {
   readonly allowed: boolean;
   readonly problems: readonly Problem[];
   readonly kind: 'plain' | 'mp' | 'dam';
   readonly mp?: MpMessage;
   readonly dam?: DamMessage;
+  /** MP のメッセージが、アセットを送る・移す先。承認画面で必ず見せる（送り先がデータの中にあるものがあるため）。 */
+  readonly recipients: readonly AssetRecipient[];
   /** 承認画面の資金移動の要約（07 章 4）。 */
   readonly flow: {
     readonly inputTotal: bigint;
@@ -99,6 +109,8 @@ export function verifyTx(tx: Tx, prevouts: readonly PrevOut[], options: VerifyOp
   let damMessage: DamMessage | undefined;
   const dataOutputs = new Set<number>();
   let tippingOutput = -1;
+  const recipients: AssetRecipient[] = [];
+  const paymentOutputs = new Set<number>(); // データのある取引でも、額を制限しない出力（btcpay の支払い）
   if (mp.kind === 'undecodable') {
     problems.add('data-undecodable');
   } else if (mp.kind === 'mp' && dam !== null) {
@@ -109,6 +121,11 @@ export function verifyTx(tx: Tx, prevouts: readonly PrevOut[], options: VerifyOp
     mp.dataOutputs.forEach((i) => dataOutputs.add(i));
     if (mp.message.type === 'unsupported') problems.add('mp-unsupported');
     if (mp.message.type === 'sweep' && options.allowSweep !== true) problems.add('mp-sweep');
+    const found = mpRecipients(tx, mp.message, mp.destinationOutputs, options.network);
+    if (found === null) problems.add('mp-destination');
+    else recipients.push(...found);
+    // btcpay は、注文の相手へ MONA を払う取引（宛先の出力がちょうど 1 つ）。この支払いだけは額を制限しない（承認画面で見せる）
+    if (mp.message.type === 'btcpay' && mp.destinationOutputs.length === 1) paymentOutputs.add(mp.destinationOutputs[0]!);
   } else if (dam !== null) {
     kind = 'dam';
     damMessage = dam.message;
@@ -131,11 +148,11 @@ export function verifyTx(tx: Tx, prevouts: readonly PrevOut[], options: VerifyOp
       toSelf += out.value;
     } else if (info.type === 'p2pkh' || info.type === 'p2sh') {
       toOthers.push({ address: encodeAddress(info.hash, info.type, options.network), value: out.value });
-      const limited = kind !== 'plain' && i !== tippingOutput;
+      const limited = kind !== 'plain' && i !== tippingOutput && !paymentOutputs.has(i);
       if (limited && out.value > MAX_DATA_OUTPUT_SAT) problems.add('pays-others');
     } else if (info.type === 'p2wpkh') {
       toOthers.push({ address: `p2wpkh:${Array.from(info.hash, (b) => b.toString(16).padStart(2, '0')).join('')}`, value: out.value });
-      if (kind !== 'plain' && i !== tippingOutput && out.value > MAX_DATA_OUTPUT_SAT) problems.add('pays-others');
+      if (kind !== 'plain' && i !== tippingOutput && !paymentOutputs.has(i) && out.value > MAX_DATA_OUTPUT_SAT) problems.add('pays-others');
     } else {
       problems.add('unexplained-output'); // OP_RETURN・multisig（データとして読めないもの）・P2PK・P2WSH・非標準
     }
@@ -158,6 +175,59 @@ export function verifyTx(tx: Tx, prevouts: readonly PrevOut[], options: VerifyOp
     kind,
     ...(message ? { mp: message } : {}),
     ...(damMessage ? { dam: damMessage } : {}),
+    recipients,
     flow: { inputTotal, toSelf, toOthers, dataTotal, fee, size },
   };
+}
+
+/** 出力の送り先（P2PKH・P2SH・P2WPKH）。ほかは null。 */
+function outputAddress(script: Uint8Array, network: NetworkName): string | null {
+  const info = classifyScript(script);
+  if (info.type === 'p2pkh' || info.type === 'p2sh') return encodeAddress(info.hash, info.type, network);
+  if (info.type === 'p2wpkh') return `p2wpkh:${Array.from(info.hash, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+  return null;
+}
+
+/**
+ * MP のメッセージの送り先。数・形が合わなければ null（送り先が誰にも使えない、またはノードがどう読むか分からない）。
+ * - send: 宛先の出力がちょうど 1 つ（アセットの送り先はその出力）
+ * - issuance・subasset: 宛先の出力は 0 または 1（1 つなら発行権の移転先）
+ * - enhanced_send・mpma・sweep: データの中の送り先
+ * - btcpay: 宛先の出力がちょうど 1 つ（MONA の支払い先。アセットは動かない）
+ */
+function mpRecipients(tx: Tx, message: MpMessage, destinationOutputs: readonly number[], network: NetworkName): AssetRecipient[] | null {
+  const outputTo = destinationOutputs.map((i) => outputAddress(tx.outputs[i]!.script, network));
+  switch (message.type) {
+    case 'send': {
+      const to = outputTo[0];
+      return outputTo.length === 1 && typeof to === 'string' ? [{ address: to, asset: message.asset, quantity: message.quantity }] : null;
+    }
+    case 'issuance':
+    case 'subasset_issuance': {
+      if (outputTo.length > 1 || outputTo.includes(null)) return null;
+      const name = message.type === 'subasset_issuance' ? message.subasset : message.asset;
+      return outputTo.length === 0 ? [] : [{ address: outputTo[0]!, asset: name, quantity: null }];
+    }
+    case 'btcpay':
+      return outputTo.length === 1 && outputTo[0] !== null ? [] : null;
+    case 'enhanced_send': {
+      const to = mpAddress(message.destinationVersion, message.destinationHash, network);
+      return to === null ? null : [{ address: to, asset: message.asset, quantity: message.quantity }];
+    }
+    case 'sweep': {
+      const to = mpAddress(message.destinationVersion, message.destinationHash, network);
+      return to === null ? null : [{ address: to, asset: '*', quantity: null }];
+    }
+    case 'mpma': {
+      const out: AssetRecipient[] = [];
+      for (const send of message.sends) {
+        const to = mpAddress(send.destinationVersion, send.destinationHash, network);
+        if (to === null) return null;
+        out.push({ address: to, asset: send.asset, quantity: send.quantity });
+      }
+      return out;
+    }
+    default:
+      return []; // order・cancel・dividend・destroy・broadcast・dispenser・未対応: 送り先はない
+  }
 }

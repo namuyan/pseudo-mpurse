@@ -27,7 +27,7 @@ test('assetName: MONA・XMP・英字名・数値名。範囲外は null', () => 
 });
 
 // 07 章 5.3 の mainnet の実取引（種別は利用者の申告。ここでデコードにより確認する）
-test('実取引: send は enhanced send、sweep は sweep、issuance は issuance（multisig 運搬の 1 件は subasset = 未対応）', () => {
+test('実取引: send は enhanced send、sweep は sweep、issuance は issuance、multisig 運搬の 1 件は subasset の発行', () => {
   const kinds = new Map(realTxs.map((t) => [t.txid.slice(0, 8), decodeMp(parseTx(t.hex))]));
   const msg = (id: string) => {
     const r = kinds.get(id)!;
@@ -39,7 +39,10 @@ test('実取引: send は enhanced send、sweep は sweep、issuance は issuanc
   assert.equal(msg('f24621e0').type, 'enhanced_send');
   assert.equal(msg('6923117f').type, 'sweep');
   assert.deepEqual(msg('d52d6fcb'), { type: 'issuance', asset: 'A6212314193024386123', quantity: 1n, divisible: false, flags: 0, description: '' });
-  assert.deepEqual(msg('1a03f753'), { type: 'unsupported', id: 21 });
+  const sub = msg('1a03f753');
+  assert.ok(sub.type === 'subasset_issuance');
+  assert.deepEqual([sub.asset, sub.subasset, sub.quantity, sub.divisible], ['A15584094648165579036', 'REALCOIN.2022', 1n, false]);
+  assert.match(sub.description, /^\{"monacard":/u);
   const multisig = kinds.get('1a03f753')!;
   assert.equal(multisig.kind === 'mp' && multisig.dataOutputs.length, 6); // multisig 6 つにデータが載っている
 });
