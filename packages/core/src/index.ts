@@ -43,3 +43,6 @@ export {
 export type { TransferAccount, TransferBundle, TransferKey, TransferRequest } from './transfer.ts';
 export { checkPassword, PASSWORD_MIN_LENGTH } from './password.ts';
 export type { PasswordCheck, PasswordProblem } from './password.ts';
+export { addDecimal, compareDecimal, parseDecimal, shiftDecimal, toBigInt, toFixed } from './decimal.ts';
+export type { Decimal } from './decimal.ts';
+export { isAmountWithin, isFeeCovered, SATOSHI, toDecimal, toFeePerKb, toQuantity } from './amount.ts';
