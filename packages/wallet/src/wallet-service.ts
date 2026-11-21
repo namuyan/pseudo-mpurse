@@ -59,6 +59,8 @@ export interface WalletDeps {
   /** 呼ぶたびに、現在の文脈ゲートの状態を返す（判定のたびに評価する。キャッシュしない）。 */
   readonly gate: () => GateState;
   readonly cb: Counterblock;
+  /** もう一方のネットワークの Vault の保存先（mainnet ⇄ testnet。シードを引き継ぐ。`deriveFromOtherNetwork`）。 */
+  readonly other?: { readonly network: NetworkName; readonly store: VaultStore };
   /** Vault を保存した直後に呼ぶ（ストレージの永続化の要求。失敗しても続ける）。 */
   readonly persist?: () => Promise<unknown>;
   /** Vault の反復回数（保存のたびの再暗号化では、既存の回数を使う）。テストでは固定値を渡す。 */
@@ -148,6 +150,36 @@ export class WalletService {
     }
     const plain = newHdVault(spec, generateVaultId(), count);
     return { accounts: await this.save(plain, password, await this.newIterations()), differsFromBip32: plain.meta.differsFromBip32 === true };
+  }
+
+  /** もう一方のネットワークに Vault があるか（シードを引き継げる可能性。中身は復号しない）。 */
+  async hasOtherNetworkVault(): Promise<boolean> {
+    return (await this.deps.other?.store.load()) != null;
+  }
+
+  /**
+   * もう一方のネットワークの Vault のシードから、このネットワークの Vault を作る（アプリだけ）。
+   * 同じシード・同じアカウント数・同じパスワード。BIP39 の既定の導出パスは、このネットワークの既定に替える（mainnet は coin 22、testnet は 1）。
+   * 導出パスを自分で変えていたときは、そのまま使う。
+   */
+  async deriveFromOtherNetwork(password: string): Promise<{ accounts: readonly AccountInfo[]; differsFromBip32: boolean }> {
+    assertAllowed('generate-seed', this.deps.gate());
+    await this.mustBeEmpty();
+    const { other, network } = this.deps;
+    const record = (await other?.store.load()) ?? null;
+    if (!other || record === null) return fail('no vault on the other network');
+    const source = await decryptVault(record, password, other.network);
+    const hd = source.hdkey;
+    if (!hd) return fail('no seed in this vault');
+    const basePath = hd.seedVersion === 'Bip39' && hd.basePath === defaultBip39Path(other.network) ? defaultBip39Path(network) : hd.basePath;
+    const plain = newHdVault({ seedVersion: hd.seedVersion, mnemonic: hd.mnemonic, basePath }, generateVaultId(), hd.numberOfAccounts);
+    // アカウントの名前を引き継ぐ（導出したものだけ。WIF のアカウントは別のネットワークの鍵なので引き継がない）
+    const names = new Map(source.meta.accounts.filter((a) => a.source === 'hd').map((a) => [a.index, a.name]));
+    const named: VaultPlain = {
+      ...plain,
+      meta: { ...plain.meta, accounts: plain.meta.accounts.map((a) => ({ ...a, name: names.get(a.index) ?? a.name })) },
+    };
+    return { accounts: await this.save(named, password, await this.newIterations()), differsFromBip32: plain.meta.differsFromBip32 === true };
   }
 
   /** WIF 1 つから Vault を作る（シードなし。どちらの文脈でも可）。 */

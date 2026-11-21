@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assetList, cleanPasted, monaToSat, passwordState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, wordMatches } from '../src/ui-logic.ts';
+import { assetList, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, wordCandidates, wordMatches } from '../src/ui-logic.ts';
 
 test('控えの確認の位置: 重ならず昇順。乱数に依らず条件を満たす', () => {
   for (let i = 0; i < 200; i++) {
@@ -68,4 +68,36 @@ test('送れるアセットの一覧: XMP が先頭。MONA・数量 0・重複�
     [{ asset: 'XMP', quantity: '2.5' }, { asset: 'AAA', quantity: '1' }]);
   assert.deepEqual(assetList('0', []), []);
   assert.deepEqual(assetList('0', [{ asset: 'XMP', quantity: '4' }, { asset: 'BBB', quantity: '2' }]), [{ asset: 'XMP', quantity: '4' }, { asset: 'BBB', quantity: '2' }]);
+});
+
+test('単語の候補: 2 文字以上、前方一致が 6 つ以下のときだけ。完全一致の語は先頭に出す', () => {
+  const list = ['abandon', 'ability', 'able', 'about', 'above', 'absent', 'absorb', 'abstract', 'act', 'actor', 'actress'];
+  assert.deepEqual(wordCandidates(list, ''), []);
+  assert.deepEqual(wordCandidates(list, 'a'), []); // 1 文字は出さない
+  assert.deepEqual(wordCandidates(list, 'ab'), []); // 8 つ: 多すぎる
+  assert.deepEqual(wordCandidates(list, 'abs'), ['absent', 'absorb', 'abstract']);
+  assert.deepEqual(wordCandidates(list, ' ABS '), ['absent', 'absorb', 'abstract']); // 大文字・空白は無視
+  assert.deepEqual(wordCandidates(list, 'act'), ['act', 'actor', 'actress']); // 完全一致が先頭
+  assert.deepEqual(wordCandidates(list, 'zz'), []);
+  // 完全一致のある語は、前方一致が 6 つを超えても出す（上限 6 つに切る）
+  const many = ['the', 'them', 'then', 'there', 'these', 'they', 'thing', 'think'];
+  assert.deepEqual(wordCandidates(many, 'the'), ['the', 'them', 'then', 'there', 'these', 'they']);
+  // 日本語の語（合成の違いを無視して前方一致）
+  assert.deepEqual(wordCandidates(['あいこくしん'.normalize('NFKD'), 'あいさつ'.normalize('NFKD')], 'あいさ'), ['あいさつ'.normalize('NFKD')]);
+});
+
+test('シードフレーズの状態: 必要な語数に達したときだけ valid / invalid を判定する', () => {
+  const yes = () => true;
+  const no = () => false;
+  assert.equal(phraseState(0, 'Bip39', yes), 'empty');
+  assert.equal(phraseState(5, 'Bip39', yes), 'incomplete');
+  assert.equal(phraseState(12, 'Bip39', yes), 'valid');
+  assert.equal(phraseState(12, 'Bip39', no), 'invalid');
+  assert.equal(phraseState(13, 'Bip39', yes), 'incomplete');
+  assert.equal(phraseState(24, 'Bip39', yes), 'valid');
+  assert.equal(phraseState(12, 'Electrum1', yes), 'valid');
+  assert.equal(phraseState(12, 'Electrum1', no), 'invalid');
+  assert.equal(phraseState(15, 'Electrum1', yes), 'incomplete');
+  assert.equal(maxPhraseWords('Bip39'), 24);
+  assert.equal(maxPhraseWords('Electrum1'), 12);
 });

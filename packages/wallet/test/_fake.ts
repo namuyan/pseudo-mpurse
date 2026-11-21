@@ -25,7 +25,7 @@ export function fakeCb(used: ReadonlySet<string> = new Set(), handler?: (method:
   return { cb: new Counterblock('http://fake', f), calls };
 }
 
-export function setup(opts: { gate?: GateState; network?: NetworkName; store?: MemoryVaultStore; cb?: Counterblock; persist?: () => Promise<unknown> } = {}) {
+export function setup(opts: { gate?: GateState; network?: NetworkName; store?: MemoryVaultStore; cb?: Counterblock; persist?: () => Promise<unknown>; other?: { network: NetworkName; store: MemoryVaultStore } } = {}) {
   const state = { gate: opts.gate ?? APP };
   const store = opts.store ?? new MemoryVaultStore();
   const session = new UnlockSession();
@@ -36,6 +36,7 @@ export function setup(opts: { gate?: GateState; network?: NetworkName; store?: M
     gate: () => state.gate,
     cb: opts.cb ?? fakeCb().cb,
     iterations: async () => 600_000,
+    ...(opts.other ? { other: opts.other } : {}),
     ...(opts.persist ? { persist: opts.persist } : {}),
   });
   return { service, store, session, state };

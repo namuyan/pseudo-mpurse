@@ -236,3 +236,46 @@ test('Vault を保存した時点で、永続化を要求する。失敗して�
   const c = setup({ persist: () => { throw new Error('sync'); } });
   assert.equal((await c.service.createVault(spec, PASSWORD)).length, 1);
 });
+
+test('もう一方のネットワークのシードから導出: BIP39 の既定パスは替わり、シード・アカウント数・名前・パスワードは引き継ぐ', async () => {
+  const main = setup();
+  const seed = main.service.generateSeed({ seedVersion: 'Bip39' });
+  await main.service.createVault(seed, PASSWORD);
+  await main.service.addAccount(PASSWORD, 'Second');
+  const test = setup({ network: 'testnet', other: { network: 'mainnet', store: main.store } });
+  assert.equal(await test.service.hasOtherNetworkVault(), true);
+  assert.equal(await main.service.hasOtherNetworkVault(), false);
+  await assert.rejects(test.service.deriveFromOtherNetwork('Wrong-pass1'), /vault: decryption failed/);
+  const r = await test.service.deriveFromOtherNetwork(PASSWORD);
+  assert.deepEqual(r.accounts.map((a) => a.name), ['Account 1', 'Second']);
+  assert.match(r.accounts[0]!.address, /^[mn]/u); // testnet のアドレス
+  const revealed = await test.service.revealSeed(PASSWORD);
+  assert.equal(revealed.mnemonic, seed.mnemonic);
+  assert.equal(revealed.basePath, "m/44'/1'/0'/0/");
+  // 元の（mainnet の）Vault は変わらない
+  assert.equal((await main.service.revealSeed(PASSWORD)).basePath, "m/44'/22'/0'/0/");
+  // 作り終えたら、もう作れない
+  await assert.rejects(test.service.deriveFromOtherNetwork(PASSWORD), /already exists/);
+});
+
+test('もう一方のネットワークから導出: 導出パスを変えていたらそのまま。Electrum1 も同じシード。WIF だけの Vault・ブラウザ文脈は拒否', async () => {
+  const main = setup();
+  const custom = { ...main.service.generateSeed({ seedVersion: 'Bip39' }), basePath: "m/44'/22'/5'/0/" };
+  await main.service.createVault(custom, PASSWORD);
+  const t1 = setup({ network: 'testnet', other: { network: 'mainnet', store: main.store } });
+  await t1.service.deriveFromOtherNetwork(PASSWORD);
+  assert.equal((await t1.service.revealSeed(PASSWORD)).basePath, "m/44'/22'/5'/0/");
+
+  const e = setup();
+  await e.service.createVault(spec, PASSWORD);
+  const t2 = setup({ network: 'testnet', other: { network: 'mainnet', store: e.store } });
+  await t2.service.deriveFromOtherNetwork(PASSWORD);
+  assert.deepEqual(await t2.service.revealSeed(PASSWORD), spec);
+
+  const w = setup({ gate: BROWSER });
+  await w.service.restoreFromWif(vectors.imported.wif, PASSWORD);
+  const t3 = setup({ network: 'testnet', other: { network: 'mainnet', store: w.store } });
+  await assert.rejects(t3.service.deriveFromOtherNetwork(PASSWORD), /no seed/);
+  const t4 = setup({ gate: BROWSER, network: 'testnet', other: { network: 'mainnet', store: e.store } });
+  await assert.rejects(t4.service.deriveFromOtherNetwork(PASSWORD), /gate: generate-seed/);
+});

@@ -14,6 +14,44 @@ export function pickPositions(n: number, count: number, random: (max: number) =>
   return picked.sort((a, b) => a - b);
 }
 
+// ---- シードフレーズの入力（候補から選ぶ）
+
+/** 候補を出す入力の最小の文字数と、候補の最大数。 */
+export const MIN_CANDIDATE_CHARS = 2;
+export const MAX_CANDIDATES = 6;
+
+const fold = (s: string): string => s.normalize('NFKD').trim().toLowerCase();
+
+/**
+ * 入力から、単語表の候補を返す。2 文字以上で、前方一致が 6 つ以下のときだけ（多いときは空。もっと入力させる）。
+ * 入力が単語表の語と完全に一致するときは、その語を先頭に置き、多くても候補を出す（短い語が他の語の前半になっていることがある）。
+ */
+export function wordCandidates(list: readonly string[], input: string): string[] {
+  const q = fold(input);
+  if ([...q].length < MIN_CANDIDATE_CHARS) return [];
+  const hits = list.filter((w) => fold(w).startsWith(q));
+  const exact = hits.filter((w) => fold(w) === q);
+  if (exact.length > 0) return [...exact, ...hits.filter((w) => !exact.includes(w))].slice(0, MAX_CANDIDATES);
+  return hits.length <= MAX_CANDIDATES ? hits : [];
+}
+
+export type PhraseState = 'empty' | 'incomplete' | 'valid' | 'invalid';
+
+/** シードフレーズの語数。BIP39 は 12〜24 語の 3 語刻み、Electrum1 は 12 語だけ。 */
+const PHRASE_SIZES = { Bip39: [12, 15, 18, 21, 24], Electrum1: [12] } as const;
+
+export const maxPhraseWords = (version: 'Bip39' | 'Electrum1'): number => PHRASE_SIZES[version].at(-1)!;
+
+/**
+ * 登録した語の状態。必要な語数に達していて、`valid` が真なら valid、偽なら invalid（チェックサムが合わない）。
+ * 語数がまだ足りなければ incomplete（BIP39 の 12 語で合わないときは、続きがある可能性があるので invalid とする。全除去を出す）。
+ */
+export function phraseState(count: number, version: 'Bip39' | 'Electrum1', isValid: () => boolean): PhraseState {
+  if (count === 0) return 'empty';
+  if (!(PHRASE_SIZES[version] as readonly number[]).includes(count)) return 'incomplete';
+  return isValid() ? 'valid' : 'invalid';
+}
+
 /** 入力した単語が合っているか（大文字小文字・前後の空白・合成の違いを無視する）。 */
 export const wordMatches = (expected: string, input: string): boolean =>
   expected.normalize('NFKD').toLowerCase() === input.normalize('NFKD').trim().toLowerCase();
