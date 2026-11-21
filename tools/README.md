@@ -1,5 +1,8 @@
 # tools
 
-開発・運用の補助スクリプトを置きます。
+開発・運用の補助スクリプトを置きます。参照実装（bitcore・Mpurse）と、依存に入れない `decimal.js` は、作業用のディレクトリ（`/tmp/ref` など）に入れて使います。手順は各スクリプトの先頭に書いてあります。
 
+- `gen-message-vectors.cjs` / `check-message-with-reference.cjs`: メッセージ署名のテストベクタの生成と、参照実装との相互検証（06 章 4）。
+- `gen-tx-vectors.cjs`: tx のテストベクタ（未署名 tx・txid・署名済み hex）を bitcore-lib から生成する（`packages/core/test/_tx-vectors.ts`）。
+- `compare-mpchain-with-reference.mjs`: counterblock クライアントを、参照実装 `util.mpchain.ts` と同じ偽のサーバーで比べる。
 - `check-counterblock`（予定）: counterblock API の応答と CORS を確認する。参照実装の `tools/check-counterblock.js` を移植する。

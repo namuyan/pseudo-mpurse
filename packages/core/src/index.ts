@@ -53,3 +53,5 @@ export { MAX_TX_BYTES, parseTx, serializeTx, serializeTxHex, txid } from './tx.t
 export type { Tx, TxInput, TxOutput } from './tx.ts';
 export { classifyScript, MAX_NULLDATA_BYTES, p2pkhScript } from './script.ts';
 export type { ScriptInfo } from './script.ts';
+export { SIGHASH_ALL, sighashAll, signP2pkhInputs } from './tx-sign.ts';
+export type { SignResult } from './tx-sign.ts';
