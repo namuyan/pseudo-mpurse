@@ -1,0 +1,42 @@
+// 画面全体で共有するもの（サービス・設定・状態・遷移）。`App.tsx` が作って、`AppCtx` で配る。
+
+import { createContext } from 'preact';
+import { useContext } from 'preact/hooks';
+import type { Counterblock, NetworkName } from '@pseudo-mpurse/core';
+import type { AccountInfo } from '../accounts.ts';
+import type { Environment } from '../context.ts';
+import type { GateState } from '../gate.ts';
+import type { Lang, Translate } from '../i18n.ts';
+import type { Route, VaultState } from '../routes.ts';
+import type { Settings } from '../settings.ts';
+import type { UnlockSession } from '../unlock.ts';
+import type { WalletService } from '../wallet-service.ts';
+
+export interface App {
+  readonly service: WalletService;
+  readonly session: UnlockSession;
+  readonly settings: Settings;
+  readonly cb: Counterblock;
+  readonly network: NetworkName;
+  /** エクスプローラーの基点（testnet は無し）。 */
+  readonly explorer: string | null;
+  readonly version: string;
+  readonly env: Environment;
+  readonly gate: GateState;
+  readonly lang: Lang;
+  readonly t: Translate;
+  readonly vault: VaultState;
+  readonly accounts: readonly AccountInfo[];
+  /** 選択中のアカウント（解錠中のみ）。 */
+  readonly selected: AccountInfo | null;
+  readonly go: (route: Route) => void;
+  /** Vault の状態とアカウントを読み直して、画面を更新する。 */
+  readonly refresh: () => Promise<void>;
+  readonly setLang: (lang: Lang) => void;
+  readonly select: (address: string) => void;
+  readonly acceptTerms: () => void;
+  readonly skipInstall: () => void;
+}
+
+export const AppCtx = createContext<App>(null as unknown as App);
+export const useApp = (): App => useContext(AppCtx);

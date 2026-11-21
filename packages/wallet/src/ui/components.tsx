@@ -1,0 +1,174 @@
+import type { ComponentChildren } from 'preact';
+import { useRef, useState } from 'preact/hooks';
+import { describeError, type ErrorText } from '../errors.ts';
+import { errorMessage } from '../i18n.ts';
+import { cleanPasted, MAX_PASTE_LENGTH, passwordState, splitAddress } from '../ui-logic.ts';
+import { useApp } from './app.ts';
+import type { MessageKey } from '../i18n.ts';
+
+export function Screen(props: { title: string; children: ComponentChildren; back?: () => void }) {
+  const { t } = useApp();
+  return (
+    <main>
+      {props.back && <button class="link" onClick={props.back}>‹ {t('common.back')}</button>}
+      <h1>{props.title}</h1>
+      {props.children}
+    </main>
+  );
+}
+
+/** 非同期の操作を実行し、実行中・エラーを持つ。 */
+export function useAction() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ErrorText | null>(null);
+  async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
+    setBusy(true);
+    setError(null);
+    try {
+      return await fn();
+    } catch (e) {
+      setError(describeError(e));
+      return undefined;
+    } finally {
+      setBusy(false);
+    }
+  }
+  return { busy, error, run, clear: () => setError(null) };
+}
+
+export function ErrorLine(props: { error: ErrorText | null }) {
+  const { t } = useApp();
+  return props.error ? <p class="warn" role="alert">{errorMessage(t, props.error)}</p> : null;
+}
+
+export function Field(props: { label: string; children: ComponentChildren }) {
+  return (
+    <label>
+      {props.label}
+      {props.children}
+    </label>
+  );
+}
+
+/** アドレス（先頭 6 文字と末尾 6 文字を強調）。 */
+export function Addr(props: { address: string }) {
+  const { head, middle, tail } = splitAddress(props.address);
+  return (
+    <span class="addr mono">
+      <strong>{head}</strong>
+      {middle}
+      <strong>{tail}</strong>
+    </span>
+  );
+}
+
+/** クリップボードへコピーする。コピーできたら「コピーしました」を出す。 */
+export function CopyButton(props: { text: string; label?: MessageKey; secondary?: boolean }) {
+  const { t } = useApp();
+  const [done, setDone] = useState(false);
+  const [failed, setFailed] = useState(false);
+  return (
+    <>
+      <button
+        class={props.secondary ? 'secondary' : ''}
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(props.text);
+            setDone(true);
+            setFailed(false);
+          } catch {
+            setFailed(true);
+          }
+        }}
+      >
+        {done ? t('common.copied') : t(props.label ?? 'common.copy')}
+      </button>
+      {failed && <p class="warn">{t('error.unknown', { message: 'clipboard' })}</p>}
+    </>
+  );
+}
+
+/** パスワード入力（新規）。最低条件の不足を入力欄の下に具体的に示す（06 章 6.0）。 */
+export function NewPassword(props: { value: [string, string]; onChange: (v: [string, string]) => void }) {
+  const { t } = useApp();
+  const [pw, confirm] = props.value;
+  const state = passwordState(pw, confirm);
+  return (
+    <>
+      <Field label={t('password.new')}>
+        <input type="password" autocomplete="new-password" value={pw} onInput={(e) => props.onChange([e.currentTarget.value, confirm])} />
+      </Field>
+      {pw !== '' && state.problems.map((p) => <p class="warn" key={p}>{t(`password.problem.${p}` as MessageKey)}</p>)}
+      <Field label={t('password.confirm')}>
+        <input type="password" autocomplete="new-password" value={confirm} onInput={(e) => props.onChange([pw, e.currentTarget.value])} />
+      </Field>
+      {state.mismatch && <p class="warn">{t('password.mismatch')}</p>}
+    </>
+  );
+}
+
+export const passwordOk = (v: [string, string]): boolean => passwordState(v[0], v[1]).ok;
+
+/** 貼り付け用の入力欄。ふだんは `readonly`、スライドを右端まで動かしたときだけ入力できる（08 章 2.1「入力欄」）。 */
+export function SlideInput(props: { value: string; onChange: (v: string) => void }) {
+  const { t } = useApp();
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState(0);
+  const area = useRef<HTMLTextAreaElement>(null);
+  return (
+    <div>
+      <textarea
+        ref={area}
+        readOnly={!open}
+        value={props.value}
+        spellcheck={false}
+        autocomplete="off"
+        onInput={(e) => props.onChange(cleanPasted(e.currentTarget.value).slice(0, MAX_PASTE_LENGTH))}
+        onBlur={() => {
+          setOpen(false);
+          setPos(0);
+        }}
+      />
+      {!open && (
+        <div class="slide">
+          <span class="muted">{t('transfer.slide')}</span>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={pos}
+            onInput={(e) => {
+              const v = Number(e.currentTarget.value);
+              setPos(v);
+              if (v >= 100) {
+                setOpen(true);
+                setTimeout(() => area.current?.focus(), 0);
+              }
+            }}
+            onChange={(e) => {
+              if (Number(e.currentTarget.value) < 100) setPos(0);
+            }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** クリップボードから貼り付ける（ボタン）。読めなかったときは false。 */
+export async function readClipboard(): Promise<string | null> {
+  try {
+    return cleanPasted(await navigator.clipboard.readText()).slice(0, MAX_PASTE_LENGTH);
+  } catch {
+    return null;
+  }
+}
+
+/** 外部リンク（固定の許可リストだけ。`noopener noreferrer`）。 */
+export function ExternalLink(props: { href: string; children: ComponentChildren }) {
+  return (
+    <a href={props.href} target="_blank" rel="noopener noreferrer">
+      {props.children}
+    </a>
+  );
+}

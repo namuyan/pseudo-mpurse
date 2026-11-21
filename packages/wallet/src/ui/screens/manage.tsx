@@ -1,0 +1,137 @@
+// アカウント管理とエクスポート。変更・秘密の表示は、パスワードを毎回確認する（06 章 6.1）。
+import { useState } from 'preact/hooks';
+import { mnemonicWords, type SeedSpec } from '@pseudo-mpurse/core';
+import { Addr, CopyButton, ErrorLine, Field, Screen, useAction } from '../components.tsx';
+import { useApp } from '../app.ts';
+
+type Dialog =
+  | { kind: 'add' }
+  | { kind: 'import' }
+  | { kind: 'rename'; address: string; name: string }
+  | { kind: 'remove'; address: string };
+
+export function Accounts() {
+  const { t, service, accounts, selected, select, refresh, gate, go } = useApp();
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [pw, setPw] = useState('');
+  const [name, setName] = useState('');
+  const [wif, setWif] = useState('');
+  const action = useAction();
+
+  const close = () => {
+    setDialog(null);
+    setPw('');
+    setName('');
+    setWif('');
+    action.clear();
+  };
+  const submit = () =>
+    void action.run(async () => {
+      if (!dialog) return;
+      if (dialog.kind === 'add') await service.addAccount(pw, name.trim() === '' ? undefined : name);
+      else if (dialog.kind === 'import') await service.importWif(pw, wif, name.trim() === '' ? undefined : name);
+      else if (dialog.kind === 'rename') await service.rename(pw, dialog.address, name);
+      else await service.remove(pw, dialog.address);
+      await refresh();
+      close();
+    });
+
+  if (dialog) {
+    return (
+      <Screen title={t('accounts.title')} back={close}>
+        {dialog.kind === 'remove' && <p class="warn">{t('accounts.removeMessage')}</p>}
+        {dialog.kind === 'import' && <p class="notice">{t('accounts.importNote')}</p>}
+        {(dialog.kind === 'add' || dialog.kind === 'import' || dialog.kind === 'rename') && (
+          <Field label={t('accounts.name')}>
+            <input value={name} onInput={(e) => setName(e.currentTarget.value)} />
+          </Field>
+        )}
+        {dialog.kind === 'import' && (
+          <Field label={t('accounts.wif')}>
+            <input class="mono" type="password" autocomplete="off" value={wif} onInput={(e) => setWif(e.currentTarget.value)} />
+          </Field>
+        )}
+        <p class="muted">{t('accounts.passwordPrompt')}</p>
+        <input type="password" autocomplete="current-password" value={pw} onInput={(e) => setPw(e.currentTarget.value)} />
+        <ErrorLine error={action.error} />
+        <button class={dialog.kind === 'remove' ? 'danger' : ''} disabled={pw === '' || action.busy} onClick={submit}>
+          {dialog.kind === 'remove' ? t('common.remove') : t('common.save')}
+        </button>
+      </Screen>
+    );
+  }
+
+  const canDerive = accounts.some((a) => a.derived); // シードを持つ Vault だけ、導出して追加できる
+  return (
+    <Screen title={t('accounts.title')} back={() => go('home')}>
+      {accounts.map((a) => (
+        <div class="card" key={a.address}>
+          <strong>{a.name}</strong> {!a.derived && <span class="muted">({t('accounts.imported')})</span>}
+          <div><Addr address={a.address} /></div>
+          <div class="row">
+            <button class="secondary" disabled={selected?.address === a.address} onClick={() => select(a.address)}>{t('accounts.select')}</button>
+            <button class="secondary" onClick={() => { setName(a.name); setDialog({ kind: 'rename', address: a.address, name: a.name }); }}>{t('accounts.rename')}</button>
+            {!a.derived && !gate.request && <button class="danger" onClick={() => setDialog({ kind: 'remove', address: a.address })}>{t('common.remove')}</button>}
+          </div>
+        </div>
+      ))}
+      {canDerive && <button onClick={() => setDialog({ kind: 'add' })}>{t('accounts.add')}</button>}
+      <button class="secondary" onClick={() => setDialog({ kind: 'import' })}>{t('accounts.import')}</button>
+    </Screen>
+  );
+}
+
+type Reveal = { kind: 'seed'; spec: SeedSpec } | { kind: 'wif'; value: string } | { kind: 'file'; text: string };
+
+/** シードフレーズ・WIF・バックアップファイルの書き出し（アプリだけ）。表示のたびにパスワードを再入力する。 */
+export function Export() {
+  const { t, service, selected, go } = useApp();
+  const [pw, setPw] = useState('');
+  const [shown, setShown] = useState<Reveal | null>(null);
+  const action = useAction();
+  if (!selected) return null;
+
+  const reveal = (kind: Reveal['kind']) =>
+    void action.run(async () => {
+      if (kind === 'seed') setShown({ kind, spec: await service.revealSeed(pw) });
+      else if (kind === 'wif') setShown({ kind, value: await service.revealWif(pw, selected.address) });
+      else setShown({ kind, text: await service.exportVaultFile(pw) });
+      setPw('');
+    });
+
+  return (
+    <Screen title={t('export.title')} back={() => { setShown(null); go('settings'); }}>
+      {shown === null ? (
+        <>
+          <p class="warn">{t('export.warning')}</p>
+          <Field label={t('export.password')}>
+            <input type="password" autocomplete="current-password" value={pw} onInput={(e) => setPw(e.currentTarget.value)} />
+          </Field>
+          <ErrorLine error={action.error} />
+          <button disabled={pw === '' || action.busy} onClick={() => reveal('seed')}>{t('export.seed')}</button>
+          <button disabled={pw === '' || action.busy} onClick={() => reveal('wif')}>{t('export.wif')}</button>
+          <button class="secondary" disabled={pw === '' || action.busy} onClick={() => reveal('file')}>{t('export.file')}</button>
+        </>
+      ) : (
+        <>
+          <p class="warn">{t('export.warning')}</p>
+          {shown.kind === 'seed' && (
+            <>
+              <ol class="words">{mnemonicWords(shown.spec).map((w, i) => <li key={i}>{w}</li>)}</ol>
+              <p class="muted">{t('seed.path')}: <span class="mono">{shown.spec.basePath}</span></p>
+            </>
+          )}
+          {shown.kind === 'wif' && <p class="mono">{shown.value}</p>}
+          {shown.kind === 'file' && (
+            <>
+              <p class="muted">{t('export.fileNote')}</p>
+              <textarea readOnly value={shown.text} />
+              <CopyButton text={shown.text} />
+            </>
+          )}
+          <button onClick={() => setShown(null)}>{t('common.hide')}</button>
+        </>
+      )}
+    </Screen>
+  );
+}

@@ -1,0 +1,60 @@
+/* PseudoMpurse の画面のスタイル。色の基調は tadajam/mpurse-mobile（MIT）の theme/variables.scss に合わせた。
+   著作権表示は、リポジトリ直下の LICENSE-mpurse-mobile を参照。SCSS は使わず、素の CSS にしている（依存を増やさない）。 */
+:root {
+  --primary: #3880ff;
+  --primary-shade: #3171e0;
+  --secondary: #0cd1e8;
+  --tertiary: #7044ff;
+  --danger: #eb445a;
+  --warning: #ffc409;
+  --success: #2dd36f;
+  --bg: #ffffff;
+  --bg-alt: #f4f5f8;
+  --text: #1c1c1e;
+  --muted: #6b7280;
+  --border: #d7d8da;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #121212; --bg-alt: #1e1e1e; --text: #f2f2f2; --muted: #9ca3af; --border: #3a3a3c; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif; }
+#root { max-width: 480px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; }
+.bar { position: sticky; top: 0; z-index: 2; display: flex; gap: .5rem; align-items: center; justify-content: space-between; padding: .5rem .75rem; background: var(--bg-alt); border-bottom: 1px solid var(--border); font-size: .8rem; }
+.badge { padding: .1rem .5rem; border-radius: 999px; background: var(--primary); color: #fff; }
+.badge.browser { background: var(--tertiary); }
+.badge.net { background: var(--warning); color: #000; }
+main { flex: 1; padding: 1rem; }
+h1 { font-size: 1.3rem; margin: .25rem 0 1rem; }
+h2 { font-size: 1.05rem; margin: 1.25rem 0 .5rem; }
+p { margin: .5rem 0; }
+.muted { color: var(--muted); font-size: .9rem; }
+.warn { color: var(--danger); font-weight: 600; }
+.notice { padding: .75rem; border-radius: 8px; background: var(--bg-alt); border-left: 4px solid var(--primary); }
+.card { padding: .75rem; border: 1px solid var(--border); border-radius: 8px; margin: .5rem 0; }
+label { display: block; margin: .75rem 0 .25rem; font-size: .9rem; color: var(--muted); }
+input, textarea, select { width: 100%; padding: .6rem; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
+textarea { min-height: 5rem; font-family: ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
+textarea[readonly] { background: var(--bg-alt); }
+button, .btn { display: inline-block; width: 100%; margin: .4rem 0; padding: .7rem 1rem; font: inherit; text-align: center; text-decoration: none; color: #fff; background: var(--primary); border: 0; border-radius: 8px; cursor: pointer; }
+button:active, .btn:active { background: var(--primary-shade); }
+button.secondary, .btn.secondary { color: var(--primary); background: transparent; border: 1px solid var(--primary); }
+button.danger { background: var(--danger); }
+button.link { width: auto; margin: 0; padding: 0; color: var(--primary); background: none; text-decoration: underline; }
+button:disabled { opacity: .5; cursor: default; }
+.row { display: flex; gap: .5rem; } .row > * { flex: 1; }
+.mono { font-family: ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
+.addr strong { color: var(--primary); }
+.words { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; padding: 0; list-style: none; counter-reset: w; }
+.words li { counter-increment: w; padding: .4rem; background: var(--bg-alt); border-radius: 6px; font-family: ui-monospace, Menlo, monospace; }
+.words li::before { content: counter(w) '. '; color: var(--muted); font-size: .75rem; }
+.code { font: 700 2rem ui-monospace, Menlo, Consolas, monospace; text-align: center; letter-spacing: .1em; padding: 1rem; background: var(--bg-alt); border-radius: 8px; user-select: all; }
+.choices { display: grid; gap: .5rem; } .choices button { font: 700 1.4rem ui-monospace, Menlo, monospace; }
+.nav { position: sticky; bottom: 0; display: flex; background: var(--bg-alt); border-top: 1px solid var(--border); }
+.nav a { flex: 1; padding: .6rem .25rem; text-align: center; font-size: .75rem; color: var(--muted); text-decoration: none; }
+.nav a.on { color: var(--primary); font-weight: 700; }
+.balance { display: flex; justify-content: space-between; padding: .5rem 0; border-bottom: 1px solid var(--border); }
+.slide { margin-top: .25rem; } .slide input[type=range] { padding: 0; }
+.tabs { display: flex; gap: .25rem; margin-bottom: .5rem; } .tabs button { margin: 0; padding: .45rem; color: var(--primary); background: var(--bg-alt); } .tabs button.on { color: #fff; background: var(--primary); }
+dl { display: grid; grid-template-columns: auto 1fr; gap: .25rem .75rem; font-size: .85rem; } dt { color: var(--muted); } dd { margin: 0; word-break: break-all; }
