@@ -14,7 +14,8 @@
 //
 // 鍵の交換には認証がない。途中で A を差し替えられても、暗号の側では気づけない。差し替えは確認コード
 // （SHA-256(A) から作る Base58 の 8 文字、約 47 ビット）を利用者が照合して検出する。
-// 秘密鍵 a は取り出し不可の CryptoKey のまま保存でき（IndexedDB）、取り込んだら破棄する。b は保存せず、すぐ捨てる。
+// 秘密鍵 a は取り出し不可の CryptoKey で、**メモリだけに置く**（IndexedDB には保存しない。iOS では CryptoKey が null で
+// 保存され、Q31 で永続化しない方針にした）。失ったら要求を作り直す。取り込んだら参照を捨てる。b は保存せず、すぐ捨てる。
 
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -39,6 +40,9 @@ const IV_BYTES = 12;
 const TAG_BYTES = 16;
 const LABEL = 'pseudo-mpurse/transfer/v2';
 const X25519 = { name: 'X25519' } as const;
+/** 1 回の転送に含められるアカウント数の上限（平文の暴走を防ぐ）。 */
+const MAX_ACCOUNTS = 200;
+const VAULT_ID = /^[0-9a-f]{32}$/u;
 
 export interface TransferAccount {
   readonly address: string;
@@ -56,7 +60,7 @@ export interface TransferBundle {
   readonly accounts: readonly TransferAccount[];
 }
 
-/** ブラウザ側が、要求を出してから取り込むまで持つ鍵。`privateKey` は取り出し不可の CryptoKey（IndexedDB に保存できる）。 */
+/** ブラウザ側が、要求を出してから取り込むまで持つ鍵。`privateKey` は取り出し不可の CryptoKey。**メモリだけに置き、保存しない**（Q31）。 */
 export interface TransferKey {
   readonly privateKey: unknown;
   /** A（32 バイト）。 */
@@ -153,6 +157,36 @@ function checkAccounts(accounts: readonly TransferAccount[], network: NetworkNam
   }
 }
 
+/**
+ * 復号した平文の形を検査し、アカウントを既知の項目だけで作り直す（余分な項目は捨てる）。
+ * 認証済みの暗号文でも、中身はアプリ側（または中間者）が決めたものなので、型・形式・重複を確かめる。
+ */
+function readAccounts(parsed: unknown, network: NetworkName): TransferAccount[] {
+  const p = parsed as Record<string, unknown> | null;
+  if (
+    typeof p !== 'object' || p === null || p.v !== 2 || p.network !== network ||
+    typeof p.vaultId !== 'string' || !VAULT_ID.test(p.vaultId) ||
+    typeof p.createdAt !== 'number' || !Number.isFinite(p.createdAt) ||
+    !Array.isArray(p.accounts) || p.accounts.length === 0 || p.accounts.length > MAX_ACCOUNTS
+  ) {
+    return fail('invalid format');
+  }
+  const accounts: TransferAccount[] = [];
+  for (const a of p.accounts as unknown[]) {
+    const x = a as Record<string, unknown> | null;
+    if (
+      typeof x !== 'object' || x === null || typeof x.address !== 'string' || typeof x.wif !== 'string' ||
+      typeof x.name !== 'string' || (x.source !== 'hd' && x.source !== 'wif') ||
+      !Number.isSafeInteger(x.index) || (x.index as number) < 0
+    ) {
+      return fail('invalid format');
+    }
+    accounts.push({ address: x.address, wif: x.wif, name: x.name, source: x.source, index: x.index as number });
+  }
+  if (new Set(accounts.map((a) => a.address)).size !== accounts.length) return fail('invalid format');
+  return accounts;
+}
+
 function decodeTyped(text: string, type: number, minLength: number, maxLength: number): Uint8Array {
   let raw: Uint8Array;
   try {
@@ -203,18 +237,11 @@ export async function importTransferBundle(
   } catch {
     return fail('decryption failed');
   }
-  const p = parsed as Partial<{ v: number; vaultId: string; network: string; createdAt: number; accounts: TransferAccount[] }> | null;
-  if (
-    !p || p.v !== 2 || p.network !== network || typeof p.vaultId !== 'string' ||
-    typeof p.createdAt !== 'number' || !Array.isArray(p.accounts) || p.accounts.length === 0 ||
-    !p.accounts.every((a) => typeof a.address === 'string' && typeof a.wif === 'string' && typeof a.name === 'string' &&
-      (a.source === 'hd' || a.source === 'wif') && Number.isInteger(a.index))
-  ) {
-    return fail('invalid format');
-  }
+  const accounts = readAccounts(parsed, network);
+  const p = parsed as { vaultId: string; createdAt: number };
   if (now - p.createdAt > TRANSFER_MAX_AGE_MS || p.createdAt - now > CLOCK_SKEW_MS) return fail('expired');
-  checkAccounts(p.accounts, network);
-  return { vaultId: p.vaultId, network, createdAt: p.createdAt, accounts: p.accounts };
+  checkAccounts(accounts, network);
+  return { vaultId: p.vaultId, network, createdAt: p.createdAt, accounts };
 }
 
 // ---- アプリ側
@@ -234,8 +261,8 @@ export async function createTransferBundle(
   bundle: Omit<TransferBundle, 'createdAt'> & { readonly createdAt?: number },
 ): Promise<string> {
   if (requestPublicKey.length !== KEY_BYTES) return fail('invalid format');
-  checkAccounts(bundle.accounts, bundle.network);
   const plain = { v: 2, vaultId: bundle.vaultId, network: bundle.network, createdAt: bundle.createdAt ?? Date.now(), accounts: bundle.accounts };
+  checkAccounts(readAccounts(plain, bundle.network), bundle.network); // 取り込み側と同じ検査を、作る前に行う
   const pair = await subtle().generateKey(X25519, false, ['deriveBits']);
   const b = new Uint8Array(await subtle().exportKey('raw', pair.publicKey));
   const salt = randomBytes(SALT_BYTES);

@@ -184,25 +184,59 @@ test('アドレスの照合: 作成時にも取り込み時にも、WIF とア�
   await rejects(createTransferBundle(req.publicKey, { ...base, accounts: [{ ...a, wif: 'invalid' }] }), /invalid format/);
 });
 
-test('取り込み時の照合: 平文のアドレスが WIF と合わないバンドルは拒否（アプリ側の検査をすり抜けた場合の備え）', async () => {
-  // 暗号化は公開の API でしか作れないので、アドレスだけ別の値にした平文を、手順どおりに自前で暗号化して確かめる。
-  const req = await createTransferRequest();
-  const [a, b] = [mk(0), mk(1)];
+/** 公開の API では作れない平文を、手順どおりに自前で暗号化する（アプリ側の検査をすり抜けた場合・中間者の備えを確かめる）。 */
+async function sealRaw(reqPublicKey: Uint8Array, plain: unknown): Promise<string> {
   const eph = (await crypto.subtle.generateKey({ name: 'X25519' }, false, ['deriveBits'])) as webcrypto.CryptoKeyPair;
   const B = new Uint8Array(await crypto.subtle.exportKey('raw', eph.publicKey));
-  const peer = await crypto.subtle.importKey('raw', req.publicKey, { name: 'X25519' }, true, []);
+  const peer = await crypto.subtle.importKey('raw', reqPublicKey, { name: 'X25519' }, true, []);
   const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'X25519', public: peer }, eph.privateKey, 256));
   const salt = randomBytes(16), iv = randomBytes(12);
   const L = 'pseudo-mpurse/transfer/v2';
-  const key = await crypto.subtle.importKey('raw', hkdf(sha256, shared, salt, concatBytes(utf8ToBytes(L), req.publicKey, B), 32), 'AES-GCM', false, ['encrypt']);
-  const plain = { v: 2, vaultId: base.vaultId, network: 'mainnet', createdAt: NOW, accounts: [{ ...a, address: b.address }] };
+  const key = await crypto.subtle.importKey('raw', hkdf(sha256, shared, salt, concatBytes(utf8ToBytes(L), reqPublicKey, B), 32), 'AES-GCM', false, ['encrypt']);
   const ct = new Uint8Array(await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv, additionalData: concatBytes(utf8ToBytes(`${L}/mainnet`), req.publicKey, B) }, key, utf8ToBytes(JSON.stringify(plain))));
-  const text = base58.encode(concatBytes(Uint8Array.of(2), B, salt, iv, ct));
-  await rejects(importTransferBundle(text, req, 'mainnet', NOW), /address mismatch/);
+    { name: 'AES-GCM', iv, additionalData: concatBytes(utf8ToBytes(`${L}/mainnet`), reqPublicKey, B) }, key, utf8ToBytes(JSON.stringify(plain))));
+  return base58.encode(concatBytes(Uint8Array.of(2), B, salt, iv, ct));
+}
+const plainOf = (accounts: unknown, extra: Record<string, unknown> = {}) =>
+  ({ v: 2, vaultId: base.vaultId, network: 'mainnet', createdAt: NOW, accounts, ...extra });
+
+test('取り込み時の照合: 平文のアドレスが WIF と合わないバンドルは拒否（アプリ側の検査をすり抜けた場合の備え）', async () => {
+  const req = await createTransferRequest();
+  const [a, b] = [mk(0), mk(1)];
+  await rejects(importTransferBundle(await sealRaw(req.publicKey, plainOf([{ ...a, address: b.address }])), req, 'mainnet', NOW), /address mismatch/);
   // 同じ手順で正しい平文なら通る（手順の再現が合っていることの確認）
-  const ok = new Uint8Array(await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv, additionalData: concatBytes(utf8ToBytes(`${L}/mainnet`), req.publicKey, B) }, key, utf8ToBytes(JSON.stringify({ ...plain, accounts: [a] }))));
-  const good = await importTransferBundle(base58.encode(concatBytes(Uint8Array.of(2), B, salt, iv, ok)), req, 'mainnet', NOW);
+  const good = await importTransferBundle(await sealRaw(req.publicKey, plainOf([a])), req, 'mainnet', NOW);
   assert.deepEqual(good.accounts, [a]);
+});
+
+test('平文の形の検査: null・型違い・負の index・重複・vaultId の形式違い・空のアカウントは invalid format。余分な項目は捨てる', async () => {
+  const req = await createTransferRequest();
+  const a = mk(0);
+  const bad: unknown[] = [
+    plainOf([null]),
+    plainOf([{ ...a, name: 1 }]),
+    plainOf([{ ...a, source: 'seed' }]),
+    plainOf([{ ...a, index: -1 }]),
+    plainOf([{ ...a, index: 0.5 }]),
+    plainOf([a, a]),
+    plainOf([]),
+    plainOf('x'),
+    plainOf([a], { vaultId: 'ZZ' }),
+    plainOf([a], { vaultId: 'AB'.repeat(16) }),
+    plainOf([a], { createdAt: '1' }),
+    plainOf([a], { v: 1 }),
+    plainOf([a], { network: 'testnet' }),
+  ];
+  for (const plain of bad) await rejects(importTransferBundle(await sealRaw(req.publicKey, plain), req, 'mainnet', NOW), /invalid format/);
+  const got = await importTransferBundle(await sealRaw(req.publicKey, plainOf([{ ...a, extra: 'x' }])), req, 'mainnet', NOW);
+  assert.deepEqual(got.accounts, [a]);
+  assert.deepEqual(Object.keys(got.accounts[0]!).sort(), ['address', 'index', 'name', 'source', 'wif']);
+});
+
+test('作成時にも同じ形の検査をする（vaultId の形式違い・重複したアドレス）', async () => {
+  const req = await createTransferRequest();
+  const a = mk(0);
+  await rejects(createTransferBundle(req.publicKey, { ...base, vaultId: 'xyz', accounts: [a] }), /invalid format/);
+  await rejects(createTransferBundle(req.publicKey, { ...base, accounts: [a, a] }), /invalid format/);
+  await rejects(createTransferBundle(req.publicKey, { ...base, accounts: [] }), /invalid format/);
 });
