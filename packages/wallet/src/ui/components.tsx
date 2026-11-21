@@ -2,7 +2,8 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { describeError, type ErrorText } from '../errors.ts';
 import { errorMessage } from '../i18n.ts';
-import { cleanPasted, MAX_PASTE_LENGTH, passwordState, splitAddress, wordCandidates } from '../ui-logic.ts';
+import { addressColor } from '@pseudo-mpurse/core';
+import { cleanPasted, MAX_PASTE_LENGTH, passwordState, splitAddress, takeWords, wordCandidates } from '../ui-logic.ts';
 import { useApp } from './app.ts';
 import type { MessageKey } from '../i18n.ts';
 
@@ -50,11 +51,13 @@ export function Field(props: { label: string; children: ComponentChildren }) {
   );
 }
 
-/** アドレス（先頭 6 文字と末尾 6 文字を強調）。 */
+/** アドレス（先頭 6 文字と末尾 6 文字を強調）。先頭に、アドレスから決まる色の丸（DAM と同じ目印。本人確認には使えない）。 */
 export function Addr(props: { address: string }) {
   const { head, middle, tail } = splitAddress(props.address);
+  const color = addressColor(props.address);
   return (
     <span class="addr mono">
+      {color !== null && <span class="dot" style={{ background: color }} aria-hidden="true" />}
       <strong>{head}</strong>
       {middle}
       <strong>{tail}</strong>
@@ -205,12 +208,22 @@ export function PersistLine() {
   return <p class={persisted === 'false' ? 'warn' : 'muted'}>{t(key)}</p>;
 }
 
-/** 単語の入力: 2 文字以上を入力すると候補（6 つまで）が出る。候補を押すと `onPick` が呼ばれる（打ち間違いを減らす。復元・控えの確認）。 */
-export function WordPicker(props: { list: readonly string[]; onPick: (word: string) => void }) {
+/**
+ * 単語の入力: 2 文字以上を入力すると候補（6 つまで）が出る。候補を押すか、候補が 1 つのとき Enter で登録する（打ち間違いを減らす）。
+ * 「空白で区切って入力」を選ぶと、空白（半角・全角）で区切った入力・貼り付けから、決まった語を続けて登録する。
+ * `onPick` には、登録する語（1 語以上）が渡る。`limit` は、あと登録できる語数。
+ */
+export function WordPicker(props: { list: readonly string[]; limit: number; onPick: (words: string[]) => void }) {
   const { t } = useApp();
   const [input, setInput] = useState('');
+  const [spaced, setSpaced] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const candidates = wordCandidates(props.list, input);
+  const pick = (words: string[], rest = '') => {
+    props.onPick(words);
+    setInput(rest);
+    field.current?.focus();
+  };
   return (
     <div>
       <input
@@ -218,26 +231,36 @@ export function WordPicker(props: { list: readonly string[]; onPick: (word: stri
         class="mono word-input"
         autocomplete="off"
         autocapitalize="none"
+        enterkeyhint="done"
         spellcheck={false}
-        placeholder={t('seed.inputPlaceholder')}
+        placeholder={t(spaced ? 'seed.inputPlaceholderSpaced' : 'seed.inputPlaceholder')}
         value={input}
-        onInput={(e) => setInput(e.currentTarget.value)}
+        onInput={(e) => {
+          const value = e.currentTarget.value;
+          if (!spaced) return setInput(value);
+          const { words, rest } = takeWords(props.list, value, props.limit);
+          if (words.length > 0) pick(words, rest);
+          else setInput(value);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && candidates.length === 1) {
+            e.preventDefault();
+            pick([candidates[0]!]);
+          }
+        }}
       />
       <div class="chips cands">
         {candidates.map((w) => (
-          <button
-            key={w}
-            class="cand"
-            onClick={() => {
-              props.onPick(w);
-              setInput('');
-              field.current?.focus();
-            }}
-          >
+          <button key={w} class="cand" onClick={() => pick([w])}>
             {w}
           </button>
         ))}
       </div>
+      {props.limit > 1 && (
+        <label class="check">
+          <input type="checkbox" checked={spaced} onChange={(e) => setSpaced(e.currentTarget.checked)} /> {t('seed.spaced')}
+        </label>
+      )}
     </div>
   );
 }

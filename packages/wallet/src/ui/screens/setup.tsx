@@ -160,7 +160,7 @@ export function Create() {
                 <button class="secondary" onClick={() => { setAnswers(answers.map((a, k) => (k >= i ? '' : a))); setCheckWrong(false); }}>{answers[i]}</button>
               </div>
             ) : i === next ? (
-              <WordPicker list={list} onPick={(w) => setAnswers(answers.map((a, k) => (k === i ? w : a)))} />
+              <WordPicker list={list} limit={1} onPick={([w]) => setAnswers(answers.map((a, k) => (k === i ? w! : a)))} />
             ) : (
               <span class="muted">—</span>
             )}
@@ -278,7 +278,7 @@ export function Restore() {
             {phrase.map((w, i) => <span class="chip" key={i}><i>{i + 1}</i>{w}</span>)}
           </div>
           {state === 'invalid' && <p class="warn">{t('seed.invalidPhrase')}</p>}
-          {!seedReady && phrase.length < maxPhraseWords(version) && <WordPicker list={wordList(version, language)} onPick={(w) => setPhrase([...phrase, w])} />}
+          {!seedReady && phrase.length < maxPhraseWords(version) && <WordPicker list={wordList(version, language)} limit={maxPhraseWords(version) - phrase.length} onPick={(ws) => setPhrase([...phrase, ...ws])} />}
           {phrase.length > 0 && (
             <div class="row">
               <button class="secondary" onClick={() => setPhrase(phrase.slice(0, -1))}>{t('seed.undo')}</button>

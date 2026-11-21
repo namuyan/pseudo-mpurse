@@ -52,6 +52,9 @@ button:disabled { opacity: .5; cursor: default; }
 .row { display: flex; gap: .5rem; } .row > * { flex: 1; }
 .mono { font-family: ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
 .addr strong { color: var(--primary); }
+.dot { display: inline-block; width: .8em; height: .8em; border-radius: 50%; margin-right: .35em; vertical-align: baseline; border: 1px solid var(--border); }
+.check { display: flex; gap: .5rem; align-items: center; margin: .4rem 0; font-size: .9rem; }
+.check input { width: auto; margin: 0; }
 .addr-block { margin: 2rem 0; word-break: break-all; font-size: 1.05rem; }
 .chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: .4rem 0; }
 .chips button, .chips .chip { width: auto; margin: 0; padding: .45rem .8rem; border-radius: 999px; font-family: ui-monospace, Menlo, monospace; }

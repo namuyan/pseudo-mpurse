@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { expect, test } from '@playwright/test';
 import { acceptTerms, ADDRESS_0, ADDRESS_1, BROWSER_PASSWORD, createWallet, newContext, nonCompliant, PASSWORD, pickWord, wallet } from './helpers.ts';
 
@@ -90,6 +91,37 @@ test('復元: 候補から登録する。語が足りないうちは復元でき
   await expect(page.locator('input[type=password]')).toHaveCount(2);
   await expect(page.getByRole('button', { name: 'すべて消す' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '復元する' })).toBeVisible();
+});
+
+test('復元: 候補が 1 つのとき Enter で登録できる。空白区切りの入力は、選ぶと続けて登録される', async ({ browser }) => {
+  const { page } = await newContext(browser, 'browser');
+  await page.goto('/');
+  await acceptTerms(page);
+  await page.getByRole('button', { name: 'シードまたは秘密鍵で復元する' }).click();
+  const input = page.locator('input.word-input');
+  // 候補が複数のうちは Enter で登録されない（abando → abandon の 1 つ）
+  await input.fill('ab');
+  await expect(page.locator('button.cand')).not.toHaveCount(1);
+  await input.press('Enter');
+  await expect(page.getByText('登録した単語（0 語）')).toBeVisible();
+  await input.fill('abando');
+  await expect(page.locator('button.cand')).toHaveCount(1);
+  await input.press('Enter');
+  await expect(page.getByText('登録した単語（1 語）')).toBeVisible();
+  // 空白区切り: 11 語を一度に貼り付け（abandon × 10 と、最後は途中の語）
+  await page.getByLabel('半角空白で区切って入力する').check();
+  await input.fill('abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abo');
+  await expect(page.getByText('登録した単語（11 語）')).toBeVisible();
+  await expect(input).toHaveValue('abo'); // 区切られていない最後の語は入力のまま
+  await input.fill('about ');
+  await expect(page.locator('input[type=password]')).toHaveCount(2); // 12 語で正しいシードフレーズ
+});
+
+test('アドレスの横に、アドレスから決まる色の丸が付く', async ({ browser }) => {
+  const { page } = await newContext(browser, 'app');
+  await createWallet(page);
+  const color = await page.locator('.addr-block .addr .dot').evaluate((el) => getComputedStyle(el).backgroundColor);
+  assert.match(color, /^rgb\(\d+, \d+, \d+\)$/u);
 });
 
 test('Mona 送金にはメモ欄が無く、アセット送信にはある。残高画面にアカウント名と枠は無い', async ({ browser }) => {

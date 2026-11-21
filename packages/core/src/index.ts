@@ -19,7 +19,7 @@ export { electrum1Seed, electrum1WordsFromSeed, isValidElectrum1, splitElectrum1
 export { ELECTRUM1_WORDS } from './electrum1-words.ts';
 export { bip39Seed, masterKey, childKey, parsePath, derive, accountKey } from './hd.ts';
 export type { HDKey, DeriveOptions } from './hd.ts';
-export { publicKey, hash160, address, wif, privateKeyFromWif, decodeAddress } from './address.ts';
+export { publicKey, hash160, address, addressColor, wif, privateKeyFromWif, decodeAddress } from './address.ts';
 export type { DecodedAddress } from './address.ts';
 export { differsFromBip32, generateBip39Mnemonic, generateElectrum1Mnemonic } from './compat.ts';
 export { messageHash, signMessage, verifyMessage } from './message.ts';

@@ -93,3 +93,11 @@ test('decodeAddress: P2PKH・P2SH・ネットワークの判別。不正なも�
     assert.equal(decodeAddress(bad), null, bad);
   }
 });
+
+test('addressColor: scriptPubKey の SHA-256 の先頭 3 バイト（DAM。期待値は hashlib で独立に計算）', async () => {
+  const { addressColor } = await import('../src/address.ts');
+  assert.equal(addressColor('MQyyF9nXhYpsWHftB7V3nN8s36FkkNthw9'), '#1f8702');
+  assert.equal(addressColor('MMqUwRJbAUA7UVybDederPLthcyXzZMQT2'), '#abea6a');
+  assert.equal(addressColor('MQyyF9nXhYpsWHftB7V3nN8s36FkkNthw8'), null); // チェックサム不一致
+  assert.equal(addressColor(''), null);
+});

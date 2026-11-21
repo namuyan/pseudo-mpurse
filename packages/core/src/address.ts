@@ -3,9 +3,10 @@
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { ripemd160 } from '@noble/hashes/legacy.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { concatBytes } from '@noble/hashes/utils.js';
+import { bytesToHex, concatBytes } from '@noble/hashes/utils.js';
 import { createBase58check } from '@scure/base';
 import { getNetwork, MAINNET, TESTNET, type NetworkName } from './networks.ts';
+import { OP_EQUAL, OP_HASH160, p2pkhScript } from './script.ts';
 
 const base58check = createBase58check(sha256);
 
@@ -70,4 +71,15 @@ export function decodeAddress(text: string): DecodedAddress | null {
     if (version === net.scripthash) return { network: net.name, type: 'p2sh', hash: payload.slice(1) };
   }
   return null;
+}
+
+/**
+ * アドレスの目印の色（`#rrggbb`）。DeAskMona と同じ規則: scriptPubKey の SHA-256 の先頭 3 バイト（WEB_API 2.1）。
+ * 色は目印で、本人確認には使えない（同じ色のアドレスは容易に作れる）。読めないアドレスは null。
+ */
+export function addressColor(text: string): string | null {
+  const d = decodeAddress(text);
+  if (d === null) return null;
+  const script = d.type === 'p2pkh' ? p2pkhScript(d.hash) : concatBytes(Uint8Array.of(OP_HASH160, 20), d.hash, Uint8Array.of(OP_EQUAL));
+  return `#${bytesToHex(sha256(script).slice(0, 3))}`;
 }

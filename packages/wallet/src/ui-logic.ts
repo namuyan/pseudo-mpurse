@@ -35,6 +35,37 @@ export function wordCandidates(list: readonly string[], input: string): string[]
   return hits.length <= MAX_CANDIDATES ? hits : [];
 }
 
+/** 入力した 1 語を、単語表の語に決める: 完全一致、または（2 文字以上で）単語表の中で前方一致が 1 つだけのとき。決められなければ null。 */
+export function resolveWord(list: readonly string[], token: string): string | null {
+  const q = fold(token);
+  if ([...q].length < MIN_CANDIDATE_CHARS) return null;
+  const exact = list.find((w) => fold(w) === q);
+  if (exact !== undefined) return exact;
+  const hits = list.filter((w) => fold(w).startsWith(q));
+  return hits.length === 1 ? hits[0]! : null;
+}
+
+/**
+ * 空白（半角・全角・改行）で区切って入力されたテキストから、先頭の語を順に取り出す（空白区切りの入力・貼り付け用）。
+ * 区切りで終わっていない最後の語は、まだ入力の途中なので取り出さない。決められない語（打ち間違い）に当たったら、そこで止めて
+ * `rest` に残す。取り出すのは `limit` 語まで。
+ */
+export function takeWords(list: readonly string[], text: string, limit: number): { words: string[]; rest: string } {
+  const tokens = text.split(/[\s\u3000]+/);
+  const incomplete = tokens.pop() ?? ''; // 区切りで終わっていれば ''
+  const words: string[] = [];
+  let i = 0;
+  for (; i < tokens.length && words.length < limit; i++) {
+    const token = tokens[i]!;
+    if (token === '') continue; // 先頭の空白
+    const w = resolveWord(list, token);
+    if (w === null) break;
+    words.push(w);
+  }
+  const rest = [...tokens.slice(i), incomplete].filter((x) => x !== '').join(' ');
+  return { words, rest };
+}
+
 export type PhraseState = 'empty' | 'incomplete' | 'valid' | 'invalid';
 
 /** シードフレーズの語数。BIP39 は 12〜24 語の 3 語刻み、Electrum1 は 12 語だけ。 */

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assetList, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, wordCandidates, wordMatches, amountText, escapeInvisible } from '../src/ui-logic.ts';
+import { assetList, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, wordCandidates, wordMatches, amountText, escapeInvisible } from '../src/ui-logic.ts';
 
 test('控えの確認の位置: 重ならず昇順。乱数に依らず条件を満たす', () => {
   for (let i = 0; i < 200; i++) {
@@ -120,4 +120,25 @@ test('escapeInvisible: 見えない文字・向きの制御を見える形にす
   assert.equal(escapeInvisible('pay\u202Eevil'), 'pay\\u{202E}evil'); // 右から左への上書き
   assert.equal(escapeInvisible('a\u0000b\tc'), 'a\\u{0}b\\u{9}c');
   assert.equal(escapeInvisible('\u2028'), '\\u{2028}');
+});
+
+const WORDS = ['abandon', 'ability', 'able', 'about', 'above', 'zoo', 'zone'];
+
+test('resolveWord: 完全一致、または前方一致が 1 つだけのとき決まる', () => {
+  assert.equal(resolveWord(WORDS, 'able'), 'able'); // 完全一致（abandon などとは別）
+  assert.equal(resolveWord(WORDS, 'aba'), 'abandon'); // 前方一致が 1 つ
+  assert.equal(resolveWord(WORDS, 'ab'), null); // 複数
+  assert.equal(resolveWord(WORDS, 'a'), null); // 短すぎる
+  assert.equal(resolveWord(WORDS, 'ABANDON'), 'abandon');
+  assert.equal(resolveWord(WORDS, 'xyz'), null);
+});
+
+test('takeWords: 空白で区切った語を順に取り出す。途中の語は残す。打ち間違いで止まる', () => {
+  assert.deepEqual(takeWords(WORDS, 'abandon ', 5), { words: ['abandon'], rest: '' });
+  assert.deepEqual(takeWords(WORDS, 'abandon abo', 5), { words: ['abandon'], rest: 'abo' }); // 最後の語は入力の途中
+  assert.deepEqual(takeWords(WORDS, 'abandon\u3000able\nzoo ', 5), { words: ['abandon', 'able', 'zoo'], rest: '' }); // 全角空白・改行
+  assert.deepEqual(takeWords(WORDS, 'abandon xyz zoo ', 5), { words: ['abandon'], rest: 'xyz zoo' }); // 打ち間違いで止まる
+  assert.deepEqual(takeWords(WORDS, 'abandon able zoo ', 2), { words: ['abandon', 'able'], rest: 'zoo' }); // 上限
+  assert.deepEqual(takeWords(WORDS, ' abandon ', 5), { words: ['abandon'], rest: '' }); // 先頭の空白
+  assert.deepEqual(takeWords(WORDS, 'abo', 5), { words: [], rest: 'abo' });
 });
