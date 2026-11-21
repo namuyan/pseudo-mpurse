@@ -291,6 +291,7 @@ export const ja = {
   'request.signNote': 'このメッセージに、選択中のアカウントで署名します。内容をよく確認してください。',
   'request.signEscaped': '見えない文字・制御文字は \\u{…} の形で表示しています。',
   'request.account': 'アカウント: {{name}}',
+  'request.switchAccount': '使うアカウント',
   'raw.titleSign': '取引への署名',
   'raw.titleSend': '取引の署名と送信',
   'raw.noteSign': 'この取引に、選択中のアカウントで署名します。署名した取引はサイトが送信します。内容をよく確認してください。',

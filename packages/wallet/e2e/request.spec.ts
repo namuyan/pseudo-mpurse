@@ -191,3 +191,36 @@ test('signRawTransaction: 他人の入力を含む取引は、理由が出て、
   await expect(site.locator('#out')).toHaveText('ng:"Rejected: unverifiable transaction"');
   await popup.waitForEvent('close');
 });
+
+test('アカウント: 承認のあとウォレットで Account 2 を選ぶと、次の要求は Account 2 で処理される。要求の画面でも切り替えられる', async ({ browser }) => {
+  const { context, site, address } = await setup(browser);
+  const wallet = context.pages().find((p) => p !== site)!;
+  // 最初の承認（Account 1）
+  const first = await openPopup(site, 'addr');
+  await unlock(first);
+  await first.getByRole('button', { name: '承認' }).click();
+  await expect(site.locator('#out')).toHaveText(`ok:"${address}"`);
+  await first.waitForEvent('close');
+
+  // ウォレットで Account 2 を追加して選ぶ
+  await wallet.getByRole('link', { name: 'リスト' }).click();
+  await wallet.getByRole('button', { name: '新しいアカウントを追加' }).click();
+  await wallet.locator('input[type=password]').fill(PASSWORD);
+  await wallet.getByRole('button', { name: '保存' }).click();
+  await expect(wallet.locator('.card')).toHaveCount(2);
+  const second = (await wallet.locator('.card .addr').nth(1).innerText()).replace(/\s+/gu, '');
+  expect(second).not.toBe(address);
+  await wallet.locator('.card').nth(1).getByRole('button', { name: '選択' }).click();
+
+  // 承認済みのサイトの署名は、承認した Account 1 ではなく、選んだ Account 2 で処理される
+  const popup = await openPopup(site, 'sign');
+  await unlock(popup);
+  await expect(popup.locator('pre.message')).toHaveText('hello');
+  await expect(popup.locator('.addr')).toHaveText(new RegExp(second.split('').join('\\s*'), 'u'));
+  // 要求の画面で Account 1 に切り替えられる
+  await popup.locator('.request-account select').selectOption({ index: 0 });
+  await expect(popup.locator('.addr')).toHaveText(new RegExp(address.split('').join('\\s*'), 'u'));
+  await popup.getByRole('button', { name: '署名', exact: true }).click();
+  await expect(site.locator('#out')).toHaveText(/^ok:"[A-Za-z0-9+/=]{88}"$/u);
+  await popup.waitForEvent('close');
+});

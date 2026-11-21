@@ -30,18 +30,26 @@ function Approve(props: { origin: string; onApprove: (address: string) => void; 
   );
 }
 
-/** 要求を 1 件処理する（解錠済みのときだけ表示される）。 */
+/** 要求を 1 件処理する（解錠済みのときだけ表示される）。
+ * 処理するアカウントは「承認の記録」ではなく、いま選択中のアカウント（`selected`）。承認はサイト（オリジン）を許すだけで、
+ * アカウントは固定しない（拡張機能版と同じ。ウォレットで選び直せば、次の要求から変わる）。要求の画面でも切り替えられる。 */
 export function Request() {
-  const { t, broker, approved, accounts, select } = useApp();
+  const { t, broker, approved, accounts, selected, select } = useApp();
   const [, bump] = useState(0);
   const cur = broker.current;
-  const address = cur ? approved.get(cur.origin) : null;
-  const account = accounts.find((a) => a.address === address) ?? null;
+  const connected = cur ? approved.get(cur.origin) !== null : false;
+  const account = connected ? selected : null;
   const id = cur?.id;
 
-  // 承認済みのサイトの getAddress は、画面を出さずに答える。
+  // 応答する。成功したときは、サイトへ公開したアドレスを承認の記録に残す（設定画面の表示用。処理するアカウントは決めない）。
+  const reply = (requestId: string, origin: string, result: unknown, address: string): void => {
+    approved.approve(origin, address);
+    broker.respond(requestId, { result, address });
+  };
+
+  // 承認済みのサイトの getAddress は、画面を出さずに、選択中のアカウントで答える。
   useEffect(() => {
-    if (cur && cur.method === 'getAddress' && account) broker.respond(cur.id, { result: account.address, address: account.address });
+    if (cur && cur.method === 'getAddress' && account) reply(cur.id, cur.origin, account.address, account.address);
   }, [id, account?.address]);
 
   if (!cur) {
@@ -66,39 +74,56 @@ export function Request() {
       />
     );
   }
-  switch (cur.method) {
-    case 'sendAsset':
-      return (
-        <Send
-          key={cur.id}
-          request={{ account, preset: cur.params as never, cancel, done: (hash) => broker.respond(cur.id, { result: hash, address: account.address }) }}
-        />
-      );
-    case 'signMessage':
-      return (
-        <Sign
-          key={cur.id}
-          request={{ account, message: (cur.params as { message: string }).message, cancel, done: (sig) => broker.respond(cur.id, { result: sig, address: account.address }) }}
-        />
-      );
-    case 'signRawTransaction':
-    case 'sendRawTransaction':
-      return (
-        <RawTx
-          key={cur.id}
-          request={{
-            account,
-            tx: (cur.params as { tx: string }).tx,
-            send: cur.method === 'sendRawTransaction',
-            cancel,
-            reject: () => broker.respond(cur.id, { error: ERRORS.unverifiable }),
-            done: (result) => broker.respond(cur.id, { result, address: account.address }),
-          }}
-        />
-      );
-    default:
-      return <Screen title={t('request.waiting')}><Spinner /></Screen>; // getAddress は上の effect が答える
-  }
+  // 画面ごとに、アカウントが変わったら作り直す（送金の入力・生の取引の判定は、アカウントが前提）
+  const key = `${cur.id}:${account.address}`;
+  const body = (() => {
+    switch (cur.method) {
+      case 'sendAsset':
+        return (
+          <Send
+            key={key}
+            request={{ account, preset: cur.params as never, cancel, done: (hash) => reply(cur.id, cur.origin, hash, account.address) }}
+          />
+        );
+      case 'signMessage':
+        return (
+          <Sign
+            key={key}
+            request={{ account, message: (cur.params as { message: string }).message, cancel, done: (sig) => reply(cur.id, cur.origin, sig, account.address) }}
+          />
+        );
+      case 'signRawTransaction':
+      case 'sendRawTransaction':
+        return (
+          <RawTx
+            key={key}
+            request={{
+              account,
+              tx: (cur.params as { tx: string }).tx,
+              send: cur.method === 'sendRawTransaction',
+              cancel,
+              reject: () => broker.respond(cur.id, { error: ERRORS.unverifiable }),
+              done: (result) => reply(cur.id, cur.origin, result, account.address),
+            }}
+          />
+        );
+      default:
+        return <Screen title={t('request.waiting')}><Spinner /></Screen>; // getAddress は上の effect が答える
+    }
+  })();
+  return (
+    <>
+      {accounts.length > 1 && cur.method !== 'getAddress' && (
+        <label class="request-account">
+          {t('request.switchAccount')}
+          <select value={account.address} onChange={(e) => select(e.currentTarget.value)}>
+            {accounts.map((a) => <option key={a.address} value={a.address}>{a.name}</option>)}
+          </select>
+        </label>
+      )}
+      {body}
+    </>
+  );
 }
 
 /** Vault が無いポップアップ: 要求は保持したまま、別のタブでウォレットが用意されるのを待つ（Q22）。取り込み・復元の入力欄は置かない。 */

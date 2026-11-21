@@ -273,6 +273,7 @@ export const en = {
   'request.signNote': 'This message will be signed with the selected account. Check it carefully.',
   'request.signEscaped': 'Invisible and control characters are shown as \\u{…}.',
   'request.account': 'Account: {{name}}',
+  'request.switchAccount': 'Account to use',
   'raw.titleSign': 'Sign transaction',
   'raw.titleSend': 'Sign and send transaction',
   'raw.noteSign': 'This transaction will be signed with the selected account. The site will broadcast it. Check it carefully.',
