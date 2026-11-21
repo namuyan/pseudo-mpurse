@@ -59,3 +59,14 @@ export type { SignResult } from './tx-sign.ts';
 export { buildSend, checkSendOutputs, MAX_DATA_OUTPUT_SAT, sendAsset } from './send.ts';
 export type { BuiltSend, MemoType, SendParams } from './send.ts';
 export { countUsedAccounts, GAP_LIMIT, MAX_SCAN } from './discover.ts';
+export {
+  BIP39_WORDLISTS,
+  deriveAccountKey,
+  detectBip39Language,
+  isValidBasePath,
+  mnemonicWords,
+  normalizeMnemonic,
+  seedBytes,
+  seedProblem,
+} from './seed.ts';
+export type { Bip39Language, SeedProblem, SeedSpec, SeedVersion } from './seed.ts';
