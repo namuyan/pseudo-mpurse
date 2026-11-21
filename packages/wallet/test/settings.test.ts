@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MemoryKeyValue, Settings } from '../src/settings.ts';
+import { isApiUrl, MemoryKeyValue, Settings } from '../src/settings.ts';
 import { AUTO_LOCK_MS } from '../src/unlock.ts';
 
 test('既定: ブラウザの言語、10 分、未同意', () => {
@@ -25,4 +25,29 @@ test('保存と読み出し。壊れた値は既定に戻す', () => {
   assert.deepEqual([t.lang, t.autoLockMs], ['en', AUTO_LOCK_MS]);
   t.reset();
   assert.deepEqual([t.selected, t.termsAccepted], [null, false]);
+});
+
+test('ネットワークと API の URL: ネットワークごとに保存し、不正な値は使わない', () => {
+  const kv = new MemoryKeyValue();
+  const s = new Settings(kv);
+  assert.equal(s.network, null);
+  s.network = 'testnet';
+  s.setApiUrl('testnet', 'https://example.com/_t_api');
+  s.setApiUrl('mainnet', 'ftp://example.com'); // 不正なので保存しない
+  const t = new Settings(kv);
+  assert.deepEqual([t.network, t.apiUrl('testnet'), t.apiUrl('mainnet')], ['testnet', 'https://example.com/_t_api', null]);
+  kv.set('pseudo-mpurse/network', 'regtest');
+  kv.set('pseudo-mpurse/api-testnet', 'javascript:alert(1)');
+  assert.deepEqual([t.network, t.apiUrl('testnet')], [null, null]);
+  t.setApiUrl('testnet', 'https://example.com/_t_api');
+  t.setApiUrl('testnet', null);
+  assert.equal(t.apiUrl('testnet'), null);
+  s.network = 'testnet';
+  s.reset(); // 初期化しても、ネットワークの選択は残す
+  assert.equal(new Settings(kv).network, 'testnet');
+});
+
+test('isApiUrl: https と、手元の開発用の http だけ。認証情報つき・他のスキームは不可', () => {
+  for (const ok of ['https://monapa.electrum-mona.org/_api', 'http://localhost:4000/api', 'http://127.0.0.1/x', 'http://[::1]:8/x']) assert.equal(isApiUrl(ok), true, ok);
+  for (const bad of ['', 'monapa.example', 'http://example.com/_api', 'https://user:pw@example.com', 'file:///etc/passwd', 'javascript:alert(1)']) assert.equal(isApiUrl(bad), false, bad);
 });

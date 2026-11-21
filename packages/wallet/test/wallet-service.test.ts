@@ -225,3 +225,14 @@ test('Vault の削除（初期化）: ロックして保存を消す', async () 
   assert.equal(await service.status(), 'none');
   assert.deepEqual(service.accounts(), []);
 });
+
+test('Vault を保存した時点で、永続化を要求する。失敗しても作成は成功する', async () => {
+  let calls = 0;
+  const a = setup({ persist: async () => { calls++; return true; } });
+  await a.service.createVault(spec, PASSWORD);
+  assert.equal(calls, 1);
+  const b = setup({ gate: BROWSER, persist: () => Promise.reject(new Error('denied')) });
+  assert.equal((await b.service.restoreFromWif(vectors.imported.wif, PASSWORD)).length, 1);
+  const c = setup({ persist: () => { throw new Error('sync'); } });
+  assert.equal((await c.service.createVault(spec, PASSWORD)).length, 1);
+});

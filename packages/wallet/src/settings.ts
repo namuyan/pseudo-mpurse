@@ -2,6 +2,7 @@
 // 保存先は `KeyValue`（ブラウザでは localStorage、テストではメモリ）。壊れた値・知らない値は既定に戻す。
 
 import { AUTO_LOCK_MS } from './unlock.ts';
+import type { NetworkName } from '@pseudo-mpurse/core';
 import { detectLang, isLang, type Lang } from './i18n.ts';
 
 export interface KeyValue {
@@ -55,6 +56,18 @@ export const AUTO_LOCK_CHOICES = [1, 5, 10, 30] as const;
 
 const PREFIX = 'pseudo-mpurse/';
 
+/** API の URL として使えるか。https か、手元の開発用（localhost・127.0.0.1・[::1]）の http だけ。認証情報つきは不可。 */
+export function isApiUrl(v: string): boolean {
+  try {
+    const u = new URL(v);
+    if (u.username !== '' || u.password !== '') return false;
+    if (u.protocol === 'https:') return true;
+    return u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export class Settings {
   private readonly kv: KeyValue;
   private readonly languages: readonly string[];
@@ -79,6 +92,26 @@ export class Settings {
   }
   set autoLockMinutes(minutes: (typeof AUTO_LOCK_CHOICES)[number]) {
     this.kv.set(`${PREFIX}autolock`, String(minutes));
+  }
+
+  /** 利用者が選んだネットワーク（無ければ null で、ビルドの既定を使う）。変えたあとは再読み込みが要る。 */
+  get network(): NetworkName | null {
+    const v = this.kv.get(`${PREFIX}network`);
+    return v === 'mainnet' || v === 'testnet' ? v : null;
+  }
+  set network(v: NetworkName) {
+    this.kv.set(`${PREFIX}network`, v);
+  }
+
+  /** ネットワークごとに利用者が指定した API の URL（無い・不正なときは null）。 */
+  apiUrl(network: NetworkName): string | null {
+    const v = this.kv.get(`${PREFIX}api-${network}`);
+    return v !== null && isApiUrl(v) ? v : null;
+  }
+  /** `null` で既定に戻す。不正な URL は保存しない（呼ぶ側が `isApiUrl` で確かめる）。 */
+  setApiUrl(network: NetworkName, url: string | null): void {
+    if (url === null) this.kv.remove(`${PREFIX}api-${network}`);
+    else if (isApiUrl(url)) this.kv.set(`${PREFIX}api-${network}`, url);
   }
 
   get selected(): string | null {

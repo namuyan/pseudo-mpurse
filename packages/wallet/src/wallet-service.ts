@@ -59,6 +59,8 @@ export interface WalletDeps {
   /** 呼ぶたびに、現在の文脈ゲートの状態を返す（判定のたびに評価する。キャッシュしない）。 */
   readonly gate: () => GateState;
   readonly cb: Counterblock;
+  /** Vault を保存した直後に呼ぶ（ストレージの永続化の要求。失敗しても続ける）。 */
+  readonly persist?: () => Promise<unknown>;
   /** Vault の反復回数（保存のたびの再暗号化では、既存の回数を使う）。テストでは固定値を渡す。 */
   readonly iterations?: () => Promise<number>;
 }
@@ -167,6 +169,7 @@ export class WalletService {
     if (record.network !== this.deps.network) return fail('network mismatch');
     const plain = await decryptVault(record, password, this.deps.network);
     await this.deps.store.save(record);
+    this.requestPersistence();
     return this.unlockWith(plain);
   }
 
@@ -301,7 +304,16 @@ export class WalletService {
   /** 暗号化して保存し、解錠する。 */
   private async save(plain: VaultPlain, password: string, iterations: number): Promise<readonly AccountInfo[]> {
     await this.deps.store.save(await encryptVault(plain, password, this.deps.network, iterations));
+    this.requestPersistence();
     return this.unlockWith(plain);
+  }
+
+  private requestPersistence(): void {
+    try {
+      void Promise.resolve(this.deps.persist?.()).catch(() => {});
+    } catch {
+      // 永続化できなくても、保存は成功している
+    }
   }
 
   private async mutate(password: string, change: (plain: VaultPlain) => VaultPlain): Promise<readonly AccountInfo[]> {

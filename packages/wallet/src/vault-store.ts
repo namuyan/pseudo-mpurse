@@ -1,7 +1,7 @@
 // Vault の保存（06 章 6.1「保存先」、Q31 ②）。
 //
 // 保存するのは、`core` の `encryptVault` が返す `VaultRecord`（バイト列は Base64 の暗号化された文字列）の JSON だけ。
-// CryptoKey は保存しない（iOS の Safari は `null` になる）。Vault は 1 オリジンに 1 つ（mainnet と testnet は別のオリジン。10 章）。
+// CryptoKey は保存しない（iOS の Safari は `null` になる）。Vault はネットワークごとに 1 つ（IndexedDB では鍵が別。mainnet と testnet は、配布も別のオリジンにできる。10 章）。
 // バックアップファイル（アプリだけが書き出せる。`export-vault`）も同じ JSON。取り込むときは `parseVaultFile` で形を確かめ、
 // 中身（暗号文・回数の範囲）は `decryptVault` が確かめる。
 

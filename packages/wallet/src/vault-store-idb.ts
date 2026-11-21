@@ -2,12 +2,11 @@
 // Node には IndexedDB が無く、テストでは使わない（`vault-store.ts` の `MemoryVaultStore` で同じ契約を確かめる）。
 // 実機での確認は Phase 3 の画面で行う（iOS・Android。11 章 6）。
 
-import type { VaultRecord } from '@pseudo-mpurse/core';
+import type { NetworkName, VaultRecord } from '@pseudo-mpurse/core';
 import { parseVaultFile, serializeVaultFile, type VaultStore } from './vault-store.ts';
 
 const DB_NAME = 'pseudo-mpurse';
 const STORE = 'vault';
-const KEY = 'vault';
 
 const request = <T>(r: IDBRequest<T>): Promise<T> =>
   new Promise((resolve, reject) => {
@@ -38,15 +37,20 @@ async function run<T>(mode: IDBTransactionMode, fn: (store: IDBObjectStore) => I
   }
 }
 
+/** ネットワークごとに別の Vault を持つ（mainnet は従来の鍵 'vault'、testnet は 'vault-testnet'）。 */
 export class IdbVaultStore implements VaultStore {
+  private readonly key: string;
+  constructor(network: NetworkName = 'mainnet') {
+    this.key = network === 'mainnet' ? 'vault' : 'vault-testnet';
+  }
   async load(): Promise<VaultRecord | null> {
-    const text = await run('readonly', (s) => s.get(KEY));
+    const text = await run('readonly', (s) => s.get(this.key));
     return typeof text === 'string' ? parseVaultFile(text) : null;
   }
   async save(record: VaultRecord): Promise<void> {
-    await run('readwrite', (s) => s.put(serializeVaultFile(record), KEY));
+    await run('readwrite', (s) => s.put(serializeVaultFile(record), this.key));
   }
   async clear(): Promise<void> {
-    await run('readwrite', (s) => s.delete(KEY));
+    await run('readwrite', (s) => s.delete(this.key));
   }
 }
