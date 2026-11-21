@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanPasted, monaToSat, passwordState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, wordMatches } from '../src/ui-logic.ts';
+import { assetList, cleanPasted, monaToSat, passwordState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, wordMatches } from '../src/ui-logic.ts';
 
 test('控えの確認の位置: 重ならず昇順。乱数に依らず条件を満たす', () => {
   for (let i = 0; i < 200; i++) {
@@ -61,4 +61,11 @@ test('送金フォームの検査', () => {
 
 test('貼り付けの整形', () => {
   assert.equal(cleanPasted(' ab cd\nef\t'), 'abcdef');
+});
+
+test('送れるアセットの一覧: XMP が先頭。MONA・数量 0・重複は除く', () => {
+  assert.deepEqual(assetList('2.5', [{ asset: 'AAA', quantity: '1' }, { asset: 'MONA', quantity: '9' }, { asset: 'ZERO', quantity: '0.00000000' }, { asset: 'AAA', quantity: '3' }]),
+    [{ asset: 'XMP', quantity: '2.5' }, { asset: 'AAA', quantity: '1' }]);
+  assert.deepEqual(assetList('0', []), []);
+  assert.deepEqual(assetList('0', [{ asset: 'XMP', quantity: '4' }, { asset: 'BBB', quantity: '2' }]), [{ asset: 'XMP', quantity: '4' }, { asset: 'BBB', quantity: '2' }]);
 });

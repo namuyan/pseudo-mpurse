@@ -19,11 +19,11 @@ import { Create, Restore, Unlock } from './screens/setup.tsx';
 import { Transfer } from './screens/transfer.tsx';
 import { Home, Receive, Send, Sign } from './screens/wallet.tsx';
 
-const NAV: { route: Route; label: 'home.title' | 'home.send' | 'accounts.title' | 'settings.title' }[] = [
-  { route: 'home', label: 'home.title' },
-  { route: 'send', label: 'home.send' },
-  { route: 'accounts', label: 'accounts.title' },
-  { route: 'settings', label: 'settings.title' },
+const NAV: { route: Route; label: 'nav.balance' | 'nav.send' | 'nav.list' | 'nav.settings' }[] = [
+  { route: 'home', label: 'nav.balance' },
+  { route: 'send', label: 'nav.send' },
+  { route: 'accounts', label: 'nav.list' },
+  { route: 'settings', label: 'nav.settings' },
 ];
 
 function createServices() {
@@ -31,11 +31,12 @@ function createServices() {
   const session = new UnlockSession(settings.autoLockMs);
   const cb = new Counterblock(API_URL, (url, init) => fetch(url, { ...init, credentials: 'omit', referrerPolicy: 'no-referrer' }));
   const service = new WalletService({
-    store: new IdbVaultStore(),
+    store: new IdbVaultStore(NETWORK),
     session,
     network: NETWORK,
     gate: () => gateStateOf(readEnvironment()),
     cb,
+    persist: async () => navigator.storage?.persist?.(), // 保存した時点で、永続化を要求する（Firefox は許可を求める）
   });
   return { settings, session, cb, service };
 }
@@ -55,6 +56,11 @@ export function App() {
     setVault(await service.status());
     setAccounts(service.accounts());
   };
+
+  // 文脈ごとに色を変える（アプリは青、ブラウザは褐色。styles.css）。
+  useEffect(() => {
+    document.body.dataset['ctx'] = gateStateOf(readEnvironment()).context;
+  });
 
   useEffect(() => {
     void refresh();

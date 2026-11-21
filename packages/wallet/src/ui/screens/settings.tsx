@@ -1,11 +1,13 @@
 // 設定と情報（診断表示）。
-import { useEffect, useState } from 'preact/hooks';
-import { AUTO_LOCK_CHOICES } from '../../settings.ts';
+import { useState } from 'preact/hooks';
+import type { NetworkName } from '@pseudo-mpurse/core';
+import { defaultApiUrl } from '../../config.ts';
+import { AUTO_LOCK_CHOICES, isApiUrl } from '../../settings.ts';
 import { EXTERNAL_LINKS } from '../../routes.ts';
 import type { MessageKey } from '../../i18n.ts';
 import { readEnvironment } from '../../context.ts';
 import { useApp } from '../app.ts';
-import { ErrorLine, ExternalLink, Screen, useAction } from '../components.tsx';
+import { ErrorLine, ExternalLink, PersistLine, Screen, useAction, useStorage } from '../components.tsx';
 
 const AUTO_LOCK_KEYS: Record<(typeof AUTO_LOCK_CHOICES)[number], MessageKey> = {
   1: 'settings.after1m',
@@ -14,16 +16,42 @@ const AUTO_LOCK_KEYS: Record<(typeof AUTO_LOCK_CHOICES)[number], MessageKey> = {
   30: 'settings.after30m',
 };
 
-function useStorage() {
-  const [persisted, setPersisted] = useState<string>('n/a');
-  const [usage, setUsage] = useState<string>('n/a');
-  const reload = async () => {
-    setPersisted(navigator.storage?.persisted ? String(await navigator.storage.persisted()) : 'n/a');
-    const e = await navigator.storage?.estimate?.();
-    setUsage(e?.usage !== undefined ? `${e.usage} / ${e.quota ?? '?'} bytes` : 'n/a');
+/** ネットワークと API の URL。ネットワークごとに別のウォレット（Vault）を持つので、切り替えると読み込み直す。 */
+function NetworkSettings() {
+  const { t, settings, network } = useApp();
+  const [selected, setSelected] = useState<NetworkName>(network);
+  const [url, setUrl] = useState(settings.apiUrl(network) ?? '');
+  const [invalid, setInvalid] = useState(false);
+  const choose = (n: NetworkName) => {
+    setSelected(n);
+    setUrl(settings.apiUrl(n) ?? '');
+    setInvalid(false);
   };
-  useEffect(() => { void reload(); }, []);
-  return { persisted, usage, reload, persist: async () => { await navigator.storage?.persist?.(); await reload(); } };
+  const apply = (value: string) => {
+    if (value !== '' && !isApiUrl(value)) {
+      setInvalid(true);
+      return;
+    }
+    settings.setApiUrl(selected, value === '' ? null : value);
+    settings.network = selected;
+    location.reload();
+  };
+  return (
+    <>
+      <h2>{t('settings.network')}</h2>
+      <p class="muted">{t('settings.networkNote')}</p>
+      <select value={selected} onChange={(e) => choose(e.currentTarget.value as NetworkName)}>
+        <option value="mainnet">Mainnet</option>
+        <option value="testnet">Testnet</option>
+      </select>
+      <label>{t('settings.api')}</label>
+      <input class="mono" autocomplete="off" spellcheck={false} placeholder={defaultApiUrl(selected)} value={url} onInput={(e) => { setUrl(e.currentTarget.value); setInvalid(false); }} />
+      <p class="muted">{t('settings.apiNote')}</p>
+      {invalid && <p class="warn" role="alert">{t('settings.apiInvalid')}</p>}
+      <button onClick={() => apply(url.trim())}>{t('settings.apply')}</button>
+      <button class="secondary" onClick={() => { setUrl(''); apply(''); }}>{t('settings.apiReset')}</button>
+    </>
+  );
 }
 
 export function Settings() {
@@ -52,10 +80,9 @@ export function Settings() {
         {AUTO_LOCK_CHOICES.map((m) => <option key={m} value={m}>{t(AUTO_LOCK_KEYS[m])}</option>)}
       </select>
       <h2>{t('settings.storage')}</h2>
-      <p>{t('settings.persisted', { value: storage.persisted })}</p>
+      <PersistLine />
       <p>{t('settings.usage', { value: storage.usage })}</p>
-      {storage.persisted === 'false' && <p class="warn">{t('settings.persistWarn')}</p>}
-      <button class="secondary" onClick={() => void storage.persist()}>{t('settings.persist')}</button>
+      <NetworkSettings />
       <h2>{t('transfer.title')}</h2>
       <button class="secondary" onClick={() => go('transfer')} disabled={gate.request}>
         {gate.context === 'app' ? t('transfer.appTitle') : t('transfer.title')}
@@ -85,9 +112,9 @@ export function Info() {
   const storage = useStorage();
   const env = readEnvironment();
   const rows: [string, string][] = [
-    ["matchMedia('(display-mode: standalone)')", String(window.matchMedia('(display-mode: standalone)').matches)],
+    ['standalone mode', String(window.matchMedia('(display-mode: standalone)').matches)],
     ['navigator.standalone', String((navigator as Navigator & { standalone?: boolean }).standalone)],
-    ['standalone（判定に使う値）', String(env.standalone)],
+    ['standalone（判定）', String(env.standalone)],
     ['entry', env.entry],
     ['context', gate.context],
     ['request', String(gate.request)],
@@ -104,6 +131,7 @@ export function Info() {
         <dt>{t('info.network')}</dt><dd>{network}</dd>
       </dl>
       <p><ExternalLink href={EXTERNAL_LINKS.source}>{t('info.source')}</ExternalLink></p>
+      <NetworkSettings />
       <h2>{t('info.diagnostics')}</h2>
       <p class="muted">{t('info.diagnosticsNote')}</p>
       <dl>{rows.flatMap(([k, v]) => [<dt key={`k${k}`}>{k}</dt>, <dd key={`v${k}`}>{v}</dd>])}</dl>

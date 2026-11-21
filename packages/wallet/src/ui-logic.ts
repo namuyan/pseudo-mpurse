@@ -92,6 +92,28 @@ export function sendFormProblem(form: SendForm, network: NetworkName): MessageKe
   return null;
 }
 
+export interface AssetBalance {
+  readonly asset: string;
+  readonly quantity: string;
+}
+
+const isZeroQuantity = (q: string): boolean => /^0*\.?0*$/u.test(q.trim());
+
+/** 送れるアセットの一覧。XMP を先頭に置き（残高があるとき）、数量が 0 のものと MONA は除く。同じ名前は 1 つにする。 */
+export function assetList(xmp: string, assets: readonly AssetBalance[]): AssetBalance[] {
+  const out: AssetBalance[] = [];
+  const seen = new Set<string>();
+  const add = (a: AssetBalance): void => {
+    if (a.asset === 'MONA' || seen.has(a.asset) || isZeroQuantity(a.quantity)) return;
+    seen.add(a.asset);
+    out.push(a);
+  };
+  const listed = assets.find((a) => a.asset === 'XMP');
+  add(listed ?? { asset: 'XMP', quantity: xmp });
+  for (const a of assets) add(a);
+  return out;
+}
+
 /** 手数料率の既定（watoshi/byte。05 章）。 */
 export const DEFAULT_FEE_RATE = '101';
 

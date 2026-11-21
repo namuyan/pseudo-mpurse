@@ -4,56 +4,69 @@ import { describeError, type ErrorText } from '../../errors.ts';
 import type { MessageKey } from '../../i18n.ts';
 import { explorerUrl } from '../../routes.ts';
 import {
-  DEFAULT_FEE_RATE, monaToSat, remainingMona, satToMona, sendFormProblem, type MemoType, type SendForm,
+  assetList, DEFAULT_FEE_RATE, monaToSat, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
 } from '../../ui-logic.ts';
 import { useApp } from '../app.ts';
-import { Addr, CopyButton, ErrorLine, ExternalLink, Field, Screen, useAction } from '../components.tsx';
+import { Addr, CopyButton, ErrorLine, ExternalLink, Field, PersistLine, Screen, Spinner, useAction } from '../components.tsx';
 
 interface Balances {
   mona: string;
   unconfirmed: string;
   xmp: string;
-  assets: { asset: string; quantity: string }[];
+  assets: AssetBalance[];
 }
 
+/** アドレスの残高。アドレスが変わったら前の残高は捨てる（`data` は null に戻り、読み込み中になる）。 */
 function useBalances(address: string | undefined) {
   const { cb } = useApp();
-  const [data, setData] = useState<Balances | null>(null);
+  const [state, setState] = useState<{ address: string; balances: Balances } | null>(null);
   const [error, setError] = useState<ErrorText | null>(null);
+  const [loading, setLoading] = useState(false);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!address) return;
     let live = true;
     setError(null);
+    setLoading(true);
     (async () => {
       try {
         const [info, list] = await Promise.all([cb.getAddressInfo(address), cb.getBalances(address, 1, 50)]);
         if (live) {
-          setData({
-            mona: String(info.mona_balance),
-            unconfirmed: String(info.unconfirmed_mona_balance),
-            xmp: String(info.xmp_balance),
-            assets: (list.data as { asset: string; quantity: string }[]).map((a) => ({ asset: String(a.asset), quantity: String(a.quantity) })),
+          setState({
+            address,
+            balances: {
+              mona: String(info.mona_balance),
+              unconfirmed: String(info.unconfirmed_mona_balance),
+              xmp: String(info.xmp_balance),
+              assets: (list.data as AssetBalance[]).map((a) => ({ asset: String(a.asset), quantity: String(a.quantity) })),
+            },
           });
         }
       } catch (e) {
         if (live) setError(describeError(e));
+      } finally {
+        if (live) setLoading(false);
       }
     })();
     return () => {
       live = false;
     };
   }, [address, tick, cb]);
-  return { data, error, reload: () => setTick((n) => n + 1) };
+  const data = state !== null && state.address === address ? state.balances : null;
+  return { data, error, loading, reload: () => setTick((n) => n + 1) };
 }
 
 export function Home() {
-  const { t, selected, accounts, select, go, explorer } = useApp();
-  const { data, error, reload } = useBalances(selected?.address);
+  const { t, selected, accounts, select, go, explorer, gate } = useApp();
+  const { data, error, loading, reload } = useBalances(selected?.address);
   if (!selected) return null;
   const link = explorer ? explorerUrl(explorer, 'address', selected.address) : null;
+  const assets = data ? assetList(data.xmp, data.assets) : [];
   return (
-    <Screen title={t('home.title')}>
+    <Screen title={t('nav.balance')}>
+      {!data && !error && <Spinner />}
+      {gate.context === 'browser' && <p class="notice">{t('storage.browserNotice')}</p>}
+      <PersistLine />
       {accounts.length > 1 && (
         <select value={selected.address} onChange={(e) => select(e.currentTarget.value)}>
           {accounts.map((a) => <option key={a.address} value={a.address}>{a.name}</option>)}
@@ -68,19 +81,16 @@ export function Home() {
         <button onClick={() => go('send')}>{t('home.send')}</button>
         <button class="secondary" onClick={() => go('receive')}>{t('home.receive')}</button>
       </div>
-      <h2>{t('home.balance')}</h2>
       <ErrorLine error={error} />
-      {!data && !error && <p class="muted">{t('common.loading')}</p>}
       {data && (
         <>
-          <div class="balance"><span>MONA</span><span class="mono">{data.mona}</span></div>
-          <div class="balance"><span>XMP</span><span class="mono">{data.xmp}</span></div>
+          <p class="mona-balance mono">{data.mona} Mona</p>
           <h2>{t('home.assets')}</h2>
-          {data.assets.length === 0 && <p class="muted">{t('home.noAssets')}</p>}
-          {data.assets.map((a) => <div class="balance" key={a.asset}><span>{a.asset}</span><span class="mono">{a.quantity}</span></div>)}
+          {assets.length === 0 && <p class="muted">{t('home.noAssets')}</p>}
+          {assets.map((a) => <div class="balance" key={a.asset}><span>{a.asset}</span><span class="mono">{a.quantity}</span></div>)}
         </>
       )}
-      <button class="secondary" onClick={reload}>{t('home.refresh')}</button>
+      <button class="secondary" disabled={loading} onClick={reload}>{loading && data ? t('home.refreshing') : t('home.refresh')}</button>
       <button class="secondary" onClick={() => go('sign')}>{t('home.sign')}</button>
     </Screen>
   );
@@ -124,6 +134,7 @@ export function Send() {
   const [fee, setFee] = useState<number | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
   const [locked, setLocked] = useState(false);
+  const [kind, setKind] = useState<'mona' | 'asset'>('mona');
   const [formError, setFormError] = useState<MessageKey | null>(null);
   const { data } = useBalances(selected?.address);
   const action = useAction();
@@ -133,10 +144,17 @@ export function Send() {
     setForm({ ...form, [k]: v });
     setFee(null); // 内容を変えたら、見積もりをやり直す
   };
+  const assets = data ? assetList(data.xmp, data.assets) : [];
+  const asset = kind === 'mona' ? 'MONA' : form.asset || assets[0]?.asset || '';
+  const chooseKind = (k: 'mona' | 'asset') => {
+    setKind(k);
+    setForm({ ...form, asset: k === 'mona' ? 'MONA' : assets[0]?.asset ?? '', amount: '' });
+    setFee(null);
+  };
   const params = {
     source: selected.address,
     destination: form.to.trim(),
-    asset: form.asset.trim(),
+    asset,
     amount: form.amount.trim(),
     memoType: form.memoType,
     memoValue: form.memoType === 'no' ? '' : form.memoValue,
@@ -158,7 +176,7 @@ export function Send() {
 
   const review = () =>
     void action.run(async () => {
-      const problem = sendFormProblem(form, network);
+      const problem = sendFormProblem({ ...form, asset }, network);
       setFormError(problem);
       if (problem) return;
       setFee((await service.estimate(params)).fee);
@@ -173,23 +191,38 @@ export function Send() {
       }
     });
   const error: ErrorText | null = formError ? { key: formError } : action.error;
-  const remaining = fee !== null && form.asset.trim() === 'MONA' ? remainingMona(data?.mona, fee, form.amount.trim()) : fee !== null ? remainingMona(data?.mona, fee, 0) : null;
+  const remaining = fee !== null && kind === 'mona' ? remainingMona(data?.mona, fee, form.amount.trim()) : fee !== null ? remainingMona(data?.mona, fee, 0) : null;
 
   return (
     <Screen title={t('send.title')} back={() => go('home')}>
       <p class="muted">{selected.name} · <Addr address={selected.address} /></p>
+      <div class="tabs">
+        <button class={kind === 'mona' ? 'on' : ''} onClick={() => chooseKind('mona')}>{t('send.tab.mona')}</button>
+        <button class={kind === 'asset' ? 'on' : ''} onClick={() => chooseKind('asset')}>{t('send.tab.asset')}</button>
+      </div>
       <Field label={t('send.destination')}>
         <input class="mono" autocomplete="off" spellcheck={false} value={form.to} onInput={(e) => set('to', e.currentTarget.value)} />
       </Field>
-      <Field label={t('send.asset')}>
-        <input class="mono" autocomplete="off" autocapitalize="characters" value={form.asset} onInput={(e) => set('asset', e.currentTarget.value)} />
-      </Field>
+      {kind === 'asset' && (
+        <Field label={t('send.asset')}>
+          {assets.length === 0 ? (
+            <p class="muted">{data ? t('send.noAssets') : t('common.loading')}</p>
+          ) : (
+            <select value={asset} onChange={(e) => set('asset', e.currentTarget.value)}>
+              {assets.map((a) => <option key={a.asset} value={a.asset}>{a.asset}</option>)}
+            </select>
+          )}
+        </Field>
+      )}
       <Field label={t('send.amount')}>
         <input class="mono" inputMode="decimal" value={form.amount} onInput={(e) => set('amount', e.currentTarget.value)} />
       </Field>
-      {form.asset.trim() === 'MONA' && data && (
+      {kind === 'asset' && asset !== '' && (
+        <p class="muted">{t('send.available')}: <span class="mono">{assets.find((a) => a.asset === asset)?.quantity ?? ''}</span></p>
+      )}
+      {kind === 'mona' && data && (
         <>
-          <p class="muted">{t('send.available')}: <span class="mono">{data.mona}</span></p>
+          <p class="muted">{t('send.available')}: <span class="mono">{data.mona} Mona</span></p>
           <button
             class="secondary"
             onClick={() =>

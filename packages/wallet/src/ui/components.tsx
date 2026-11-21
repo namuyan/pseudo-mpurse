@@ -1,5 +1,5 @@
 import type { ComponentChildren } from 'preact';
-import { useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { describeError, type ErrorText } from '../errors.ts';
 import { errorMessage } from '../i18n.ts';
 import { cleanPasted, MAX_PASTE_LENGTH, passwordState, splitAddress } from '../ui-logic.ts';
@@ -171,4 +171,36 @@ export function ExternalLink(props: { href: string; children: ComponentChildren 
       {props.children}
     </a>
   );
+}
+
+/** 渦巻きを画面全体に出して、操作をロックする（アカウントの切り替えなど、待つ間）。 */
+export function Spinner() {
+  return (
+    <div class="overlay" role="status" aria-busy="true">
+      <div class="spinner" />
+    </div>
+  );
+}
+
+/** ストレージの永続化の状態と使用量（`navigator.storage`）。 */
+export function useStorage() {
+  const [persisted, setPersisted] = useState<'true' | 'false' | 'n/a'>('n/a');
+  const [usage, setUsage] = useState<string>('n/a');
+  useEffect(() => {
+    void (async () => {
+      const p = navigator.storage?.persisted ? await navigator.storage.persisted() : null;
+      setPersisted(p === null ? 'n/a' : p ? 'true' : 'false');
+      const e = await navigator.storage?.estimate?.();
+      setUsage(e?.usage !== undefined ? `${e.usage} / ${e.quota ?? '?'} bytes` : 'n/a');
+    })();
+  }, []);
+  return { persisted, usage };
+}
+
+/** 永続化しているかどうかを、はっきり示す一行。していなければ警告の色にする。 */
+export function PersistLine() {
+  const { t } = useApp();
+  const { persisted } = useStorage();
+  const key = persisted === 'true' ? 'storage.yes' : persisted === 'false' ? 'storage.no' : 'storage.unknown';
+  return <p class={persisted === 'false' ? 'warn' : 'muted'}>{t(key)}</p>;
 }
