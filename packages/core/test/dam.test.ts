@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { hexToBytes } from '@noble/hashes/utils.js';
-import { DAM_MAINNET_MAGIC, parseDam } from '../src/dam.ts';
+import { DAM_MAINNET_MAGIC, isDamMagic, parseDam } from '../src/dam.ts';
 import type { Tx } from '../src/tx.ts';
 
 const opReturn = (d: Uint8Array): Uint8Array => Uint8Array.from([0x6a, ...(d.length > 75 ? [0x4c, d.length] : [d.length]), ...d]);
@@ -49,7 +49,7 @@ test('OP_RETURN が vout 0 以外にあると、データ出力ではない。�
   assert.equal(parseDam(tx(p2pkh)), null);
 });
 
-test('magic・proto_ver・種別・body_size の違いは null。テストネットの magic は設定で受け取る', () => {
+test('magic・proto_ver・種別・body_size の違いは null', () => {
   const edit = (i: number, v: number): Uint8Array => Uint8Array.from(POST, (b, k) => (k === i ? v : b));
   assert.equal(parseDam(tx(opReturn(edit(0, 0xde ^ 1)))), null); // magic が違う
   assert.equal(parseDam(tx(opReturn(edit(3, 2)))), null); // proto_ver
@@ -57,10 +57,22 @@ test('magic・proto_ver・種別・body_size の違いは null。テストネッ
   assert.equal(parseDam(tx(opReturn(edit(2, 0x00)))), null); // 予約
   assert.equal(parseDam(tx(opReturn(edit(5, 0x15)))), null); // body_size が実際より大きい（足りない）
   assert.equal(parseDam(tx(opReturn(edit(4, 0x02)))), null); // body_size が 362 を超える
-  const testnet = Uint8Array.from(POST, (b, k) => (k === 1 ? 0x42 : b));
-  assert.equal(parseDam(tx(opReturn(testnet))), null);
-  assert.equal(parseDam(tx(opReturn(testnet)), { magics: [0xde42] })?.message.type, 'thread_post');
   assert.equal(DAM_MAINNET_MAGIC, 0xdede);
+});
+
+test('magic: メインネットは 0xDEDE だけ。テストネットは 0xDEXX（XX ≠ 0xDE。廃止済みの 0xDE01 も含む）で、0xDEDE は受け付けない', () => {
+  const withMagic = (m: number): Uint8Array => Uint8Array.from(POST, (b, k) => (k === 0 ? m >> 8 : k === 1 ? m & 0xff : b));
+  for (const m of [0xde00, 0xde01, 0xde02, 0xde42, 0xdeff]) {
+    assert.equal(parseDam(tx(opReturn(withMagic(m)))), null, `mainnet ${m.toString(16)}`);
+    assert.equal(parseDam(tx(opReturn(withMagic(m))), { network: 'mainnet' }), null);
+    assert.equal(parseDam(tx(opReturn(withMagic(m))), { network: 'testnet' })?.message.type, 'thread_post', `testnet ${m.toString(16)}`);
+  }
+  assert.equal(parseDam(tx(opReturn(withMagic(0xdede))), { network: 'mainnet' })?.message.type, 'thread_post');
+  assert.equal(parseDam(tx(opReturn(withMagic(0xdede))), { network: 'testnet' }), null);
+  for (const m of [0xdd01, 0xdf01, 0x00de, 0x0000, 0xffff]) {
+    assert.equal(isDamMagic(m, 'testnet'), false, `testnet ${m.toString(16)}`);
+    assert.equal(isDamMagic(m, 'mainnet'), false);
+  }
 });
 
 test('本文の検査: 空の本文・制御文字・不正な UTF-8・compress_ver != 0 は null', () => {

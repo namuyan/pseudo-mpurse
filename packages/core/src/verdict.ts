@@ -10,7 +10,7 @@
 // - 手数料は 0 以上、かつ `min(0.1 MONA, サイズ × 10,000 sat/byte)` 以下（Q13）
 
 import { encodeAddress } from './address.ts';
-import { parseDam, type DamMessage, type DamOptions } from './dam.ts';
+import { parseDam, type DamMessage } from './dam.ts';
 import { decodeMp, type MpMessage } from './mp.ts';
 import { classifyScript, type ScriptInfo } from './script.ts';
 import { MAX_DATA_OUTPUT_SAT } from './send.ts';
@@ -63,7 +63,6 @@ export interface VerifyOptions {
   readonly network: NetworkName;
   /** 自分のアドレスの hash160。 */
   readonly selfHash: Uint8Array;
-  readonly dam?: DamOptions;
   /** MP の sweep を許す（既定は不可。Q14）。 */
   readonly allowSweep?: boolean;
   /** 手数料の上限（satoshi）の絶対値と、1 バイトあたりの上限。 */
@@ -94,7 +93,7 @@ export function verifyTx(tx: Tx, prevouts: readonly PrevOut[], options: VerifyOp
 
   // 段階 B: データ（MP か DAM）
   const mp = decodeMp(tx);
-  const dam = parseDam(tx, options.dam);
+  const dam = parseDam(tx, { network: options.network });
   let kind: Verdict['kind'] = 'plain';
   let message: MpMessage | undefined;
   let damMessage: DamMessage | undefined;

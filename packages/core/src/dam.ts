@@ -4,6 +4,7 @@
 // 投稿者（vin[0] の scriptPubKey）と、チェーン上の前後関係（スレッドの有無など）は、ここでは見ない（取引だけで決まる範囲）。
 
 import { utf8 } from '@scure/base';
+import type { NetworkName } from './networks.ts';
 import { classifyScript, type ScriptInfo } from './script.ts';
 import type { Tx } from './tx.ts';
 
@@ -27,8 +28,17 @@ export interface DamParse {
 }
 
 export interface DamOptions {
-  /** 受け付ける magic（メインネットは 0xDEDE。テストネットは掲示板の世代ごとの 0xDEXX で、接続先の設定から受け取る）。 */
-  readonly magics?: readonly number[];
+  /** 接続先のネットワーク（既定は mainnet）。受け付ける magic が変わる（`isDamMagic`）。 */
+  readonly network?: NetworkName;
+}
+
+/**
+ * 受け付ける magic（REFERENCE 2.3）。メインネットは 0xDEDE だけ。
+ * テストネットは 0xDEXX（XX ≠ 0xDE。掲示板を作り直すたびに XX を変えるので、世代は問わない）。0xDEDE（メインネット）は受け付けない。
+ */
+export function isDamMagic(magic: number, network: NetworkName = 'mainnet'): boolean {
+  if (network === 'mainnet') return magic === DAM_MAINNET_MAGIC;
+  return magic >> 8 === 0xde && (magic & 0xff) !== 0xde;
 }
 
 /** データ出力の中身（32 バイトずつ）。OP_RETURN は vout 0 のときだけ、1〜80 バイト。multisig は鍵 1〜3 個、すべて 33 バイト。 */
@@ -44,7 +54,6 @@ function outputData(info: ScriptInfo, vout: number): Uint8Array | null {
 }
 
 export function parseDam(tx: Tx, options: DamOptions = {}): DamParse | null {
-  const magics = options.magics ?? [DAM_MAINNET_MAGIC];
   // データストリーム: vout 0 から連続するデータ出力。Header + body_size に達したら止める
   const chunks: Uint8Array[] = [];
   let length = 0;
@@ -66,7 +75,7 @@ export function parseDam(tx: Tx, options: DamOptions = {}): DamParse | null {
   const stream = concat(chunks);
   const magic = (stream[0]! << 8) | stream[1]!;
   const type = stream[2]!;
-  if (!magics.includes(magic) || stream[3] !== DAM_PROTO_VERSION) return null;
+  if (!isDamMagic(magic, options.network) || stream[3] !== DAM_PROTO_VERSION) return null;
   const bodySize = total - HEADER;
   if (bodySize > DAM_MAX_BODY) return null;
   const body = stream.subarray(HEADER, total); // total より後ろ（0x00 の埋め）は読まない
