@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assetList, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, wordCandidates, wordMatches } from '../src/ui-logic.ts';
+import { assetList, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, wordCandidates, wordMatches, amountText, escapeInvisible } from '../src/ui-logic.ts';
 
 test('控えの確認の位置: 重ならず昇順。乱数に依らず条件を満たす', () => {
   for (let i = 0; i < 200; i++) {
@@ -100,4 +100,24 @@ test('シードフレーズの状態: 必要な語数に達したときだけ va
   assert.equal(phraseState(15, 'Electrum1', yes), 'incomplete');
   assert.equal(maxPhraseWords('Bip39'), 24);
   assert.equal(maxPhraseWords('Electrum1'), 12);
+});
+
+test('amountText: 指数表記にならない小数の文字列。使えない値は空', () => {
+  assert.equal(amountText(1), '1');
+  assert.equal(amountText(1.5), '1.5');
+  assert.equal(amountText(0.00000001), '0.00000001');
+  assert.equal(amountText(1e-7), '0.0000001');
+  assert.equal(amountText(100), '100');
+  assert.equal(amountText(0), '');
+  assert.equal(amountText(-1), '');
+  assert.equal(amountText(NaN), '');
+  assert.equal(amountText(1e21), '');
+});
+
+test('escapeInvisible: 見えない文字・向きの制御を見える形にする。改行と通常の文字はそのまま', () => {
+  assert.equal(escapeInvisible('hello\nworld 日本語'), 'hello\nworld 日本語');
+  assert.equal(escapeInvisible('a\u200Bb'), 'a\\u{200B}b'); // ゼロ幅スペース
+  assert.equal(escapeInvisible('pay\u202Eevil'), 'pay\\u{202E}evil'); // 右から左への上書き
+  assert.equal(escapeInvisible('a\u0000b\tc'), 'a\\u{0}b\\u{9}c');
+  assert.equal(escapeInvisible('\u2028'), '\\u{2028}');
 });

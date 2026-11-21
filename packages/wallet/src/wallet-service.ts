@@ -63,6 +63,8 @@ export interface WalletDeps {
   readonly other?: { readonly network: NetworkName; readonly store: VaultStore };
   /** Vault を保存した直後に呼ぶ（ストレージの永続化の要求。失敗しても続ける）。 */
   readonly persist?: () => Promise<unknown>;
+  /** Vault を保存した直後に呼ぶ（別のタブで待つ、サイトからの要求のポップアップへ知らせる。秘密は含めない。04 章）。 */
+  readonly announce?: () => void;
   /** Vault の反復回数（保存のたびの再暗号化では、既存の回数を使う）。テストでは固定値を渡す。 */
   readonly iterations?: () => Promise<number>;
 }
@@ -202,6 +204,11 @@ export class WalletService {
     const plain = await decryptVault(record, password, this.deps.network);
     await this.deps.store.save(record);
     this.requestPersistence();
+    try {
+      this.deps.announce?.();
+    } catch {
+      // 知らせられなくても、保存は成功している（待つ側は定期的に確かめる）
+    }
     return this.unlockWith(plain);
   }
 
@@ -337,6 +344,11 @@ export class WalletService {
   private async save(plain: VaultPlain, password: string, iterations: number): Promise<readonly AccountInfo[]> {
     await this.deps.store.save(await encryptVault(plain, password, this.deps.network, iterations));
     this.requestPersistence();
+    try {
+      this.deps.announce?.();
+    } catch {
+      // 知らせられなくても、保存は成功している（待つ側は定期的に確かめる）
+    }
     return this.unlockWith(plain);
   }
 

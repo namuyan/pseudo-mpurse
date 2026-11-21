@@ -4,6 +4,8 @@ import { createContext } from 'preact';
 import { useContext } from 'preact/hooks';
 import type { Counterblock, NetworkName } from '@pseudo-mpurse/core';
 import type { AccountInfo } from '../accounts.ts';
+import type { ApprovedOrigins } from '../approved-origins.ts';
+import type { RequestBroker } from '../request-broker.ts';
 import type { Environment } from '../context.ts';
 import type { GateState } from '../gate.ts';
 import type { Lang, Translate } from '../i18n.ts';
@@ -17,6 +19,10 @@ export interface App {
   readonly session: UnlockSession;
   readonly settings: Settings;
   readonly cb: Counterblock;
+  /** サイトからの要求の受け口（シムが開いたポップアップでだけ、opener がある）。 */
+  readonly broker: RequestBroker;
+  /** 承認済みのサイト。 */
+  readonly approved: ApprovedOrigins;
   readonly network: NetworkName;
   /** エクスプローラーの基点（testnet は無し）。 */
   readonly explorer: string | null;

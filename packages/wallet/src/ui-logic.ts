@@ -162,3 +162,19 @@ export const cleanPasted = (text: string): string => text.replace(/\s+/gu, '');
 
 /** 秘密鍵・シードを含みうる入力は、ログや URL に出さない（hash には画面名だけ。routes.ts）。ここでは文字列の長さの上限だけ確かめる。 */
 export const MAX_PASTE_LENGTH = 1 << 16;
+
+// ---- サイトからの要求の表示
+
+/** 数量（number）を、指数表記を使わない小数の文字列にする（最大 8 桁。使えない値は空）。 */
+export function amountText(n: number): string {
+  if (!Number.isFinite(n) || n <= 0 || n >= 1e15) return '';
+  return n.toFixed(8).replace(/\.?0+$/u, '');
+}
+
+/**
+ * サイトが指定した文字列を表示するときに、見えない文字・制御文字・向きを変える文字を `\u{XXXX}` の形で見えるようにする
+ * （署名するメッセージの偽装を防ぐ。改行だけはそのまま）。
+ */
+export function escapeInvisible(text: string): string {
+  return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => (c === '\n' ? c : `\\u{${c.codePointAt(0)!.toString(16).toUpperCase()}}`));
+}

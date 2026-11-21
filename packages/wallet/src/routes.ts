@@ -5,7 +5,9 @@ import { isAllowed, type Action, type GateState } from './gate.ts';
 import type { Entry } from './context.ts';
 
 export type Route =
-  | 'connect' // サイトから開く入口（/connect/）の案内
+  | 'connect' // サイトから開く入口（/connect/）の案内（開いたサイトが無いとき）
+  | 'request' // サイトからの要求の処理（/connect/ を、シムが開いたとき）
+  | 'wait' // 要求を保持して、別のタブでウォレットが用意されるのを待つ（Vault が無いとき。Q22）
   | 'install' // /app/ を standalone でなく開いたときのインストール案内
   | 'terms'
   | 'gate' // ブラウザ文脈で Vault が無いとき（3 つの選択肢）
@@ -23,7 +25,7 @@ export type Route =
   | 'info';
 
 export const ROUTES: readonly Route[] = [
-  'connect', 'install', 'terms', 'gate', 'create', 'restore', 'unlock', 'home',
+  'connect', 'request', 'wait', 'install', 'terms', 'gate', 'create', 'restore', 'unlock', 'home',
   'send', 'receive', 'sign', 'accounts', 'export', 'transfer', 'settings', 'info',
 ];
 
@@ -54,6 +56,8 @@ export interface Boot {
   readonly termsAccepted: boolean;
   /** インストール案内で「ブラウザのまま続ける」を選んだか（このセッションのみ）。 */
   readonly installSkipped: boolean;
+  /** サイトが開いたポップアップか（`window.opener` がある）。`/connect/` で、サイトからの要求を処理できる。 */
+  readonly opener: boolean;
 }
 
 /** Vault が無いとき、見てよい画面（転送の取り込みはブラウザだけ。アプリには出さない）。 */
@@ -62,7 +66,7 @@ const WHILE_LOCKED: readonly Route[] = ['unlock', 'info'];
 
 /** Vault の状態に関係なく、まず通る画面（案内・同意）。無ければ null。 */
 function preface(b: Boot): Route | null {
-  if (b.entry === 'connect') return 'connect';
+  if (b.entry === 'connect' && !b.opener) return 'connect';
   if (b.entry === 'app' && !b.standalone && !b.installSkipped) return 'install';
   if (!b.termsAccepted) return 'terms';
   return null;
@@ -72,8 +76,10 @@ function preface(b: Boot): Route | null {
 export function startRoute(b: Boot): Route {
   const first = preface(b);
   if (first) return first;
+  const asked = b.entry === 'connect' && b.opener;
   if (b.vault === 'locked') return 'unlock';
-  if (b.vault === 'unlocked') return 'home';
+  if (b.vault === 'unlocked') return asked ? 'request' : 'home';
+  if (asked) return 'wait';
   return b.gate.context === 'app' ? 'create' : 'gate';
 }
 
@@ -81,6 +87,8 @@ export function startRoute(b: Boot): Route {
 export function canEnter(route: Route, b: Boot): boolean {
   const action = ROUTE_ACTION[route];
   if (action && !isAllowed(action, b.gate)) return false;
+  if (route === 'request') return b.opener && b.gate.request && b.vault === 'unlocked';
+  if (route === 'wait') return b.opener && b.gate.request && b.vault === 'none';
   if (route === 'transfer') return !b.gate.request;
   if (route === 'create') return b.vault === 'none';
   if (route === 'restore') return b.vault === 'none';
@@ -97,9 +105,11 @@ export function resolveRoute(wanted: Route | null, b: Boot): Route {
   const first = preface(b);
   if (first) return first;
   if (wanted === null) return startRoute(b);
+  // 要求の処理（ポップアップ）では、状態に合う画面だけ（解錠・待機・要求）。他の画面へ移さない。
+  if (b.opener && b.gate.request) return wanted === 'info' ? wanted : startRoute(b);
   if (b.vault === 'none' && !BEFORE_VAULT.includes(wanted)) return startRoute(b);
   if (b.vault === 'locked' && !WHILE_LOCKED.includes(wanted)) return startRoute(b);
-  if (b.vault === 'unlocked' && ['gate', 'create', 'restore', 'unlock', 'terms', 'install', 'connect'].includes(wanted)) return startRoute(b);
+  if (b.vault === 'unlocked' && ['gate', 'wait', 'request', 'create', 'restore', 'unlock', 'terms', 'install', 'connect'].includes(wanted)) return startRoute(b);
   return canEnter(wanted, b) ? wanted : startRoute(b);
 }
 

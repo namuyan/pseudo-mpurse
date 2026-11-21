@@ -1,10 +1,12 @@
 // ホーム・受け取り・送金・メッセージ署名の画面。残高は API から取得するので、どちらの文脈でも見られる。
 import { useEffect, useState } from 'preact/hooks';
+import type { SendAssetParams } from '@pseudo-mpurse/protocol';
+import type { AccountInfo } from '../../accounts.ts';
 import { describeError, type ErrorText } from '../../errors.ts';
 import type { MessageKey } from '../../i18n.ts';
 import { explorerUrl } from '../../routes.ts';
 import {
-  assetList, DEFAULT_FEE_RATE, monaToSat, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
+  amountText, assetList, DEFAULT_FEE_RATE, escapeInvisible, monaToSat, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
 } from '../../ui-logic.ts';
 import { useApp } from '../app.ts';
 import { Addr, CopyButton, ErrorLine, ExternalLink, Field, PersistLine, Screen, Spinner, useAction } from '../components.tsx';
@@ -108,7 +110,7 @@ export function Receive() {
 }
 
 /** ロック中に、パスワードを入力して解錠する（Q31 ④）。解錠できたら `onUnlocked`。 */
-function UnlockPrompt(props: { onUnlocked: () => void }) {
+export function UnlockPrompt(props: { onUnlocked: () => void }) {
   const { t, service, refresh } = useApp();
   const [pw, setPw] = useState('');
   const action = useAction();
@@ -127,13 +129,36 @@ function UnlockPrompt(props: { onUnlocked: () => void }) {
   );
 }
 
-export function Send() {
-  const { t, service, selected, network, explorer, go } = useApp();
-  const [form, setForm] = useState<SendForm>({ to: '', asset: 'MONA', amount: '', memoType: 'no', memoValue: '', feeRate: DEFAULT_FEE_RATE });
+/** サイトからの要求として開いたとき（`Request` 画面から渡す）。 */
+export interface SendRequest {
+  readonly account: AccountInfo;
+  readonly preset: SendAssetParams;
+  readonly done: (txHash: string) => void;
+  readonly cancel: () => void;
+}
+
+export function Send(props: { request?: SendRequest } = {}) {
+  const { t, service, selected: appSelected, network, explorer, go } = useApp();
+  const request = props.request;
+  const selected = request?.account ?? appSelected;
+  const preset = request?.preset;
+  // サイトが指定した欄は変更できない（Q7）。memoType が 'no' のものは、指定なしとして入力できる。
+  const lockTo = preset !== undefined && preset.to !== '';
+  const lockAsset = preset !== undefined && preset.asset !== '';
+  const lockAmount = preset !== undefined && preset.amount > 0;
+  const lockMemo = preset !== undefined && preset.memoType !== 'no';
+  const [form, setForm] = useState<SendForm>({
+    to: preset?.to ?? '',
+    asset: preset && preset.asset !== '' ? preset.asset : 'MONA',
+    amount: preset ? amountText(preset.amount) : '',
+    memoType: preset?.memoType ?? 'no',
+    memoValue: preset?.memoValue ?? '',
+    feeRate: DEFAULT_FEE_RATE,
+  });
   const [fee, setFee] = useState<number | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
   const [locked, setLocked] = useState(false);
-  const [kind, setKind] = useState<'mona' | 'asset'>('mona');
+  const [kind, setKind] = useState<'mona' | 'asset'>(preset && preset.asset !== '' && preset.asset !== 'MONA' ? 'asset' : 'mona');
   const [formError, setFormError] = useState<MessageKey | null>(null);
   const { data } = useBalances(selected?.address);
   const action = useAction();
@@ -147,7 +172,7 @@ export function Send() {
   const asset = kind === 'mona' ? 'MONA' : form.asset || assets[0]?.asset || '';
   const chooseKind = (k: 'mona' | 'asset') => {
     setKind(k);
-    setForm({ ...form, asset: k === 'mona' ? 'MONA' : assets[0]?.asset ?? '', amount: '', memoType: 'no', memoValue: '' }); // Mona 送金のメモは使わない（誰でも見られるため）
+    setForm({ ...form, asset: k === 'mona' ? 'MONA' : assets[0]?.asset ?? '', amount: lockAmount ? form.amount : '', memoType: 'no', memoValue: '' }); // Mona 送金のメモは使わない（誰でも見られるため）
     setFee(null);
   };
   const params = {
@@ -160,7 +185,7 @@ export function Send() {
     feeRate: form.feeRate.trim(),
   };
 
-  if (txHash) {
+  if (txHash && !request) {
     const link = explorer ? explorerUrl(explorer, 'tx', txHash) : null;
     return (
       <Screen title={t('send.title')}>
@@ -183,7 +208,9 @@ export function Send() {
   const send = () =>
     void action.run(async () => {
       try {
-        setTxHash((await service.send(params)).txHash);
+        const hash = (await service.send(params)).txHash;
+        if (request) request.done(hash);
+        else setTxHash(hash);
       } catch (e) {
         if (describeError(e).key === 'error.locked') setLocked(true);
         else throw e;
@@ -193,18 +220,23 @@ export function Send() {
   const remaining = fee !== null && kind === 'mona' ? remainingMona(data?.mona, fee, form.amount.trim()) : fee !== null ? remainingMona(data?.mona, fee, 0) : null;
 
   return (
-    <Screen title={t('send.title')} back={() => go('home')}>
+    <Screen title={t('send.title')} {...(request ? {} : { back: () => go('home') })}>
       <p class="muted">{selected.name} · <Addr address={selected.address} /></p>
-      <div class="tabs">
-        <button class={kind === 'mona' ? 'on' : ''} onClick={() => chooseKind('mona')}>{t('send.tab.mona')}</button>
-        <button class={kind === 'asset' ? 'on' : ''} onClick={() => chooseKind('asset')}>{t('send.tab.asset')}</button>
-      </div>
+      {request && (lockTo || lockAsset || lockAmount || lockMemo) && <p class="muted">{t('request.locked')}</p>}
+      {!lockAsset && (
+        <div class="tabs">
+          <button class={kind === 'mona' ? 'on' : ''} onClick={() => chooseKind('mona')}>{t('send.tab.mona')}</button>
+          <button class={kind === 'asset' ? 'on' : ''} onClick={() => chooseKind('asset')}>{t('send.tab.asset')}</button>
+        </div>
+      )}
       <Field label={t('send.destination')}>
-        <input class="mono" autocomplete="off" spellcheck={false} value={form.to} onInput={(e) => set('to', e.currentTarget.value)} />
+        <input class="mono" autocomplete="off" spellcheck={false} readOnly={lockTo} value={form.to} onInput={(e) => set('to', e.currentTarget.value)} />
       </Field>
       {kind === 'asset' && (
         <Field label={t('send.asset')}>
-          {assets.length === 0 ? (
+          {lockAsset ? (
+            <input class="mono" readOnly value={asset} />
+          ) : assets.length === 0 ? (
             <p class="muted">{data ? t('send.noAssets') : t('common.loading')}</p>
           ) : (
             <select value={asset} onChange={(e) => set('asset', e.currentTarget.value)}>
@@ -214,7 +246,7 @@ export function Send() {
         </Field>
       )}
       <Field label={t('send.amount')}>
-        <input class="mono" inputMode="decimal" value={form.amount} onInput={(e) => set('amount', e.currentTarget.value)} />
+        <input class="mono" inputMode="decimal" readOnly={lockAmount} value={form.amount} onInput={(e) => set('amount', e.currentTarget.value)} />
       </Field>
       {kind === 'asset' && asset !== '' && (
         <p class="muted">{t('send.available')}: <span class="mono">{assets.find((a) => a.asset === asset)?.quantity ?? ''}</span></p>
@@ -222,7 +254,7 @@ export function Send() {
       {kind === 'mona' && data && (
         <>
           <p class="muted">{t('send.available')}: <span class="mono">{data.mona} Mona</span></p>
-          <button
+          {!lockAmount && <button
             class="secondary"
             onClick={() =>
               void action.run(async () => {
@@ -234,13 +266,13 @@ export function Send() {
             }
           >
             {t('send.max')}
-          </button>
+          </button>}
         </>
       )}
       {kind === 'asset' && (
         <>
         <Field label={t('send.memoType')}>
-          <select value={form.memoType} onChange={(e) => set('memoType', e.currentTarget.value as MemoType)}>
+          <select disabled={lockMemo} value={form.memoType} onChange={(e) => set('memoType', e.currentTarget.value as MemoType)}>
             <option value="no">{t('send.memo.no')}</option>
             <option value="hex">{t('send.memo.hex')}</option>
             <option value="plain">{t('send.memo.plain')}</option>
@@ -248,7 +280,7 @@ export function Send() {
         </Field>
         {form.memoType !== 'no' && (
           <Field label={t('send.memo')}>
-            <input class="mono" value={form.memoValue} onInput={(e) => set('memoValue', e.currentTarget.value)} />
+            <input class="mono" readOnly={lockMemo} value={form.memoValue} onInput={(e) => set('memoValue', e.currentTarget.value)} />
           </Field>
         )}
         </>
@@ -270,13 +302,23 @@ export function Send() {
           {!locked && <button disabled={action.busy} onClick={send}>{t('send.send')}</button>}
         </>
       )}
+      {request && <button class="secondary" disabled={action.busy} onClick={request.cancel}>{t('common.cancel')}</button>}
     </Screen>
   );
 }
 
-export function Sign() {
-  const { t, service, selected, go } = useApp();
-  const [message, setMessage] = useState('');
+export interface SignRequest {
+  readonly account: AccountInfo;
+  readonly message: string;
+  readonly done: (signature: string) => void;
+  readonly cancel: () => void;
+}
+
+export function Sign(props: { request?: SignRequest } = {}) {
+  const { t, service, selected: appSelected, go } = useApp();
+  const request = props.request;
+  const selected = request?.account ?? appSelected;
+  const [message, setMessage] = useState(request?.message ?? '');
   const [signature, setSignature] = useState<string | null>(null);
   const [locked, setLocked] = useState(false);
   const action = useAction();
@@ -284,20 +326,31 @@ export function Sign() {
   const sign = () =>
     void action.run(async () => {
       try {
-        setSignature(await service.sign(selected.address, message));
+        const sig = await service.sign(selected.address, message);
+        if (request) request.done(sig);
+        else setSignature(sig);
       } catch (e) {
         if (describeError(e).key === 'error.locked') setLocked(true);
         else throw e;
       }
     });
   return (
-    <Screen title={t('sign.title')} back={() => go('home')}>
+    <Screen title={t('sign.title')} {...(request ? {} : { back: () => go('home') })}>
       <p class="muted">{selected.name} · <Addr address={selected.address} /></p>
-      <Field label={t('sign.message')}>
-        <textarea value={message} onInput={(e) => { setMessage(e.currentTarget.value); setSignature(null); }} />
-      </Field>
+      {request ? (
+        <>
+          <p class="notice">{t('request.signNote')}</p>
+          <pre class="message">{escapeInvisible(message)}</pre>
+          {escapeInvisible(message) !== message && <p class="warn">{t('request.signEscaped')}</p>}
+        </>
+      ) : (
+        <Field label={t('sign.message')}>
+          <textarea value={message} onInput={(e) => { setMessage(e.currentTarget.value); setSignature(null); }} />
+        </Field>
+      )}
       <ErrorLine error={action.error} />
-      {locked ? <UnlockPrompt onUnlocked={() => { setLocked(false); sign(); }} /> : <button disabled={message === '' || action.busy} onClick={sign}>{t('sign.sign')}</button>}
+      {locked ? <UnlockPrompt onUnlocked={() => { setLocked(false); sign(); }} /> : <button disabled={(!request && message === '') || action.busy} onClick={sign}>{t('sign.sign')}</button>}
+      {request && <button class="secondary" disabled={action.busy} onClick={request.cancel}>{t('common.cancel')}</button>}
       {signature && (
         <>
           <h2>{t('sign.signature')}</h2>

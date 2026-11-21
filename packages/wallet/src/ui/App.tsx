@@ -1,6 +1,8 @@
 // 画面の入口: サービスの組み立て、Vault の状態、hash ルーター、ロックの監視、共通のバー・ナビゲーション。
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { Counterblock } from '@pseudo-mpurse/core';
+import { ApprovedOrigins } from '../approved-origins.ts';
+import { RequestBroker } from '../request-broker.ts';
 import type { AccountInfo } from '../accounts.ts';
 import { API_URL, EXPLORER, NETWORK, VERSION } from '../config.ts';
 import { readEnvironment } from '../context.ts';
@@ -17,6 +19,7 @@ import { Connect, Gate, Install, Terms } from './screens/intro.tsx';
 import { Info, Settings as SettingsScreen } from './screens/settings.tsx';
 import { Create, Restore, Unlock } from './screens/setup.tsx';
 import { Transfer } from './screens/transfer.tsx';
+import { Request, Wait } from './screens/request.tsx';
 import { Home, Receive, Send, Sign } from './screens/wallet.tsx';
 
 const NAV: { route: Route; label: 'nav.balance' | 'nav.send' | 'nav.list' | 'nav.settings' }[] = [
@@ -26,8 +29,19 @@ const NAV: { route: Route; label: 'nav.balance' | 'nav.send' | 'nav.list' | 'nav
   { route: 'settings', label: 'nav.settings' },
 ];
 
+/** 別のタブに、Vault ができたことを知らせる（秘密は含めない。待機中のポップアップが検知する。04 章）。 */
+function announceVault(): void {
+  const channel = new BroadcastChannel('pseudo-mpurse');
+  channel.postMessage({ type: 'vault-ready' });
+  channel.close();
+}
+
 function createServices() {
-  const settings = new Settings(localKeyValue(), navigator.languages);
+  const kv = localKeyValue();
+  const settings = new Settings(kv, navigator.languages);
+  const approved = new ApprovedOrigins(kv);
+  // サイトが開いたポップアップ（/connect/）だけが、要求を受け付ける。
+  const broker = new RequestBroker(readEnvironment().entry === 'connect' ? window.opener : null);
   const session = new UnlockSession(settings.autoLockMs);
   const cb = new Counterblock(API_URL, (url, init) => fetch(url, { ...init, credentials: 'omit', referrerPolicy: 'no-referrer' }));
   const service = new WalletService({
@@ -38,13 +52,14 @@ function createServices() {
     gate: () => gateStateOf(readEnvironment()),
     cb,
     persist: async () => navigator.storage?.persist?.(), // 保存した時点で、永続化を要求する（Firefox は許可を求める）
+    announce: announceVault,
   });
-  return { settings, session, cb, service };
+  return { settings, session, cb, service, broker, approved };
 }
 
 export function App() {
   const services = useMemo(createServices, []);
-  const { settings, session, service } = services;
+  const { settings, session, service, broker } = services;
   const [lang, setLangState] = useState<Lang>(settings.lang);
   const [vault, setVault] = useState<VaultState | null>(null);
   const [accounts, setAccounts] = useState<readonly AccountInfo[]>([]);
@@ -52,6 +67,7 @@ export function App() {
   const [hash, setHash] = useState(location.hash);
   const [termsAccepted, setTermsAccepted] = useState(settings.termsAccepted);
   const [installSkipped, setInstallSkipped] = useState(false);
+  const [, setRequestTick] = useState(0);
 
   const refresh = async (): Promise<void> => {
     setVault(await service.status());
@@ -73,18 +89,34 @@ export function App() {
     window.addEventListener('hashchange', onHash);
     document.addEventListener('visibilitychange', onVisible);
     const stop = session.watch(() => void refresh());
+    // サイトからの要求: メッセージを受けて、`ready` を送る。要求が増減したら画面を更新する。
+    const onMessage = (e: MessageEvent) => broker.handle(e);
+    window.addEventListener('message', onMessage);
+    const unsubscribe = broker.subscribe(() => setRequestTick((n) => n + 1));
+    broker.sendReady();
     return () => {
+      window.removeEventListener('message', onMessage);
+      unsubscribe();
       window.removeEventListener('hashchange', onHash);
       document.removeEventListener('visibilitychange', onVisible);
       stop();
     };
   }, []);
 
+  // 要求をすべて返したら、少し待って（続けて要求が来るかもしれないので）ウィンドウを閉じる。
+  const answered = broker.answered;
+  const pendingCount = broker.size;
+  useEffect(() => {
+    if (!broker.attached || answered === 0 || pendingCount > 0) return;
+    const timer = setTimeout(() => window.close(), 600);
+    return () => clearTimeout(timer);
+  }, [answered, pendingCount]);
+
   if (vault === null) return null; // 起動時の読み込み中
 
   const env = readEnvironment();
   const gate = gateStateOf(env);
-  const boot: Boot = { entry: env.entry, gate, standalone: env.standalone, vault, termsAccepted, installSkipped };
+  const boot: Boot = { entry: env.entry, gate, standalone: env.standalone, vault, termsAccepted, installSkipped, opener: broker.attached };
   const route = resolveRoute(parseHash(hash), boot);
   const t = translator(lang);
   const selected = accounts.find((a) => a.address === selectedAddress) ?? accounts[0] ?? null;
@@ -135,6 +167,10 @@ export function App() {
             <span class="muted">{vault === 'locked' ? t('bar.locked') : ''}</span>
           )}
         </div>
+        {broker.attached && broker.origin !== null && route !== 'terms' && (
+          // 要求元のオリジンを、常に見える位置に出す（スクロールしても消えない。08 章 1）。
+          <div class="origin-bar mono">{t('request.origin', { origin: broker.origin })}</div>
+        )}
         {renderRoute(route)}
         {vault === 'unlocked' && !gate.request && (
           <nav class="nav">
@@ -149,6 +185,8 @@ export function App() {
 function renderRoute(route: Route) {
   switch (route) {
     case 'connect': return <Connect />;
+    case 'request': return <Request />;
+    case 'wait': return <Wait />;
     case 'install': return <Install />;
     case 'terms': return <Terms />;
     case 'gate': return <Gate />;

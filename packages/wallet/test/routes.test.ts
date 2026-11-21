@@ -9,6 +9,7 @@ const boot = (over: Partial<Boot> = {}): Boot => ({
   vault: 'unlocked',
   termsAccepted: true,
   installSkipped: false,
+  opener: false,
   ...over,
 });
 const BROWSER = { context: 'browser', request: false } as const;
@@ -66,4 +67,28 @@ test('エクスプローラーのリンクは、形の合う txid・アドレス
   assert.equal(explorerUrl('https://example.org', 'address', 'MKdqxpWJ1ZbtBhwjV7f61BrHFACtSfe4Jn'), 'https://example.org/address/MKdqxpWJ1ZbtBhwjV7f61BrHFACtSfe4Jn');
   assert.equal(explorerUrl('https://example.org', 'tx', 'javascript:alert(1)'), null);
   assert.equal(explorerUrl('https://example.org', 'address', '../x'), null);
+});
+
+const POPUP = { entry: 'connect', gate: { context: 'browser', request: true }, standalone: false, opener: true } as const;
+
+test('サイトが開いたポップアップ（/connect/ + opener）: 状態に応じて 解錠 → 要求、Vault が無ければ待機。他の画面へは移さない', () => {
+  assert.equal(startRoute(boot({ ...POPUP, vault: 'none' })), 'wait');
+  assert.equal(startRoute(boot({ ...POPUP, vault: 'locked' })), 'unlock');
+  assert.equal(startRoute(boot({ ...POPUP, vault: 'unlocked' })), 'request');
+  assert.equal(startRoute(boot({ ...POPUP, vault: 'unlocked', termsAccepted: false })), 'terms');
+  for (const wanted of ['home', 'send', 'sign', 'export', 'transfer', 'restore', 'create', 'accounts', 'settings'] as const) {
+    assert.equal(resolveRoute(wanted, boot({ ...POPUP, vault: 'unlocked' })), 'request', wanted);
+    assert.equal(resolveRoute(wanted, boot({ ...POPUP, vault: 'none' })), 'wait', wanted);
+  }
+  assert.equal(resolveRoute('info', boot({ ...POPUP, vault: 'unlocked' })), 'info');
+  assert.equal(resolveRoute('request', boot({ ...POPUP, vault: 'locked' })), 'unlock');
+});
+
+test('opener の無い /connect/（直接開いた）は案内だけ。request・wait は opener のあるポップアップだけ', () => {
+  const direct = boot({ ...POPUP, opener: false });
+  assert.equal(startRoute(direct), 'connect');
+  assert.equal(resolveRoute('request', direct), 'connect');
+  assert.equal(canEnter('request', boot()), false); // アプリ・通常のブラウザには出ない
+  assert.equal(canEnter('wait', boot({ vault: 'none' })), false);
+  assert.equal(resolveRoute('request', boot()), 'home');
 });

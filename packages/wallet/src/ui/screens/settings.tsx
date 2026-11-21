@@ -16,6 +16,26 @@ const AUTO_LOCK_KEYS: Record<(typeof AUTO_LOCK_CHOICES)[number], MessageKey> = {
   30: 'settings.after30m',
 };
 
+/** 接続済みのサイト（承認したオリジンと公開したアドレス）。取り消すと、次の接続でまた承認を求める。 */
+function ConnectedSites() {
+  const { t, approved, accounts } = useApp();
+  const [, bump] = useState(0);
+  const sites = approved.list();
+  return (
+    <>
+      <h2>{t('settings.sites')}</h2>
+      <p class="muted">{t('settings.sitesNote')}</p>
+      {sites.length === 0 && <p class="muted">{t('settings.sitesNone')}</p>}
+      {sites.map((s) => (
+        <div class="balance" key={s.origin}>
+          <span class="mono">{s.origin}<br /><span class="muted">{accounts.find((a) => a.address === s.address)?.name ?? s.address}</span></span>
+          <button class="secondary" onClick={() => { approved.revoke(s.origin); bump((n) => n + 1); }}>{t('settings.sitesRevoke')}</button>
+        </div>
+      ))}
+    </>
+  );
+}
+
 /** ネットワークと API の URL。ネットワークごとに別のウォレット（Vault）を持つので、切り替えると読み込み直す。 */
 function NetworkSettings() {
   const { t, settings, network } = useApp();
@@ -82,6 +102,7 @@ export function Settings() {
       <h2>{t('settings.storage')}</h2>
       <PersistLine />
       <p>{t('settings.usage', { value: storage.usage })}</p>
+      <ConnectedSites />
       <NetworkSettings />
       <h2>{t('transfer.title')}</h2>
       <button class="secondary" onClick={() => go('transfer')} disabled={gate.request}>
