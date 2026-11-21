@@ -5,10 +5,17 @@ export interface SubtleLike {
   importKey(
     format: 'raw',
     keyData: Uint8Array,
-    algorithm: string,
+    algorithm: string | { name: string },
     extractable: boolean,
     usages: string[],
   ): Promise<unknown>;
+  exportKey(format: 'raw', key: unknown): Promise<ArrayBuffer>;
+  generateKey(
+    algorithm: { name: 'X25519' },
+    extractable: boolean,
+    usages: string[],
+  ): Promise<{ publicKey: unknown; privateKey: unknown }>;
+  deriveBits(algorithm: { name: 'X25519'; public: unknown }, baseKey: unknown, length: number): Promise<ArrayBuffer>;
   deriveKey(
     algorithm: { name: 'PBKDF2'; hash: 'SHA-256'; salt: Uint8Array; iterations: number },
     baseKey: unknown,
