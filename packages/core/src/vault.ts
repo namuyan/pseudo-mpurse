@@ -4,12 +4,12 @@
 //   暗号:   AES-256-GCM、96 bit のランダム IV、AAD = "pseudo-mpurse/vault/v1/<network>"
 //   パスワードの確認は GCM の認証タグで行う（チェックサムは保存しない）
 //
-// Q28（標準寄り）に沿って、Web Crypto（`globalThis.crypto.subtle`）を使う。ブラウザにも Node（20 以上）にもあり、
+// Q28（標準寄り）に沿って、Web Crypto（`webcrypto.ts`）を使う。ブラウザにも Node（20 以上）にもあり、
 // 自前の実装より速い（PBKDF2 60 万回を純 JS で回すとブラウザで数秒かかり、画面が止まる）。
-// `core` は DOM の型に依存しないので、使う分だけの最小の型をここで宣言する。
 
 import { randomBytes, bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { base64, utf8 } from '@scure/base';
+import { subtle } from './webcrypto.ts';
 import type { NetworkName } from './networks.ts';
 import { checkPassword } from './password.ts';
 
@@ -49,39 +49,6 @@ export interface VaultRecord {
   readonly kdf: { readonly name: 'PBKDF2-SHA256'; readonly iterations: number; readonly salt: string };
   readonly iv: string;
   readonly ciphertext: string;
-}
-
-interface SubtleLike {
-  importKey(
-    format: 'raw',
-    keyData: Uint8Array,
-    algorithm: string,
-    extractable: boolean,
-    usages: string[],
-  ): Promise<unknown>;
-  deriveKey(
-    algorithm: { name: 'PBKDF2'; hash: 'SHA-256'; salt: Uint8Array; iterations: number },
-    baseKey: unknown,
-    derivedKeyType: { name: 'AES-GCM'; length: 256 },
-    extractable: boolean,
-    usages: string[],
-  ): Promise<unknown>;
-  encrypt(
-    algorithm: { name: 'AES-GCM'; iv: Uint8Array; additionalData: Uint8Array },
-    key: unknown,
-    data: Uint8Array,
-  ): Promise<ArrayBuffer>;
-  decrypt(
-    algorithm: { name: 'AES-GCM'; iv: Uint8Array; additionalData: Uint8Array },
-    key: unknown,
-    data: Uint8Array,
-  ): Promise<ArrayBuffer>;
-}
-
-function subtle(): SubtleLike {
-  const s = (globalThis as { crypto?: { subtle?: SubtleLike } }).crypto?.subtle;
-  if (!s) throw new Error('vault: Web Crypto is not available');
-  return s;
 }
 
 const aad = (network: NetworkName): Uint8Array => utf8ToBytes(`pseudo-mpurse/vault/v1/${network}`);

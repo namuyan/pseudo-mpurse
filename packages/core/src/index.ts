@@ -30,6 +30,13 @@ export {
   generateVaultId,
 } from './vault.ts';
 export type { VaultAccountMeta, VaultPlain, VaultRecord } from './vault.ts';
+export {
+  TRANSFER_MAX_AGE_MS,
+  TRANSFER_PREFIX,
+  createTransferBundle,
+  importTransferBundle,
+} from './transfer.ts';
+export type { TransferAccount, TransferBundle } from './transfer.ts';
 export { checkPassword, PASSWORD_MIN_LENGTH } from './password.ts';
 export type { PasswordCheck, PasswordProblem } from './password.ts';
 export {
