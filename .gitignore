@@ -10,6 +10,7 @@ coverage/
 .env
 .env.*
 *.local
+experiment-accounts*
 
 # 非公開の設計書・手順書（このリポジトリには置かない）
 impl/
