@@ -19,6 +19,7 @@ export { electrum1Seed, electrum1WordsFromSeed, isValidElectrum1, splitElectrum1
 export { bip39Seed, masterKey, childKey, parsePath, derive, accountKey } from './hd.ts';
 export type { HDKey, DeriveOptions } from './hd.ts';
 export { publicKey, hash160, address, wif, privateKeyFromWif } from './address.ts';
+export { messageHash, signMessage, verifyMessage } from './message.ts';
 export { checkPassword, PASSWORD_MIN_LENGTH } from './password.ts';
 export type { PasswordCheck, PasswordProblem } from './password.ts';
 export {
