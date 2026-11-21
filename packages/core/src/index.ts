@@ -21,6 +21,15 @@ export type { HDKey, DeriveOptions } from './hd.ts';
 export { publicKey, hash160, address, wif, privateKeyFromWif } from './address.ts';
 export { differsFromBip32, generateBip39Mnemonic, generateElectrum1Mnemonic } from './compat.ts';
 export { messageHash, signMessage, verifyMessage } from './message.ts';
+export {
+  VAULT_MIN_ITERATIONS,
+  VAULT_MAX_ITERATIONS,
+  calibrateIterations,
+  decryptVault,
+  encryptVault,
+  generateVaultId,
+} from './vault.ts';
+export type { VaultAccountMeta, VaultPlain, VaultRecord } from './vault.ts';
 export { checkPassword, PASSWORD_MIN_LENGTH } from './password.ts';
 export type { PasswordCheck, PasswordProblem } from './password.ts';
 export {
