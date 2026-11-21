@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { webcrypto } from 'node:crypto';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { randomBytes, utf8ToBytes } from '@noble/hashes/utils.js';
-import { base64urlnopad } from '@scure/base';
+import { concatBytes, randomBytes, utf8ToBytes } from '@noble/hashes/utils.js';
+import { base58 } from '@scure/base';
 import {
-  address, calibrateIterations, createTransferBundle, decryptVault, encryptVault, generateTransferPassword,
-  importTransferBundle, TRANSFER_MAX_AGE_MS, wif, type TransferAccount,
+  address, createTransferBundle, createTransferRequest, importTransferBundle, parseTransferRequest,
+  TRANSFER_MAX_AGE_MS, transferCode, transferCodeChoices, wif, type TransferAccount,
 } from '../src/index.ts';
 
 const mk = (n: number, network: 'mainnet' | 'testnet' = 'mainnet'): TransferAccount => {
@@ -16,90 +17,192 @@ const mk = (n: number, network: 'mainnet' | 'testnet' = 'mainnet'): TransferAcco
 const base = { vaultId: 'ab'.repeat(16), network: 'mainnet' as const };
 const NOW = 1_700_000_000_000;
 const rejects = (p: Promise<unknown>, m: RegExp): Promise<void> => assert.rejects(p, m);
+const CODE = /^[1-9A-HJ-NP-Za-km-z]{4}-[1-9A-HJ-NP-Za-km-z]{4}$/u;
 
-test('往復: 複数アカウント（HD 由来・WIF 由来）で、WIF・アドレス・名前・vaultId が一致する', async () => {
-  const pw = generateTransferPassword();
+/** 3 回のコピーを通した往復。アプリ側は、確認コードの一致を確かめたものとして進める。 */
+async function roundTrip(accounts: TransferAccount[], network: 'mainnet' | 'testnet' = 'mainnet', createdAt = NOW) {
+  const req = await createTransferRequest(); // ブラウザ
+  const got = parseTransferRequest(req.text); // アプリ
+  assert.equal(got.code, req.code);
+  const text = await createTransferBundle(got.publicKey, { vaultId: base.vaultId, network, accounts, createdAt });
+  return { req, text };
+}
+
+test('往復: 複数アカウント（HD 由来・WIF 由来）で、WIF・アドレス・名前・vaultId が一致する。空白・改行は無視される', async () => {
   const accounts = [mk(0), mk(1), mk(2)];
-  const text = await createTransferBundle({ ...base, accounts, createdAt: NOW }, pw.bytes);
-  assert.ok(text.startsWith('pmt1.'));
-  const got = await importTransferBundle(text, pw.text, 'mainnet', NOW + 1000);
-  assert.equal(got.vaultId, base.vaultId);
-  assert.deepEqual(got.accounts, accounts);
-  // 読み替え: 小文字・区切りなし・前後の空白・バンドルの途中の改行
-  const loose = pw.text.toLowerCase().replaceAll('-', ' ');
-  assert.deepEqual((await importTransferBundle(` ${text.slice(0, 30)}\n${text.slice(30)} `, loose, 'mainnet', NOW)).accounts, accounts);
-  // testnet
+  const { req, text } = await roundTrip(accounts);
+  const bundle = await importTransferBundle(text, req, 'mainnet', NOW + 1000);
+  assert.equal(bundle.vaultId, base.vaultId);
+  assert.deepEqual(bundle.accounts, accounts);
+  assert.deepEqual((await importTransferBundle(` ${text.slice(0, 30)}\n${text.slice(30)} `, req, 'mainnet', NOW)).accounts, accounts);
   const t = [mk(0, 'testnet')];
-  const tt = await createTransferBundle({ vaultId: base.vaultId, network: 'testnet', accounts: t }, pw.bytes);
-  assert.deepEqual((await importTransferBundle(tt, pw.text, 'testnet')).accounts, t);
+  const tt = await roundTrip(t, 'testnet');
+  assert.deepEqual((await importTransferBundle(tt.text, tt.req, 'testnet', NOW)).accounts, t);
 });
 
-test('平文にシードを含まない。作成のたびに salt・IV が変わる', async () => {
-  const pw = generateTransferPassword();
+test('文字列は Base58 だけ（記号なし）で、種別は先頭の 1 バイト。要求は 33 バイト', async () => {
+  const { req, text } = await roundTrip([mk(0)]);
+  assert.match(req.text, /^[1-9A-HJ-NP-Za-km-z]+$/u);
+  assert.match(text, /^[1-9A-HJ-NP-Za-km-z]+$/u);
+  const rawReq = base58.decode(req.text);
+  assert.equal(rawReq.length, 33);
+  assert.equal(rawReq[0], 1);
+  assert.deepEqual(rawReq.slice(1), req.publicKey);
+  assert.equal(base58.decode(text)[0], 2);
+});
+
+test('平文にシードを含まない。作成のたびに、アプリ側の鍵・salt・IV が変わる', async () => {
+  const req = await createTransferRequest();
   const accounts = [mk(0)];
-  const a = await createTransferBundle({ ...base, accounts, createdAt: NOW }, pw.bytes);
-  const b = await createTransferBundle({ ...base, accounts, createdAt: NOW }, pw.bytes);
+  const make = () => createTransferBundle(req.publicKey, { ...base, accounts, createdAt: NOW });
+  const [a, b] = [await make(), await make()];
   assert.notEqual(a, b);
-  const raw = base64urlnopad.decode(a.slice(5));
-  assert.notDeepEqual(raw.slice(0, 16), base64urlnopad.decode(b.slice(5)).slice(0, 16));
-  // 手で復号して、平文のフィールドを確かめる
-  const key = await crypto.subtle.importKey('raw', hkdf(sha256, pw.bytes, raw.slice(0, 16), utf8ToBytes('pseudo-mpurse/transfer/v1'), 32), 'AES-GCM', false, ['decrypt']);
-  const plain = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: raw.slice(16, 28), additionalData: utf8ToBytes('pseudo-mpurse/transfer/v1/mainnet') }, key, raw.slice(28))));
-  assert.deepEqual(Object.keys(plain).sort(), ['accounts', 'createdAt', 'network', 'v', 'vaultId']);
-  assert.ok(!JSON.stringify(plain).includes('mnemonic'));
+  const [ra, rb] = [base58.decode(a), base58.decode(b)];
+  assert.notDeepEqual(ra.slice(1, 33), rb.slice(1, 33)); // B
+  assert.notDeepEqual(ra.slice(33, 49), rb.slice(33, 49)); // salt
+  // 手順どおりに復号して、平文のフィールドを確かめる（秘密鍵は取り出せないので、importTransferBundle の結果と照合する）
+  const got = await importTransferBundle(a, req, 'mainnet', NOW);
+  assert.deepEqual(got.accounts, accounts);
+  const raw = base58.decode(a);
+  assert.ok(raw.length < 1 + 32 + 16 + 12 + JSON.stringify({ ...base, accounts }).length + 200);
+  assert.ok(!JSON.stringify(got).includes('mnemonic'));
 });
 
-test('失敗: パスワードの 1 文字違い・別の乱数・書式違い', async () => {
-  const pw = generateTransferPassword();
-  const text = await createTransferBundle({ ...base, accounts: [mk(0)], createdAt: NOW }, pw.bytes);
-  const other = generateTransferPassword();
-  await rejects(importTransferBundle(text, other.text, 'mainnet', NOW), /decryption failed/);
-  const flipped = pw.text.slice(0, -1) + (pw.text.endsWith('0') ? '1' : '0');
-  await rejects(importTransferBundle(text, flipped, 'mainnet', NOW), /decryption failed/);
-  await rejects(importTransferBundle(text, pw.text.slice(0, -5), 'mainnet', NOW), /invalid password format/);
-  await rejects(importTransferBundle(text, 'U'.repeat(32), 'mainnet', NOW), /invalid password format/); // 不正な文字
+test('ブラウザの秘密鍵は取り出せない（取り出し不可の CryptoKey）', async () => {
+  const req = await createTransferRequest();
+  await assert.rejects(crypto.subtle.exportKey('pkcs8', req.privateKey as webcrypto.CryptoKey));
+  await assert.rejects(crypto.subtle.exportKey('raw', req.privateKey as webcrypto.CryptoKey));
 });
 
-test('失敗: 1 バイトの改ざん（salt・IV・暗号文・タグ）、末尾の欠け、接頭辞違い、network 違い', async () => {
-  const pw = generateTransferPassword();
-  const text = await createTransferBundle({ ...base, accounts: [mk(0), mk(1)], createdAt: NOW }, pw.bytes);
-  const raw = base64urlnopad.decode(text.slice(5));
-  for (const i of [0, 20, 40, raw.length - 1]) {
+test('確認コード: 8 文字の Base58 を 4-4 で区切る。同じ鍵なら同じ、鍵が違えば別。SHA-256 の先頭から決まる', async () => {
+  const [r1, r2] = [await createTransferRequest(), await createTransferRequest()];
+  assert.match(r1.code, CODE);
+  assert.equal(transferCode(r1.publicKey), r1.code);
+  assert.notEqual(r1.code, r2.code);
+  // 固定ベクタ（回帰用）: 鍵が全バイト 0〜31 のとき
+  const fixed = Uint8Array.from({ length: 32 }, (_, i) => i);
+  const h = sha256(fixed);
+  let n = 0n;
+  for (let i = 0; i < 8; i++) n = (n << 8n) | BigInt(h[i]!);
+  n %= 58n ** 8n;
+  const digits = [];
+  for (let i = 0; i < 8; i++) {
+    digits.unshift(base58.encode(Uint8Array.of(Number(n % 58n))));
+    n /= 58n;
+  }
+  assert.equal(transferCode(fixed), `${digits.slice(0, 4).join('')}-${digits.slice(4).join('')}`);
+});
+
+test('確認コードの 4 択: 本物 1 つ + おとり 3 つ。重ならず、書式は同じ。本物の位置はどこにも出る', async () => {
+  const code = transferCode(randomBytes(32));
+  const seen = new Set<number>();
+  for (let i = 0; i < 200; i++) {
+    const { choices, index } = transferCodeChoices(code);
+    assert.equal(choices.length, 4);
+    assert.equal(new Set(choices).size, 4);
+    assert.equal(choices[index], code);
+    for (const c of choices) assert.match(c, CODE);
+    seen.add(index);
+  }
+  assert.deepEqual([...seen].sort(), [0, 1, 2, 3]);
+  assert.equal(transferCodeChoices(code, 2).choices.length, 2);
+  assert.throws(() => transferCodeChoices(code, 1), /invalid choice count/);
+  assert.throws(() => transferCodeChoices(code, 17), /invalid choice count/);
+});
+
+test('要求の文字列の不正: 種別違い・長さ違い・文字違い', async () => {
+  const req = await createTransferRequest();
+  const raw = base58.decode(req.text);
+  const bad = (u: Uint8Array) => assert.throws(() => parseTransferRequest(base58.encode(u)), /invalid format/);
+  bad(Uint8Array.of(2, ...raw.slice(1))); // 種別
+  bad(raw.slice(0, 32)); // 短い
+  bad(concatBytes(raw, Uint8Array.of(0))); // 長い
+  assert.throws(() => parseTransferRequest(req.text + '0'), /invalid format/); // Base58 にない文字
+  assert.throws(() => parseTransferRequest(''), /invalid format/);
+  assert.throws(() => parseTransferRequest('pmk1.' + req.text), /invalid format/);
+  assert.deepEqual(parseTransferRequest(` ${req.text.slice(0, 10)}\n${req.text.slice(10)} `).publicKey, req.publicKey);
+});
+
+test('失敗: 1 バイトの改ざん（B・salt・IV・暗号文・タグ）は復号失敗、種別・欠け・足しは形式の不正', async () => {
+  const { req, text } = await roundTrip([mk(0), mk(1)]);
+  const raw = base58.decode(text);
+  for (const i of [1, 20, 40, 60, raw.length - 1]) {
     const t = raw.slice();
     t[i] = t[i]! ^ 1;
-    await rejects(importTransferBundle(`pmt1.${base64urlnopad.encode(t)}`, pw.text, 'mainnet', NOW), /decryption failed/);
+    await rejects(importTransferBundle(base58.encode(t), req, 'mainnet', NOW), /decryption failed/);
   }
-  await rejects(importTransferBundle(text.slice(0, -4), pw.text, 'mainnet', NOW), /decryption failed|invalid format/);
-  await rejects(importTransferBundle(text.slice(0, 20), pw.text, 'mainnet', NOW), /invalid format|decryption failed/);
-  await rejects(importTransferBundle(`pmt2.${text.slice(5)}`, pw.text, 'mainnet', NOW), /invalid format/);
-  await rejects(importTransferBundle(text.slice(5), pw.text, 'mainnet', NOW), /invalid format/);
-  await rejects(importTransferBundle('pmt1.!!!', pw.text, 'mainnet', NOW), /invalid format/);
-  await rejects(importTransferBundle(text, pw.text, 'testnet', NOW), /decryption failed/); // AAD
+  const t0 = raw.slice();
+  t0[0] = 1;
+  await rejects(importTransferBundle(base58.encode(t0), req, 'mainnet', NOW), /invalid format/);
+  await rejects(importTransferBundle(text.slice(0, -4), req, 'mainnet', NOW), /decryption failed|invalid format/);
+  await rejects(importTransferBundle(text.slice(0, 20), req, 'mainnet', NOW), /invalid format/);
+  await rejects(importTransferBundle(text + '1', req, 'mainnet', NOW), /decryption failed|invalid format/);
+  await rejects(importTransferBundle('0OIl', req, 'mainnet', NOW), /invalid format/);
+  await rejects(importTransferBundle(req.text, req, 'mainnet', NOW), /invalid format/); // 要求を渡した
+  await rejects(importTransferBundle(text, req, 'testnet', NOW), /decryption failed/); // AAD の network
+});
+
+test('失敗: 別の要求の鍵では復号できない。B だけの差し替えも、暗号文の流用もできない', async () => {
+  const { req, text } = await roundTrip([mk(0)]);
+  const other = await createTransferRequest();
+  await rejects(importTransferBundle(text, other, 'mainnet', NOW), /decryption failed/);
+  const second = await roundTrip([mk(0)]);
+  const a = base58.decode(text);
+  const b = base58.decode(second.text);
+  const swapped = a.slice();
+  swapped.set(b.slice(1, 33), 1); // 別の応答の B に差し替え
+  await rejects(importTransferBundle(base58.encode(swapped), req, 'mainnet', NOW), /decryption failed/);
+});
+
+test('中間者: A を A\' に差し替えられると、ブラウザは復号できず、確認コードも一致しない。攻撃者は復号できる（だから確認が要る）', async () => {
+  const req = await createTransferRequest(); // ブラウザの鍵
+  const attacker = await createTransferRequest(); // 攻撃者の鍵（A'）
+  const got = parseTransferRequest(attacker.text); // アプリが受け取るのは A'
+  assert.notEqual(got.code, req.code); // 確認コードの照合で気づける
+  const accounts = [mk(0)];
+  const text = await createTransferBundle(got.publicKey, { ...base, accounts, createdAt: NOW });
+  await rejects(importTransferBundle(text, req, 'mainnet', NOW), /decryption failed/);
+  assert.deepEqual((await importTransferBundle(text, attacker, 'mainnet', NOW)).accounts, accounts);
+});
+
+test('小位数の公開鍵（全ゼロ）は拒否される', async () => {
+  await rejects(createTransferBundle(new Uint8Array(32), { ...base, accounts: [mk(0)] }), /invalid format/);
+  await rejects(createTransferBundle(randomBytes(31), { ...base, accounts: [mk(0)] }), /invalid format/);
 });
 
 test('期限: 30 分以内は可、超えると拒否。未来すぎる作成時刻も拒否', async () => {
-  const pw = generateTransferPassword();
-  const text = await createTransferBundle({ ...base, accounts: [mk(0)], createdAt: NOW }, pw.bytes);
-  await importTransferBundle(text, pw.text, 'mainnet', NOW + TRANSFER_MAX_AGE_MS);
-  await rejects(importTransferBundle(text, pw.text, 'mainnet', NOW + TRANSFER_MAX_AGE_MS + 1), /expired/);
-  await rejects(importTransferBundle(text, pw.text, 'mainnet', NOW - 6 * 60 * 1000), /expired/);
+  const { req, text } = await roundTrip([mk(0)]);
+  await importTransferBundle(text, req, 'mainnet', NOW + TRANSFER_MAX_AGE_MS);
+  await rejects(importTransferBundle(text, req, 'mainnet', NOW + TRANSFER_MAX_AGE_MS + 1), /expired/);
+  await rejects(importTransferBundle(text, req, 'mainnet', NOW - 6 * 60 * 1000), /expired/);
 });
 
 test('アドレスの照合: 作成時にも取り込み時にも、WIF とアドレスが合わなければ拒否', async () => {
-  const pw = generateTransferPassword();
+  const req = await createTransferRequest();
   const [a, b] = [mk(0), mk(1)];
-  await rejects(createTransferBundle({ ...base, accounts: [{ ...a, address: b.address }] }, pw.bytes), /address mismatch/);
-  await rejects(createTransferBundle({ ...base, accounts: [{ ...a, wif: 'invalid' }] }, pw.bytes), /invalid format/);
-  await assert.rejects(createTransferBundle({ ...base, accounts: [a] }, randomBytes(19)), /invalid password length/);
+  await rejects(createTransferBundle(req.publicKey, { ...base, accounts: [{ ...a, address: b.address }] }), /address mismatch/);
+  await rejects(createTransferBundle(req.publicKey, { ...base, accounts: [{ ...a, wif: 'invalid' }] }), /invalid format/);
 });
 
-test('Vault のパスワードでは、バンドルを復号できない（別の鍵）', async () => {
-  // 転送パスワードの表示用文字列を Vault のパスワードにしても、Vault の復号とは無関係であることの確認として、
-  // バンドルを Vault の暗号化の入力にできない（形式が違う）ことと、calibrate が独立して動くことを確かめる。
-  const pw = generateTransferPassword();
-  const text = await createTransferBundle({ ...base, accounts: [mk(0)] }, pw.bytes);
-  await rejects(importTransferBundle(text, 'Passw0rdPassw0rd', 'mainnet'), /invalid password format/);
-  const rec = await encryptVault({ hdkey: null, privatekeys: [], vaultId: 'x', meta: { accounts: [] } }, 'Passw0rd1', 'mainnet', await calibrateIterations(10));
-  await assert.rejects(decryptVault(rec, pw.text, 'mainnet'), /decryption failed/);
+test('取り込み時の照合: 平文のアドレスが WIF と合わないバンドルは拒否（アプリ側の検査をすり抜けた場合の備え）', async () => {
+  // 暗号化は公開の API でしか作れないので、アドレスだけ別の値にした平文を、手順どおりに自前で暗号化して確かめる。
+  const req = await createTransferRequest();
+  const [a, b] = [mk(0), mk(1)];
+  const eph = (await crypto.subtle.generateKey({ name: 'X25519' }, false, ['deriveBits'])) as webcrypto.CryptoKeyPair;
+  const B = new Uint8Array(await crypto.subtle.exportKey('raw', eph.publicKey));
+  const peer = await crypto.subtle.importKey('raw', req.publicKey, { name: 'X25519' }, true, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'X25519', public: peer }, eph.privateKey, 256));
+  const salt = randomBytes(16), iv = randomBytes(12);
+  const L = 'pseudo-mpurse/transfer/v2';
+  const key = await crypto.subtle.importKey('raw', hkdf(sha256, shared, salt, concatBytes(utf8ToBytes(L), req.publicKey, B), 32), 'AES-GCM', false, ['encrypt']);
+  const plain = { v: 2, vaultId: base.vaultId, network: 'mainnet', createdAt: NOW, accounts: [{ ...a, address: b.address }] };
+  const ct = new Uint8Array(await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: concatBytes(utf8ToBytes(`${L}/mainnet`), req.publicKey, B) }, key, utf8ToBytes(JSON.stringify(plain))));
+  const text = base58.encode(concatBytes(Uint8Array.of(2), B, salt, iv, ct));
+  await rejects(importTransferBundle(text, req, 'mainnet', NOW), /address mismatch/);
+  // 同じ手順で正しい平文なら通る（手順の再現が合っていることの確認）
+  const ok = new Uint8Array(await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: concatBytes(utf8ToBytes(`${L}/mainnet`), req.publicKey, B) }, key, utf8ToBytes(JSON.stringify({ ...plain, accounts: [a] }))));
+  const good = await importTransferBundle(base58.encode(concatBytes(Uint8Array.of(2), B, salt, iv, ok)), req, 'mainnet', NOW);
+  assert.deepEqual(good.accounts, [a]);
 });
