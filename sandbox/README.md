@@ -9,3 +9,13 @@ API 互換テスト用のダミーのサイトです。`window.mpurse` の全メ
 3. 拡張機能あり + シムあり（本物が優先されることの確認）
 
 ウォレットとは**別のオリジン**で公開します。
+
+## 使い方
+
+```sh
+PSEUDO_MPURSE_WALLET_ORIGIN=http://localhost:5173 npm run build -w @pseudo-mpurse/shim   # シム
+npm run dev -w @pseudo-mpurse/wallet                                                    # ウォレット（5173）
+node sandbox/serve.mjs                                                                  # このページ（4174）
+```
+
+`http://localhost:4174/` を開き、ボタンを押します。`localhost` のオリジンは、開発用に、サイトとして受け付けます（本番は https のみ）。

@@ -1,0 +1,131 @@
+// サイト → シム → ポップアップ（ウォレット）の往復（04・05 章）。実ブラウザで、別のオリジンのサイトから要求する。
+//   ウォレット: http://localhost:4173（`vite preview`）／ サイト: http://localhost:4174（`context.route` で配る）
+import { readFileSync } from 'node:fs';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { createWallet, newContext, PASSWORD } from './helpers.ts';
+
+const SITE = 'http://localhost:4174';
+const SHIM = readFileSync(new URL('../../shim/dist/pseudo-mpurse.js', import.meta.url), 'utf8');
+const PAGE = `<!doctype html><meta charset=utf-8><title>site</title><script src="/pseudo-mpurse.js"></script>
+<button id=addr>getAddress</button>
+<button id=sign>signMessage</button>
+<button id=send>sendAsset</button>
+<button id=sendfree>sendAssetFree</button>
+<pre id=out></pre>
+<script>
+const show = (p) => p.then((v) => out.textContent = 'ok:' + JSON.stringify(v), (e) => out.textContent = 'ng:' + JSON.stringify(e));
+addr.onclick = () => show(window.mpurse.getAddress());
+sign.onclick = () => show(window.mpurse.signMessage('hello'));
+send.onclick = () => show(window.mpurse.sendAsset('MKdqxpWJ1ZbtBhwjV7f61BrHFACtSfe4Jn', 'MONA', 0.5, 'no', ''));
+sendfree.onclick = () => show(window.mpurse.sendAsset('', '', 0, 'no', ''));
+</script>`;
+
+async function setup(browser: Parameters<typeof newContext>[0]): Promise<{ context: BrowserContext; site: Page; address: string; broadcast: string[] }> {
+  const broadcast: string[] = [];
+  const { context, page } = await newContext(browser, 'app', { broadcast });
+  const address = await createWallet(page);
+  await context.route(`${SITE}/**`, (route) => {
+    const path = new URL(route.request().url()).pathname;
+    return path === '/pseudo-mpurse.js'
+      ? route.fulfill({ contentType: 'text/javascript', body: SHIM })
+      : route.fulfill({ contentType: 'text/html', body: PAGE });
+  });
+  const site = await context.newPage();
+  await site.goto(`${SITE}/`);
+  return { context, site, address, broadcast };
+}
+
+/** ボタンを押して、開いたポップアップを返す。 */
+async function openPopup(site: Page, button: string): Promise<Page> {
+  const [popup] = await Promise.all([site.waitForEvent('popup'), site.click(`#${button}`)]);
+  await popup.waitForLoadState();
+  return popup;
+}
+
+const unlock = async (popup: Page) => {
+  await popup.locator('input[type=password]').fill(PASSWORD);
+  await popup.getByRole('button', { name: 'ロック解除' }).click();
+};
+
+test('getAddress: ロック解除 → 承認 → アドレスが返り、ポップアップは閉じる。次からはポップアップなしで即答する', async ({ browser }) => {
+  const { site, address } = await setup(browser);
+  const popup = await openPopup(site, 'addr');
+  expect(popup.url()).toBe('http://localhost:4173/connect/');
+  await unlock(popup);
+  await expect(popup.locator('.origin-bar')).toContainText(SITE); // 要求元が常に見える
+  await expect(popup.getByText(`${SITE} にアドレスを公開しますか`)).toBeVisible();
+  await popup.getByRole('button', { name: '承認' }).click();
+  await expect(site.locator('#out')).toHaveText(`ok:"${address}"`);
+  await popup.waitForEvent('close');
+  // キャッシュ: ポップアップは開かない
+  let opened = false;
+  site.on('popup', () => (opened = true));
+  await site.click('#addr');
+  await expect(site.locator('#out')).toHaveText(`ok:"${address}"`);
+  expect(opened).toBe(false);
+  // 接続の解除（シム側のキャッシュ）
+  expect(await site.evaluate(() => (window as unknown as { mpurse: { isPseudo: boolean } }).mpurse.isPseudo)).toBe(true);
+});
+
+test('signMessage: 見えない文字が見える形で出て、署名が返る。キャンセルは User Cancelled', async ({ browser }) => {
+  const { site } = await setup(browser);
+  const popup = await openPopup(site, 'sign');
+  await unlock(popup);
+  await popup.getByRole('button', { name: '承認' }).click();
+  await expect(popup.locator('pre.message')).toHaveText('hello');
+  await popup.getByRole('button', { name: '署名', exact: true }).click();
+  await expect(site.locator('#out')).toHaveText(/^ok:"[A-Za-z0-9+/=]{88}"$/u);
+  await popup.waitForEvent('close');
+
+  // 承認済みなので、2 回目は承認の画面なしで内容の確認から。キャンセルで User Cancelled
+  const second = await openPopup(site, 'sign');
+  await unlock(second);
+  await expect(second.locator('pre.message')).toHaveText('hello');
+  await second.getByRole('button', { name: 'キャンセル' }).click();
+  await expect(site.locator('#out')).toHaveText('ng:"User Cancelled"');
+  await second.waitForEvent('close');
+});
+
+test('sendAsset（MONA）: サイトが指定した欄は変更できない。送信すると txid が返る', async ({ browser }) => {
+  const { site, broadcast } = await setup(browser);
+  const popup = await openPopup(site, 'send');
+  await unlock(popup);
+  await popup.getByRole('button', { name: '承認' }).click();
+  await expect(popup.getByText('サイトが指定した項目は変更できません。')).toBeVisible();
+  await expect(popup.locator('input[readonly]').first()).toHaveValue('MKdqxpWJ1ZbtBhwjV7f61BrHFACtSfe4Jn');
+  await expect(popup.locator('input[readonly]').nth(1)).toHaveValue('0.5');
+  await popup.getByRole('button', { name: '内容を確認する' }).click();
+  await popup.getByRole('button', { name: '送信', exact: true }).click();
+  await expect(site.locator('#out')).toHaveText(/^ok:"[0-9a-f]{64}"$/u);
+  expect(broadcast).toHaveLength(1);
+  await popup.waitForEvent('close');
+});
+
+test('sendAsset: サイトが何も指定しなければ、ウォレットの画面で入力する（指定なしは編集できる）', async ({ browser }) => {
+  const { site } = await setup(browser);
+  const popup = await openPopup(site, 'sendfree');
+  await unlock(popup);
+  await popup.getByRole('button', { name: '承認' }).click();
+  await expect(popup.locator('input[readonly]')).toHaveCount(0);
+  await popup.getByRole('button', { name: 'キャンセル' }).click();
+  await expect(site.locator('#out')).toHaveText('ng:"User Cancelled"');
+});
+
+test('ポップアップを閉じると User Cancelled。承認で「キャンセル」しても同じ', async ({ browser }) => {
+  const { site } = await setup(browser);
+  const popup = await openPopup(site, 'addr');
+  await unlock(popup);
+  await popup.close();
+  await expect(site.locator('#out')).toHaveText('ng:"User Cancelled"');
+  const again = await openPopup(site, 'addr');
+  await unlock(again);
+  await again.getByRole('button', { name: 'キャンセル' }).click();
+  await expect(site.locator('#out')).toHaveText('ng:"User Cancelled"');
+});
+
+test('直接開いた /connect/ は案内だけ（opener が無い）', async ({ browser }) => {
+  const { context } = await setup(browser);
+  const page = await context.newPage();
+  await page.goto('http://localhost:4173/connect/');
+  await expect(page.getByText('ここはサイトから開く入口です')).toBeVisible();
+});

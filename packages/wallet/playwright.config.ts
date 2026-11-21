@@ -21,7 +21,8 @@ export default defineConfig({
     launchOptions: { ...(executablePath ? { executablePath } : {}), args },
   },
   webServer: {
-    command: 'npm run build && npm run preview -- --port 4173 --strictPort',
+    // シムも、ウォレットのオリジン（このサーバー）を埋め込んでビルドする（要求の E2E 用。`e2e/request.spec.ts`）。
+    command: 'PSEUDO_MPURSE_WALLET_ORIGIN=http://localhost:4173 npm --prefix ../.. run build -w @pseudo-mpurse/shim && npm run build && npm run preview -- --port 4173 --strictPort',
     url: 'http://localhost:4173/app/',
     reuseExistingServer: false,
     timeout: 120_000,
