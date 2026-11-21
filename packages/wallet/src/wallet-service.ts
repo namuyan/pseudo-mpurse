@@ -1,0 +1,301 @@
+// ウォレットのサービス層: Vault の作成・復元・取り込み・解錠・アカウント管理・エクスポート・送金・署名。
+// 画面から呼ぶ唯一の入口で、各操作の入口で文脈ゲート（`assertAllowed`。08 章 2.1）を確かめる。
+//
+// - Vault は暗号化して `VaultStore` に保存する。復号した中身（シード・WIF）は、操作の間だけメモリに置き、保持しない。
+//   中身を変える操作（追加・名前変更・削除）と、秘密の表示は、**Vault のパスワードを毎回受け取る**（06 章 6.1）。
+// - 解錠すると、秘密鍵だけを `UnlockSession` に渡す（最後の操作から 10 分で自動ロック）。送金・署名は `withKey` 経由。
+// - ロック中の送金・署名は `unlock: locked`。画面はパスワードを入力させて `unlock` してから、もう一度呼ぶ（Q31 ④）。
+
+import {
+  calibrateIterations,
+  countUsedAccounts,
+  decryptVault,
+  encryptVault,
+  generateBip39Mnemonic,
+  generateElectrum1Mnemonic,
+  generateVaultId,
+  address as addressOf,
+  accountKey,
+  seedBytes,
+  sendAsset,
+  signMessage,
+  BIP39_WORDLISTS,
+  defaultBip39Path,
+  ELECTRUM1_PATH,
+  type Bip39Language,
+  type Counterblock,
+  type NetworkName,
+  type SeedSpec,
+  type SendParams,
+  type TransferBundle,
+  type VaultPlain,
+  type VaultRecord,
+} from '@pseudo-mpurse/core';
+import {
+  accountEntries,
+  accountInfos,
+  addDerived,
+  addWif,
+  newHdVault,
+  removeAccount,
+  renameAccount,
+  seedSpecOf,
+  transferAccounts,
+  vaultFromBundle,
+  wifOfAccount,
+  type AccountInfo,
+} from './accounts.ts';
+import { assertAllowed, type GateState } from './gate.ts';
+import type { BundleInput } from './transfer-session.ts';
+import type { UnlockSession } from './unlock.ts';
+import { parseVaultFile, serializeVaultFile, type VaultStore } from './vault-store.ts';
+
+export interface WalletDeps {
+  readonly store: VaultStore;
+  readonly session: UnlockSession;
+  readonly network: NetworkName;
+  /** 呼ぶたびに、現在の文脈ゲートの状態を返す（判定のたびに評価する。キャッシュしない）。 */
+  readonly gate: () => GateState;
+  readonly cb: Counterblock;
+  /** Vault の反復回数（保存のたびの再暗号化では、既存の回数を使う）。テストでは固定値を渡す。 */
+  readonly iterations?: () => Promise<number>;
+}
+
+export type VaultStatus = 'none' | 'locked' | 'unlocked';
+
+export interface SeedChoice {
+  readonly seedVersion: 'Bip39' | 'Electrum1';
+  /** BIP39 の言語（既定 english）。 */
+  readonly language?: Bip39Language;
+  /** 既定の基本パスを変える（上級者。06 章 1）。 */
+  readonly basePath?: string;
+}
+
+const fail = (reason: string): never => {
+  throw new Error(`wallet: ${reason}`);
+};
+
+export class WalletService {
+  /** 解錠中のアカウントの一覧（秘密ではない。ロックで空になる）。 */
+  private infos: readonly AccountInfo[] = [];
+
+  private readonly deps: WalletDeps;
+
+  constructor(deps: WalletDeps) {
+    this.deps = deps;
+  }
+
+  // ---- 状態
+
+  async status(): Promise<VaultStatus> {
+    if ((await this.deps.store.load()) === null) return 'none';
+    return this.deps.session.check() ? 'unlocked' : 'locked';
+  }
+
+  /** 解錠中のアカウント。ロック中は空（自動ロックも反映する）。 */
+  accounts(): readonly AccountInfo[] {
+    return this.deps.session.check() ? this.infos : [];
+  }
+
+  lock(): void {
+    this.deps.session.lock();
+    this.infos = [];
+  }
+
+  /** Vault のメタ情報（復号しない）。 */
+  async record(): Promise<VaultRecord | null> {
+    return this.deps.store.load();
+  }
+
+  // ---- 作成・復元・取り込み
+
+  /** 新しいシードフレーズを生成する（アプリだけ。生成の時点で拒否する）。非準拠導出の影響を受けないものだけを返す。 */
+  generateSeed(choice: SeedChoice): SeedSpec {
+    assertAllowed('generate-seed', this.deps.gate());
+    const { network } = this.deps;
+    if (choice.seedVersion === 'Electrum1') {
+      return { seedVersion: 'Electrum1', mnemonic: generateElectrum1Mnemonic(), basePath: choice.basePath ?? ELECTRUM1_PATH };
+    }
+    const list = BIP39_WORDLISTS[choice.language ?? 'english'];
+    return { seedVersion: 'Bip39', mnemonic: generateBip39Mnemonic(list, network), basePath: choice.basePath ?? defaultBip39Path(network) };
+  }
+
+  /** 生成したシードで Vault を作る（アプリだけ）。アカウントは 1 つ。 */
+  async createVault(spec: SeedSpec, password: string): Promise<readonly AccountInfo[]> {
+    assertAllowed('generate-seed', this.deps.gate());
+    await this.mustBeEmpty();
+    return this.save(newHdVault(spec, generateVaultId(), 1), password, await this.newIterations());
+  }
+
+  /**
+   * 既存のシードから復元する（どちらの文脈でも可）。取引のあるアカウントを探索して、その数だけ作る（最低 1 つ。06 章 3）。
+   * 戻り値の `differsFromBip32` が true なら、画面で穏やかに通知する（06 章 2.5）。
+   */
+  async restoreFromSeed(spec: SeedSpec, password: string): Promise<{ accounts: readonly AccountInfo[]; differsFromBip32: boolean }> {
+    assertAllowed('restore', this.deps.gate());
+    await this.mustBeEmpty();
+    const { network, cb } = this.deps;
+    const seed = seedBytes(spec);
+    let count: number;
+    try {
+      count = Math.max(1, await countUsedAccounts(cb, (i) => addressOf(accountKey(seed, spec.basePath, i), network)));
+    } finally {
+      seed.fill(0);
+    }
+    const plain = newHdVault(spec, generateVaultId(), count);
+    return { accounts: await this.save(plain, password, await this.newIterations()), differsFromBip32: plain.meta.differsFromBip32 === true };
+  }
+
+  /** WIF 1 つから Vault を作る（シードなし。どちらの文脈でも可）。 */
+  async restoreFromWif(wifText: string, password: string): Promise<readonly AccountInfo[]> {
+    assertAllowed('restore', this.deps.gate());
+    await this.mustBeEmpty();
+    const empty: VaultPlain = { hdkey: null, privatekeys: [], vaultId: generateVaultId(), meta: { accounts: [] } };
+    return this.save(addWif(empty, wifText, undefined, this.deps.network), password, await this.newIterations());
+  }
+
+  /**
+   * バックアップファイルの Vault を取り込む（どちらの文脈でも可）。パスワードで復号できることを確かめてから保存する。
+   * 保存するのはファイルの暗号文そのもの（パスワードは変えない）。
+   */
+  async importVaultFile(text: string, password: string): Promise<readonly AccountInfo[]> {
+    assertAllowed('restore', this.deps.gate());
+    await this.mustBeEmpty();
+    const record = parseVaultFile(text);
+    if (record.network !== this.deps.network) return fail('network mismatch');
+    const plain = await decryptVault(record, password, this.deps.network);
+    await this.deps.store.save(record);
+    return this.unlockWith(plain);
+  }
+
+  /**
+   * 転送バンドルを取り込む（ブラウザ。`password` はブラウザ側のロック解除パスワード。Q20）。
+   * Vault が無ければ作る。同じ `vaultId` の Vault があれば、そのパスワードで復号して、まだ無いアカウントを足す。
+   */
+  async importTransfer(bundle: TransferBundle, password: string): Promise<readonly AccountInfo[]> {
+    assertAllowed('import-transfer', this.deps.gate());
+    const { network } = this.deps;
+    if (bundle.network !== network) return fail('network mismatch');
+    const record = await this.deps.store.load();
+    if (record === null) return this.save(vaultFromBundle(bundle), password, await this.newIterations());
+    let plain = await decryptVault(record, password, network);
+    if (plain.vaultId !== bundle.vaultId) return fail('a different vault already exists');
+    const have = new Set(accountInfos(plain, network).map((a) => a.address));
+    for (const a of bundle.accounts) {
+      if (!have.has(a.address)) plain = addWif(plain, a.wif, a.name, network);
+    }
+    return this.save(plain, password, record.kdf.iterations);
+  }
+
+  // ---- 解錠
+
+  /** Vault のパスワードで解錠する。パスワード違いは `vault: decryption failed`。 */
+  async unlock(password: string): Promise<readonly AccountInfo[]> {
+    return this.unlockWith(await this.open(password));
+  }
+
+  // ---- アカウント管理（パスワードを毎回受け取る）
+
+  async addAccount(password: string, name?: string): Promise<readonly AccountInfo[]> {
+    return this.mutate(password, (p) => addDerived(p, name));
+  }
+
+  async importWif(password: string, wifText: string, name?: string): Promise<readonly AccountInfo[]> {
+    return this.mutate(password, (p) => addWif(p, wifText, name, this.deps.network));
+  }
+
+  async rename(password: string, address: string, name: string): Promise<readonly AccountInfo[]> {
+    return this.mutate(password, (p) => renameAccount(p, address, name, this.deps.network));
+  }
+
+  async remove(password: string, address: string): Promise<readonly AccountInfo[]> {
+    assertAllowed('delete-account', this.deps.gate());
+    return this.mutate(password, (p) => removeAccount(p, address, this.deps.network));
+  }
+
+  /** Vault を削除する（初期化）。バックアップ・シードの控えが無いと戻せない。 */
+  async deleteVault(): Promise<void> {
+    assertAllowed('delete-account', this.deps.gate());
+    this.lock();
+    await this.deps.store.clear();
+  }
+
+  // ---- 秘密の表示・エクスポート（アプリだけ。パスワードを再入力）
+
+  async revealSeed(password: string): Promise<SeedSpec> {
+    assertAllowed('show-seed', this.deps.gate());
+    const spec = seedSpecOf(await this.open(password));
+    return spec ?? fail('no seed in this vault');
+  }
+
+  async revealWif(password: string, address: string): Promise<string> {
+    assertAllowed('show-wif', this.deps.gate());
+    return wifOfAccount(await this.open(password), this.deps.network, address);
+  }
+
+  /** バックアップファイル（暗号化された Vault の JSON）。復号はしない（再入力したパスワードで確かめる）。 */
+  async exportVaultFile(password: string): Promise<string> {
+    assertAllowed('export-vault', this.deps.gate());
+    await this.open(password);
+    const record = await this.deps.store.load();
+    return record ? serializeVaultFile(record) : fail('no vault');
+  }
+
+  /** 転送バンドルに入れるデータ。`AppTransfer.choose` の `makeBundle` に渡す（確認コードが合ったあとに呼ばれる）。 */
+  async bundleInput(password: string, addresses: readonly string[]): Promise<BundleInput> {
+    assertAllowed('create-transfer-bundle', this.deps.gate());
+    const plain = await this.open(password);
+    return { vaultId: plain.vaultId, network: this.deps.network, accounts: transferAccounts(plain, this.deps.network, addresses) };
+  }
+
+  // ---- 送金・署名（解錠状態の鍵を使う）
+
+  /** 送金する。txid と手数料を返す。ロック中は `unlock: locked`。 */
+  async send(params: Omit<SendParams, 'network'>): Promise<{ txHash: string; fee: number }> {
+    assertAllowed('spend', this.deps.gate());
+    const full: SendParams = { ...params, network: this.deps.network };
+    return this.deps.session.withKey(params.source, (key) => sendAsset(this.deps.cb, full, key));
+  }
+
+  /** メッセージに署名する（Bitcoin 方式の compact 署名の Base64）。ロック中は `unlock: locked`。 */
+  async sign(address: string, message: string): Promise<string> {
+    assertAllowed('spend', this.deps.gate());
+    return this.deps.session.withKey(address, (key) => signMessage(key, message));
+  }
+
+  // ---- 内部
+
+  private async mustBeEmpty(): Promise<void> {
+    if ((await this.deps.store.load()) !== null) fail('a vault already exists');
+  }
+
+  private newIterations(): Promise<number> {
+    return (this.deps.iterations ?? calibrateIterations)();
+  }
+
+  private async open(password: string): Promise<VaultPlain> {
+    const record = await this.deps.store.load();
+    if (record === null) return fail('no vault');
+    return decryptVault(record, password, this.deps.network);
+  }
+
+  /** 暗号化して保存し、解錠する。 */
+  private async save(plain: VaultPlain, password: string, iterations: number): Promise<readonly AccountInfo[]> {
+    await this.deps.store.save(await encryptVault(plain, password, this.deps.network, iterations));
+    return this.unlockWith(plain);
+  }
+
+  private async mutate(password: string, change: (plain: VaultPlain) => VaultPlain): Promise<readonly AccountInfo[]> {
+    const record = await this.deps.store.load();
+    if (record === null) return fail('no vault');
+    const next = change(await decryptVault(record, password, this.deps.network));
+    return this.save(next, password, record.kdf.iterations);
+  }
+
+  private unlockWith(plain: VaultPlain): readonly AccountInfo[] {
+    const entries = accountEntries(plain, this.deps.network);
+    this.deps.session.unlock(new Map(entries.map((e) => [e.info.address, e.key])));
+    this.infos = entries.map((e) => e.info);
+    return this.infos;
+  }
+}
