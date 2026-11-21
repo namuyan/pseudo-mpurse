@@ -160,6 +160,7 @@ export const en = {
   'transfer.title': 'Import from the app',
   'transfer.browserStep1': '1. Copy the request and paste it in the app.',
   'transfer.copyRequest': 'Copy request',
+  'transfer.create': 'Create request',
   'transfer.codeLabel': 'Confirmation code',
   'transfer.codeWarn': 'Remember this string. You will choose the same one from four choices in the app.',
   'transfer.browserStep3': '3. Paste the response you copied in the app.',

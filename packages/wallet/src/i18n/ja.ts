@@ -174,6 +174,7 @@ export const ja = {
   'transfer.title': 'アプリから取り込む',
   'transfer.browserStep1': '1. 要求をコピーして、アプリで貼り付けてください。',
   'transfer.copyRequest': '要求をコピー',
+  'transfer.create': '要求を作る',
   'transfer.codeLabel': '確認コード',
   'transfer.codeWarn': 'この文字列を覚えてください。アプリに出る 4 つの中から、同じものを選びます。',
   'transfer.browserStep3': '3. アプリでコピーした応答を貼り付けてください。',

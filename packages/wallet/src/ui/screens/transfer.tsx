@@ -91,7 +91,7 @@ function BrowserSide() {
         <>
           {expired && <p class="warn">{t('transfer.expired')}</p>}
           <ErrorLine error={action.error} />
-          <button disabled={action.busy} onClick={begin}>{expired ? t('transfer.again') : t('transfer.copyRequest')}</button>
+          <button disabled={action.busy} onClick={begin}>{expired ? t('transfer.again') : t('transfer.create')}</button>
         </>
       ) : (
         <>

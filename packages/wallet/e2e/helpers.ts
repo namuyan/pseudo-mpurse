@@ -1,0 +1,131 @@
+// E2E の部品: 文脈の用意、counterblock のモック、ウォレットの作成。
+import { expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { decodeAddress, p2pkhScript, parseTx, serializeTxHex, txid } from '@pseudo-mpurse/core';
+import { createRequire } from 'node:module';
+
+// 参照ベクタ（CommonJS）。参照実装は読まず、期待値だけ使う。
+const require = createRequire(import.meta.url);
+const vectors = require('../../../test-vectors/vectors.js') as {
+  wallets: { name: string; mnemonic: string; accounts: [string, string][] }[];
+};
+
+/** `display-mode: standalone` を真にする（インストールしたアプリの文脈を模擬する）。 */
+const STANDALONE = `
+const orig = window.matchMedia.bind(window);
+window.matchMedia = (q) => q.includes('display-mode: standalone')
+  ? { matches: true, media: q, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent() { return false; } }
+  : orig(q);
+`;
+
+export const PASSWORD = 'Passw0rd-e2e';
+export const BROWSER_PASSWORD = 'Browser-pass9';
+export const wallet = vectors.wallets.find((w) => w.name.startsWith('Electrum1 "'))!;
+export const ADDRESS_0 = wallet.accounts[0]![0];
+export const ADDRESS_1 = wallet.accounts[1]![0];
+
+const API = /\/_t?_?api$/u;
+
+interface MockOptions {
+  /** 取引があるアドレス（アカウントの探索）。 */
+  readonly used?: ReadonlySet<string>;
+  /** 呼ばれたメソッドの記録。 */
+  readonly calls?: string[];
+  /** ブロードキャストされた tx。 */
+  readonly broadcast?: string[];
+}
+
+/** counterblock の API を、固定の応答でモックする（CORS のプリフライトにも答える）。 */
+export async function mockApi(context: BrowserContext, opts: MockOptions = {}): Promise<void> {
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, OPTIONS' };
+  await context.route(API, async (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    const body = JSON.parse(req.postData() ?? '{}') as { method: string; params: any };
+    opts.calls?.push(body.method === 'proxy_to_counterpartyd' ? `cp:${body.params.method}` : body.method);
+    let result: unknown = null;
+    switch (body.method) {
+      case 'get_chain_address_info':
+        result = (body.params.addresses as string[]).map((addr) => ({
+          addr,
+          info: { balanceSat: 123_456_789, unconfirmedBalanceSat: 0 },
+          last_txns: opts.used?.has(addr) ? ['aa'] : [],
+        }));
+        break;
+      case 'get_normalized_balances':
+        result = [
+          { asset: 'XMP', quantity: 250_000_000, owner: false },
+          { asset: 'FOO', quantity: 5, owner: false },
+        ];
+        break;
+      case 'get_assets_info':
+        result = (body.params.assetsList as string[]).map((asset) => ({ asset, divisible: asset !== 'FOO', description: '' }));
+        break;
+      case 'proxy_to_counterpartyd':
+        if (body.params.method === 'create_send') {
+          const p = body.params.params as { source: string; destination: string; quantity: number };
+          const src = decodeAddress(p.source)!;
+          const dst = decodeAddress(p.destination)!;
+          result = {
+            btc_fee: 22_600,
+            tx_hex: serializeTxHex({
+              version: 1,
+              lockTime: 0,
+              inputs: [{ txid: 'ab'.repeat(32), vout: 0, script: p2pkhScript(src.hash), sequence: 0xffffffff }],
+              outputs: [
+                { value: BigInt(p.quantity), script: p2pkhScript(dst.hash) },
+                { value: 50_000_000n, script: p2pkhScript(src.hash) },
+              ],
+            }),
+          };
+        }
+        break;
+      case 'broadcast_tx':
+        opts.broadcast?.push(body.params.signed_tx_hex);
+        result = txid(parseTx(body.params.signed_tx_hex));
+        break;
+    }
+    return route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: 0, result }) });
+  });
+}
+
+/** 別々のストレージを持つ文脈（アプリ用・ブラウザ用）を作る。 */
+export async function newContext(browser: Browser, kind: 'app' | 'browser', opts: MockOptions = {}): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 800 },
+    locale: 'ja-JP',
+    permissions: ['clipboard-read', 'clipboard-write'],
+  });
+  if (kind === 'app') await context.addInitScript(STANDALONE);
+  await mockApi(context, opts);
+  const page = await context.newPage();
+  page.on('pageerror', (e) => {
+    throw e;
+  });
+  return { context, page };
+}
+
+export async function acceptTerms(page: Page): Promise<void> {
+  await page.getByRole('button', { name: '同意して始める' }).click();
+}
+
+/** アプリで新しいウォレットを作る（控えの確認も、実際の単語で通す）。ホームのアドレスを返す。 */
+export async function createWallet(page: Page, password = PASSWORD): Promise<string> {
+  await page.goto('/app/');
+  await acceptTerms(page);
+  await page.getByRole('button', { name: '生成する' }).click();
+  const words = (await page.locator('.words li').allInnerTexts()).map((w) => w.replace(/^\d+\.\s*/u, '').trim());
+  expect(words).toHaveLength(12);
+  await page.getByRole('button', { name: 'シードフレーズを書き留めました' }).click();
+  const labels = await page.locator('main label').allInnerTexts();
+  const inputs = page.locator('main input');
+  for (const [i, label] of labels.entries()) {
+    const n = Number(/(\d+)/u.exec(label)![1]);
+    await inputs.nth(i).fill(words[n - 1]!);
+  }
+  await page.getByRole('button', { name: '次へ' }).click();
+  await page.locator('input[type=password]').nth(0).fill(password);
+  await page.locator('input[type=password]').nth(1).fill(password);
+  await page.getByRole('button', { name: '同意して始める' }).click();
+  await expect(page.locator('main strong', { hasText: 'Account 1' })).toBeVisible({ timeout: 30_000 });
+  return (await page.locator('.addr').first().innerText()).replace(/\s+/gu, '');
+}
