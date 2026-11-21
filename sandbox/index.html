@@ -30,11 +30,15 @@
   <button data-m="sendRawTransaction">sendRawTransaction(tx)</button>
 </fieldset>
 
-<fieldset><legend>読み取り（ウォレットを通さず、API へ直接）</legend>
-  <label>method <input id="rpc" value="get_running_info"></label>
-  <label>params (JSON) <input id="rpcParams" value="{}"></label>
+<fieldset><legend>読み取り（ウォレットを通さず、API へ直接）。メソッドごとに別の欄（存在しないメソッドは Method not found になる）</legend>
+  <label>counterBlock method <input id="cbMethod" value="get_chain_address_info"></label>
+  <label>params (JSON) <input id="cbParams" size="60" value='{"addresses":["MQyyF9nXhYpsWHftB7V3nN8s36FkkNthw9"],"with_uxtos":false,"with_last_txn_hashes":0}'></label>
   <button data-m="counterBlock">counterBlock(method, params)</button>
+  <label>counterParty method <input id="cpMethod" value="get_asset_info"></label>
+  <label>params (JSON) <input id="cpParams" size="60" value='{"assets":["XMP"]}'></label>
   <button data-m="counterParty">counterParty(method, params)</button>
+  <label>mpchain method <input id="mpMethod" value="address"></label>
+  <label>params (JSON) <input id="mpParams" size="60" value='{"address":"MQyyF9nXhYpsWHftB7V3nN8s36FkkNthw9"}'></label>
   <button data-m="mpchain">mpchain(method, params)</button>
 </fieldset>
 
@@ -65,9 +69,9 @@
     signMessage: () => window.mpurse.signMessage($('message').value),
     signRawTransaction: () => window.mpurse.signRawTransaction($('tx').value),
     sendRawTransaction: () => window.mpurse.sendRawTransaction($('tx').value),
-    counterBlock: () => window.mpurse.counterBlock($('rpc').value, JSON.parse($('rpcParams').value)),
-    counterParty: () => window.mpurse.counterParty($('rpc').value, JSON.parse($('rpcParams').value)),
-    mpchain: () => window.mpurse.mpchain($('rpc').value, JSON.parse($('rpcParams').value)),
+    counterBlock: () => window.mpurse.counterBlock($('cbMethod').value, JSON.parse($('cbParams').value)),
+    counterParty: () => window.mpurse.counterParty($('cpMethod').value, JSON.parse($('cpParams').value)),
+    mpchain: () => window.mpurse.mpchain($('mpMethod').value, JSON.parse($('mpParams').value)),
   };
   // ボタンのクリックの中で、同期的に呼ぶ（ポップアップを開くため。await を挟まない）。
   document.querySelectorAll('button[data-m]').forEach((b) => {
