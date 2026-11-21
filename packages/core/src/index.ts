@@ -19,7 +19,7 @@ export { electrum1Seed, electrum1WordsFromSeed, isValidElectrum1, splitElectrum1
 export { ELECTRUM1_WORDS } from './electrum1-words.ts';
 export { bip39Seed, masterKey, childKey, parsePath, derive, accountKey } from './hd.ts';
 export type { HDKey, DeriveOptions } from './hd.ts';
-export { publicKey, hash160, address, addressColor, wif, privateKeyFromWif, decodeAddress } from './address.ts';
+export { publicKey, hash160, address, addressColor, encodeAddress, wif, privateKeyFromWif, decodeAddress } from './address.ts';
 export type { DecodedAddress } from './address.ts';
 export { differsFromBip32, generateBip39Mnemonic, generateElectrum1Mnemonic } from './compat.ts';
 export { messageHash, signMessage, verifyMessage } from './message.ts';
@@ -71,3 +71,12 @@ export {
   seedProblem,
 } from './seed.ts';
 export type { Bip39Language, SeedProblem, SeedSpec, SeedVersion } from './seed.ts';
+export { arc4 } from './arc4.ts';
+export { assetName, decodeMp, MP_PREFIX } from './mp.ts';
+export type { MpDecode, MpMessage } from './mp.ts';
+export { DAM_MAINNET_MAGIC, DAM_PROTO_VERSION, parseDam } from './dam.ts';
+export type { DamMessage, DamOptions, DamParse } from './dam.ts';
+export { MAX_FEE_PER_BYTE, MAX_FEE_SAT, verifyTx } from './verdict.ts';
+export type { PrevOut, Problem, Recipient, Verdict, VerifyOptions } from './verdict.ts';
+export { inspectRaw, MAX_RAW_INPUTS, sendInspected, signInspected } from './raw.ts';
+export type { Inspected } from './raw.ts';

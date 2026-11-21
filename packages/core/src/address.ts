@@ -26,6 +26,13 @@ export function address(privateKey: Uint8Array, network: NetworkName): string {
   );
 }
 
+/** hash160 から、アドレスの文字列を作る（P2PKH・P2SH）。 */
+export function encodeAddress(hash: Uint8Array, type: 'p2pkh' | 'p2sh', network: NetworkName): string {
+  if (hash.length !== 20) throw new Error('address: invalid hash length');
+  const n = getNetwork(network);
+  return base58check.encode(concatBytes(Uint8Array.of(type === 'p2pkh' ? n.pubkeyhash : n.scripthash), hash));
+}
+
 /** WIF（圧縮フラグ付き。mainnet は `T…`）。 */
 export function wif(privateKey: Uint8Array, network: NetworkName): string {
   publicKey(privateKey); // 鍵の妥当性を検査する
