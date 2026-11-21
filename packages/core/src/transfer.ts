@@ -161,8 +161,23 @@ function checkAccounts(accounts: readonly TransferAccount[], network: NetworkNam
  * 復号した平文の形を検査し、アカウントを既知の項目だけで作り直す（余分な項目は捨てる）。
  * 認証済みの暗号文でも、中身はアプリ側（または中間者）が決めたものなので、型・形式・重複を確かめる。
  */
+interface RawBundle {
+  v?: unknown;
+  vaultId?: unknown;
+  network?: unknown;
+  createdAt?: unknown;
+  accounts?: unknown;
+}
+interface RawAccount {
+  address?: unknown;
+  wif?: unknown;
+  name?: unknown;
+  source?: unknown;
+  index?: unknown;
+}
+
 function readAccounts(parsed: unknown, network: NetworkName): TransferAccount[] {
-  const p = parsed as Record<string, unknown> | null;
+  const p = parsed as RawBundle | null;
   if (
     typeof p !== 'object' || p === null || p.v !== 2 || p.network !== network ||
     typeof p.vaultId !== 'string' || !VAULT_ID.test(p.vaultId) ||
@@ -173,15 +188,15 @@ function readAccounts(parsed: unknown, network: NetworkName): TransferAccount[] 
   }
   const accounts: TransferAccount[] = [];
   for (const a of p.accounts as unknown[]) {
-    const x = a as Record<string, unknown> | null;
+    const x = a as RawAccount | null;
     if (
       typeof x !== 'object' || x === null || typeof x.address !== 'string' || typeof x.wif !== 'string' ||
       typeof x.name !== 'string' || (x.source !== 'hd' && x.source !== 'wif') ||
-      !Number.isSafeInteger(x.index) || (x.index as number) < 0
+      typeof x.index !== 'number' || !Number.isSafeInteger(x.index) || x.index < 0
     ) {
       return fail('invalid format');
     }
-    accounts.push({ address: x.address, wif: x.wif, name: x.name, source: x.source, index: x.index as number });
+    accounts.push({ address: x.address, wif: x.wif, name: x.name, source: x.source, index: x.index });
   }
   if (new Set(accounts.map((a) => a.address)).size !== accounts.length) return fail('invalid format');
   return accounts;
