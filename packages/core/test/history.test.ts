@@ -28,7 +28,8 @@ const TXS: Record<string, unknown> = {
   [P2]: tx([], [out(0, 1, Y)], 1),
 };
 
-function server(txids: string[], log: string[] = []): FetchLike {
+// 実 API と同じく、承認済みの取引でも blocktime を返さない（`TXS` の blocktime は、返す API の場合の試験用）
+function server(txids: string[], log: string[] = [], flaky: Set<string> = new Set()): FetchLike {
   return async (_url, init) => {
     const body = JSON.parse(init.body);
     const method = body.method === 'proxy_to_counterpartyd' ? body.params.method : body.method;
@@ -36,10 +37,14 @@ function server(txids: string[], log: string[] = []): FetchLike {
     let result: unknown;
     if (method === 'get_chain_address_info') result = [{ addr: ME, last_txns: txids }];
     else if (method === 'getrawtransaction_batch') {
-      result = Object.fromEntries((body.params.params.txhash_list as string[]).filter((h) => h in TXS).map((h) => [h, TXS[h]]));
-    } else if (method === 'get_sends') {
+      result = Object.fromEntries(
+        (body.params.params.txhash_list as string[]).filter((h) => h in TXS && !flaky.delete(h)).map((h) => [h, TXS[h]]), // flaky: 1 回目は「存在しない」と答える
+      );
+    } else if (method === 'get_mempool') result = [{ tx_hash: F, command: 'insert' }];
+    else if (method === 'get_blocks') result = (body.params.params.block_indexes as number[]).map((b) => ({ block_index: b, block_time: 9000 + b }));
+    else if (method === 'get_sends') {
       result = [
-        { status: 'valid', tx_hash: C, source: ME, destination: X, asset: 'XMP', quantity: 1000000 },
+        { status: 'valid', tx_hash: C, source: ME, destination: X, asset: 'XMP', quantity: 1000000, block_index: 7 },
         { status: 'valid', tx_hash: C, source: ME, destination: Y, asset: 'ZZZ', quantity: 7 }, // MPMA: 同じ txid の 2 行目
         { status: 'invalid', tx_hash: B, source: Y, destination: ME, asset: 'XMP', quantity: 1 }, // 無効な送金は無視
       ];
@@ -63,11 +68,13 @@ test('履歴: MONA の送金・受取・自分宛て・データの取引・MP �
     [D, 'out', 'other'],
     [C, 'out', 'asset'],
     [B, 'in', 'mona'],
+    [E, 'self', 'mona'], // API の順（新しい順）を保つ
     [A, 'out', 'mona'],
-    [E, 'self', 'mona'],
   ]);
   const by = (t: string) => items.find((i) => i.txid === t)!;
   assert.equal(by(F).time, null);
+  assert.deepEqual(items.map((i) => i.pending), [true, false, false, false, false, false]);
+  assert.equal(by(C).time, 9007); // MP の送金は、get_sends の block_index から get_blocks で引く
   assert.deepEqual(by(A).legs, [{ counterparty: X, asset: 'MONA', amount: '0.10000000' }]); // おつりは含めない
   assert.deepEqual(by(B).legs, [{ counterparty: Y, asset: 'MONA', amount: '0.50000000' }]); // 相手は入力の元の送り主
   assert.deepEqual(by(C).legs, [
@@ -77,7 +84,19 @@ test('履歴: MONA の送金・受取・自分宛て・データの取引・MP �
   assert.deepEqual(by(D).legs, []);
   assert.deepEqual(by(E).legs, [{ counterparty: ME, asset: 'MONA', amount: '0.30000000' }]);
   // 呼び出しの回数は少ない（info・取引・入力の元・sends・アセット情報）
-  assert.deepEqual(calls, ['get_chain_address_info', 'getrawtransaction_batch', 'getrawtransaction_batch', 'get_sends', 'get_assets_info']);
+  assert.deepEqual(calls, ['get_chain_address_info', 'getrawtransaction_batch', 'getrawtransaction_batch', 'get_sends', 'get_mempool', 'get_blocks', 'get_assets_info']);
+});
+
+test('履歴: blocktime が無くても（実 API）、mempool に無ければ未承認にしない', async () => {
+  const items = await loadHistory(new Counterblock('http://x', server([A])), ME);
+  assert.equal(items[0]!.pending, false);
+});
+
+test('履歴: API が一時的に「存在しない」と答えた取引は、1 回やり直して取る', async () => {
+  const calls: string[] = [];
+  const items = await loadHistory(new Counterblock('http://x', server([B, A], calls, new Set([A]))), ME);
+  assert.deepEqual(items.map((i) => i.txid), [B, A]);
+  assert.equal(calls.filter((c) => c === 'getrawtransaction_batch').length, 3); // 本体 + やり直し + 入力の元
 });
 
 test('履歴: 取引が無ければ空（以降の呼び出しをしない）。不正な txid・中身が取れない取引は出さない', async () => {

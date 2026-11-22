@@ -1,7 +1,11 @@
 // アドレスの送受金履歴（ウォレットの「履歴」画面）。専用の API は無いので、counterblock・counterparty の次の呼び出しを組み合わせる:
 //   1. `get_chain_address_info`（`with_last_txn_hashes`）: 新しい順の txid
 //   2. `getrawtransaction_batch`（verbose）: 取引の中身（出力のアドレス・額、ブロックの時刻）と、入力の元の取引
-//   3. `get_sends`: MP（アセット）の送金。1 つの取引で複数送る（MPMA）ときは同じ txid の行が複数ある
+//   3. `get_sends`: MP（アセット）の送金。1 つの取引で複数送る（MPMA）ときは同じ txid の行が複数ある。`block_index` から `get_blocks` で時刻を引く
+//   4. `get_mempool`: 未承認の MP の取引
+// 注意（実 API で確認）: `getrawtransaction_batch` の verbose は `blocktime`・`confirmations` を返さず、`get_chain_txns_status` も
+// 承認済みの取引で `confirmations: 0` を返す。これらで「未承認」を判定してはいけない（全件が未承認に見えた不具合の原因）。
+// 未承認と分かるのは `get_mempool` にある MP の取引だけ。MONA だけの取引の時刻は、API が返さなければ分からない（null）。
 // 参照実装の拡張機能にはこの画面は無い。表示用の読み取りだけで、署名・検証には使わない（07 章の検証とは別）。
 //
 // 表示の方針:
@@ -22,8 +26,10 @@ export interface HistoryLeg {
 
 export interface HistoryItem {
   readonly txid: string;
-  /** ブロックの時刻（UNIX 秒）。未承認は null。 */
+  /** ブロックの時刻（UNIX 秒）。分からないときは null（未承認とは限らない。`pending` を見る）。 */
   readonly time: number | null;
+  /** 未承認と分かっている（`get_mempool` にある）か。 */
+  readonly pending: boolean;
   readonly direction: 'in' | 'out' | 'self';
   /** `mona`: MONA だけ。`asset`: MP の送金。`other`: それ以外の MP・DAM の取引（額は出さない）。 */
   readonly kind: 'mona' | 'asset' | 'other';
@@ -76,9 +82,7 @@ function parseTx(v: unknown): Tx | null {
 
 type Client = Pick<Counterblock, 'cb' | 'cp'>;
 
-/** 取引（verbose）をまとめて取る。取れなかったものは含めない。 */
-async function fetchTxs(client: Client, txids: readonly string[]): Promise<Map<string, Tx>> {
-  const out = new Map<string, Tx>();
+async function fetchBatches(client: Client, txids: readonly string[], out: Map<string, Tx>): Promise<void> {
   for (let i = 0; i < txids.length; i += BATCH) {
     const result = await client.cp('getrawtransaction_batch', { txhash_list: txids.slice(i, i + BATCH), verbose: true });
     if (!isObject(result)) continue;
@@ -86,6 +90,42 @@ async function fetchTxs(client: Client, txids: readonly string[]): Promise<Map<s
       const tx = parseTx(v);
       if (tx !== null) out.set(txid, tx);
     }
+  }
+}
+
+/**
+ * 取引（verbose）をまとめて取る。API は不安定で、存在する取引を「存在しない」と答える（応答から欠ける）ことがあるので、
+ * 取れなかったものだけ 1 回やり直す。それでも取れなければ含めない。
+ */
+async function fetchTxs(client: Client, txids: readonly string[]): Promise<Map<string, Tx>> {
+  const out = new Map<string, Tx>();
+  await fetchBatches(client, txids, out);
+  const missing = txids.filter((t) => !out.has(t));
+  if (missing.length > 0) await fetchBatches(client, missing, out);
+  return out;
+}
+
+/** 未承認の MP の取引の txid。取れなければ空（履歴の表示を止めない）。 */
+async function fetchPending(client: Client): Promise<Set<string>> {
+  try {
+    const list = await client.cp('get_mempool', {});
+    return new Set(asArray(list).flatMap((e) => (isObject(e) && typeof e['tx_hash'] === 'string' ? [e['tx_hash']] : [])));
+  } catch {
+    return new Set();
+  }
+}
+
+/** ブロックの時刻（UNIX 秒）。取れなければ入れない。 */
+async function fetchBlockTimes(client: Client, blocks: readonly number[]): Promise<Map<number, number>> {
+  const out = new Map<number, number>();
+  if (blocks.length === 0) return out;
+  try {
+    const list = await client.cp('get_blocks', { block_indexes: blocks });
+    for (const b of asArray(list)) {
+      if (isObject(b) && typeof b['block_index'] === 'number' && typeof b['block_time'] === 'number') out.set(b['block_index'], b['block_time']);
+    }
+  } catch {
+    // 時刻が無くても履歴は出す
   }
   return out;
 }
@@ -95,9 +135,10 @@ interface Send {
   readonly destination: string;
   readonly asset: string;
   readonly quantity: bigint;
+  readonly block: number | null;
 }
 
-/** 新しい順に、最大 `limit` 件の履歴。呼び出しは 4〜5 回（counterblock の速度制限があるので、増やさない）。 */
+/** 新しい順に、最大 `limit` 件の履歴。呼び出しは 5〜7 回（counterblock の速度制限があるので、増やさない）。 */
 export async function loadHistory(client: Client, address: string, limit = 20): Promise<HistoryItem[]> {
   const info = await client.cb('get_chain_address_info', { addresses: [address], with_uxtos: false, with_last_txn_hashes: limit });
   const last = isObject(asArray(info)[0]) ? (asArray(info)[0] as Json)['last_txns'] : [];
@@ -122,9 +163,13 @@ export async function loadHistory(client: Client, address: string, limit = 20): 
     const quantity = typeof r['quantity'] === 'number' && Number.isSafeInteger(r['quantity']) ? BigInt(r['quantity']) : null;
     if (quantity === null || typeof r['source'] !== 'string' || typeof r['destination'] !== 'string' || typeof r['asset'] !== 'string') continue;
     const list = sends.get(r['tx_hash']) ?? [];
-    list.push({ source: r['source'], destination: r['destination'], asset: r['asset'], quantity });
+    list.push({ source: r['source'], destination: r['destination'], asset: r['asset'], quantity, block: typeof r['block_index'] === 'number' ? r['block_index'] : null });
     sends.set(r['tx_hash'], list);
   }
+  const [pendingIds, blockTimes] = await Promise.all([
+    fetchPending(client),
+    fetchBlockTimes(client, [...new Set([...sends.values()].flat().flatMap((s) => (s.block === null ? [] : [s.block])))]),
+  ]);
   const divisible = new Map<string, boolean>();
   const assets = [...new Set([...sends.values()].flat().map((s) => s.asset))];
   if (assets.length > 0) {
@@ -135,8 +180,10 @@ export async function loadHistory(client: Client, address: string, limit = 20): 
   const items: HistoryItem[] = [];
   for (const txid of txids) {
     const tx = txs.get(txid) ?? null;
-    const time = tx?.time ?? null;
+    const pending = pendingIds.has(txid);
     const sent = sends.get(txid);
+    const block = sent?.find((s) => s.block !== null)?.block ?? null;
+    const time = pending ? null : (block !== null ? blockTimes.get(block) : undefined) ?? tx?.time ?? null;
     if (sent !== undefined) {
       const legs: HistoryLeg[] = [];
       let out = false;
@@ -151,7 +198,7 @@ export async function loadHistory(client: Client, address: string, limit = 20): 
           legs.push({ counterparty: s.source, asset: s.asset, amount });
         }
       }
-      items.push({ txid, time, direction: out && !inn && legs.every((l) => l.counterparty === address) ? 'self' : out ? 'out' : 'in', kind: 'asset', legs });
+      items.push({ txid, time, pending, direction: out && !inn && legs.every((l) => l.counterparty === address) ? 'self' : out ? 'out' : 'in', kind: 'asset', legs });
       continue;
     }
     if (tx === null) continue; // 中身が取れない取引は出さない
@@ -164,25 +211,25 @@ export async function loadHistory(client: Client, address: string, limit = 20): 
       for (const a of addrs) if (!senders.includes(a)) senders.push(a);
     }
     if (tx.hasData) {
-      items.push({ txid, time, direction: mine ? 'out' : 'in', kind: 'other', legs: [] });
+      items.push({ txid, time, pending, direction: mine ? 'out' : 'in', kind: 'other', legs: [] });
       continue;
     }
     const outs = tx.outputs.filter((o): o is Output => o !== undefined && o.sat > 0n && o.addresses.length > 0);
     if (mine) {
       const toOthers = outs.filter((o) => o.addresses[0] !== address);
       if (toOthers.length === 0) {
-        items.push({ txid, time, direction: 'self', kind: 'mona', legs: [{ counterparty: address, asset: 'MONA', amount: formatUnits(outs.reduce((n, o) => n + o.sat, 0n)) }] });
+        items.push({ txid, time, pending, direction: 'self', kind: 'mona', legs: [{ counterparty: address, asset: 'MONA', amount: formatUnits(outs.reduce((n, o) => n + o.sat, 0n)) }] });
       } else {
         const byAddress = new Map<string, bigint>();
         for (const o of toOthers) byAddress.set(o.addresses[0]!, (byAddress.get(o.addresses[0]!) ?? 0n) + o.sat);
-        items.push({ txid, time, direction: 'out', kind: 'mona', legs: [...byAddress].map(([counterparty, n]) => ({ counterparty, asset: 'MONA', amount: formatUnits(n) })) });
+        items.push({ txid, time, pending, direction: 'out', kind: 'mona', legs: [...byAddress].map(([counterparty, n]) => ({ counterparty, asset: 'MONA', amount: formatUnits(n) })) });
       }
     } else {
       const received = outs.filter((o) => o.addresses[0] === address).reduce((n, o) => n + o.sat, 0n);
       if (received === 0n) continue; // 自分に関係する出力が無い（インデックスの都合で混ざった）
-      items.push({ txid, time, direction: 'in', kind: 'mona', legs: [{ counterparty: senders[0] ?? '', asset: 'MONA', amount: formatUnits(received) }] });
+      items.push({ txid, time, pending, direction: 'in', kind: 'mona', legs: [{ counterparty: senders[0] ?? '', asset: 'MONA', amount: formatUnits(received) }] });
     }
   }
-  // 新しい順（未承認が先頭）。時刻が同じ（同じブロック）のものは、元の順を保つ。
-  return items.map((item, i) => ({ item, i })).sort((a, b) => (b.item.time ?? Infinity) - (a.item.time ?? Infinity) || a.i - b.i).map((x) => x.item);
+  // `get_chain_address_info` の順（新しい順）を保つ。未承認は先頭へ。（時刻が分からない取引があるので、時刻では並べ替えない）
+  return [...items.filter((i) => i.pending), ...items.filter((i) => !i.pending)];
 }
