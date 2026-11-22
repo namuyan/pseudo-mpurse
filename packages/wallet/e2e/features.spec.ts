@@ -1,0 +1,122 @@
+// 受け取り（導出パス・QR）、履歴、送金の QR 読み取り、設定の適用ボタン、転送の案内（08 章）。
+import { expect, test } from '@playwright/test';
+import { ADDRESS_1, acceptTerms, createWallet, newContext } from './helpers.ts';
+
+const id = (c: string): string => c.repeat(64);
+const [T_OUT, T_IN, T_MP, P_MINE, P_OTHER] = ['a', 'b', 'c', 'd', 'e'].map(id) as [string, string, string, string, string];
+const out = (n: number, value: number, address: string) => ({ n, value, scriptPubKey: { type: 'pubkeyhash', addresses: [address] } });
+const tx = (prev: string, vout: unknown[], blocktime?: number) => ({ vin: [{ txid: prev, vout: 0 }], vout, ...(blocktime === undefined ? {} : { blocktime }) });
+
+test('受け取る: アドレス、導出パス（灰色）、QR コード、コピーの順', async ({ browser }) => {
+  const { page } = await newContext(browser, 'app');
+  const address = await createWallet(page);
+  await page.getByRole('button', { name: '受け取る' }).click();
+  await expect(page.locator('main .addr')).toContainText(address.slice(0, 6));
+  await expect(page.getByText(/^導出パス: m\/(0|44)'\//u)).toBeVisible();
+  await expect(page.locator('svg.qr')).toBeVisible();
+  await expect(page.locator('svg.qr path')).toHaveAttribute('d', /^M/u);
+  await expect(page.getByRole('button', { name: 'クリップボードにコピーする' })).toBeVisible();
+});
+
+test('履歴: 送金・受取・MP の送金（複数）。相手のアドレス、数量、時刻、未承認', async ({ browser }) => {
+  const { page } = await newContext(browser, 'app', {
+    history: (me) => ({
+      txids: [T_MP, T_IN, T_OUT],
+      txs: {
+        [T_OUT]: tx(P_MINE, [out(0, 0.1, ADDRESS_1), out(1, 0.2, me)], 1795240176),
+        [T_IN]: tx(P_OTHER, [out(0, 0.5, me)], 1795250000),
+        [T_MP]: tx(P_MINE, [out(0, 0.00000546, ADDRESS_1), out(1, 0.1, me)]), // 未承認
+        [P_MINE]: tx(P_MINE, [out(0, 1, me)], 1),
+        [P_OTHER]: tx(P_OTHER, [out(0, 1, ADDRESS_1)], 1),
+      },
+      sends: [
+        { status: 'valid', tx_hash: T_MP, source: me, destination: ADDRESS_1, asset: 'XMP', quantity: 1_000_000 },
+        { status: 'valid', tx_hash: T_MP, source: me, destination: ADDRESS_1, asset: 'FOO', quantity: 3 },
+      ],
+    }),
+  });
+  await createWallet(page);
+  await page.getByRole('link', { name: '履歴' }).click();
+  const cards = page.locator('.card.history');
+  await expect(cards).toHaveCount(3);
+  // 新しい順: 未承認の MP 送金（2 行）、受取、送金
+  await expect(cards.nth(0)).toContainText('送金');
+  await expect(cards.nth(0)).toContainText('未承認');
+  await expect(cards.nth(0)).toContainText('−0.01 XMP');
+  await expect(cards.nth(0)).toContainText('−3 FOO');
+  await expect(cards.nth(1)).toContainText('受取');
+  await expect(cards.nth(1)).toContainText('+0.5 Mona');
+  await expect(cards.nth(2)).toContainText('−0.1 Mona');
+  await expect(cards.nth(2)).toContainText(ADDRESS_1.slice(0, 6));
+  await expect(cards.nth(2).locator('.dot')).toBeVisible(); // 相手の色の丸
+  await expect(cards.nth(2).getByRole('link', { name: 'ブロックチェーンエクスプローラ' })).toHaveAttribute('href', /^https:\/\/www\.blockexplorer\.com\/monacoin\/tx\//u);
+});
+
+test('履歴: 取引が無ければ、その旨を出す', async ({ browser }) => {
+  const { page } = await newContext(browser, 'app');
+  await createWallet(page);
+  await page.getByRole('link', { name: '履歴' }).click();
+  await expect(page.getByText('このアドレスの取引はまだありません')).toBeVisible();
+});
+
+test('送金: QR リーダーの起動ボタンがある。カメラが使えなければ案内が出る（Mona・アセットの両方）', async ({ browser }) => {
+  const { page } = await newContext(browser, 'app');
+  await createWallet(page);
+  await page.getByRole('link', { name: '送金' }).click();
+  for (const tab of ['Mona送金', 'アセット送信']) {
+    const button = page.getByRole('tab', { name: tab }).or(page.getByRole('button', { name: tab }));
+    await button.first().click();
+    await page.getByRole('button', { name: 'QR を読み取る' }).click();
+    await expect(page.getByText('カメラを使えません')).toBeVisible();
+    await page.getByRole('button', { name: 'キャンセル' }).click();
+    await expect(page.locator('.scanner')).toHaveCount(0);
+  }
+});
+
+test('残高: 「ブラウザへ転送」はここにある。設定にはない。設定の「適用する」は、変更があるときだけ押せる', async ({ browser }) => {
+  const { page } = await newContext(browser, 'app');
+  await createWallet(page);
+  await expect(page.getByRole('button', { name: 'メッセージへ署名' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'ブラウザへ転送' })).toBeVisible();
+  await page.getByRole('link', { name: '設定' }).click();
+  await expect(page.getByRole('button', { name: 'ブラウザへ転送' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '変更はありません' })).toBeDisabled();
+  await page.locator('select').last().selectOption('testnet');
+  await expect(page.getByRole('button', { name: '適用する' })).toBeEnabled();
+  await page.locator('select').last().selectOption('mainnet');
+  await expect(page.getByRole('button', { name: '変更はありません' })).toBeDisabled();
+});
+
+test('転送（ブラウザ）: 最初の手順が出る。応答の貼り付けは、クリップボードが空・要求のままなら誘導する', async ({ browser }) => {
+  const web = await newContext(browser, 'browser');
+  await web.page.goto('/');
+  await acceptTerms(web.page);
+  await web.page.getByRole('button', { name: 'アプリから取り込む' }).click();
+  await expect(web.page.getByText('手順: ①')).toBeVisible();
+  await web.page.getByRole('button', { name: '要求を作る' }).click();
+  // クリップボードが空
+  await web.page.evaluate(() => navigator.clipboard.writeText(''));
+  await web.page.getByRole('button', { name: '応答を貼り付け' }).click();
+  await expect(web.page.getByText('クリップボードが空です')).toBeVisible();
+  // 「要求をコピー」の直後（クリップボードが要求のまま）
+  await web.page.getByRole('button', { name: '要求をコピー' }).click();
+  await web.page.getByRole('button', { name: '応答を貼り付け' }).click();
+  await expect(web.page.getByText('まだアプリでの操作が終わっていないようです')).toBeVisible();
+});
+
+test('転送（ブラウザ）: 要求を作ってから 1 時間以上たって戻ったら、「期限切れ」ではなく最初の手順を示す', async ({ browser }) => {
+  const web = await newContext(browser, 'browser');
+  await web.page.goto('/');
+  await acceptTerms(web.page);
+  await web.page.getByRole('button', { name: 'アプリから取り込む' }).click();
+  await web.page.getByRole('button', { name: '要求を作る' }).click();
+  // ページが破棄されて戻った状態（鍵はメモリだけ）。10 分前 → 期限切れの案内
+  await web.page.evaluate(() => localStorage.setItem('pseudo-mpurse/transfer-requested-at', String(Date.now() - 10 * 60_000)));
+  await web.page.reload(); // 転送の画面（hash）のまま開き直す
+  await expect(web.page.getByText('要求の有効期限が切れました')).toBeVisible();
+  // 2 時間前 → 最初の手順
+  await web.page.evaluate(() => localStorage.setItem('pseudo-mpurse/transfer-requested-at', String(Date.now() - 2 * 3600_000)));
+  await web.page.reload(); // 転送の画面（hash）のまま開き直す
+  await expect(web.page.getByText('要求の有効期限が切れました')).toHaveCount(0);
+  await expect(web.page.getByText('手順: ①')).toBeVisible();
+});

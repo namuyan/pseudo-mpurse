@@ -26,8 +26,7 @@ test('転送の往復: アプリ → ブラウザ（別のストレージ）。�
   await web.page.getByRole('button', { name: '要求をコピー' }).click();
   const request = await clipboard(web.page);
 
-  // アプリ: 設定 → 転送。アカウントを選び、パスワードを入力して、要求を貼り付ける
-  await app.page.getByRole('link', { name: '設定' }).click();
+  // アプリ: 残高の画面の「ブラウザへ転送」。アカウントを選び、パスワードを入力して、要求を貼り付ける
   await app.page.getByRole('button', { name: 'ブラウザへ転送' }).click();
   await app.page.locator('input[type=password]').fill(PASSWORD);
   await setClipboard(app.page, request);
@@ -61,7 +60,6 @@ test('転送: 確認コードを間違えると、バンドルは作られず、
   await web.page.getByRole('button', { name: '要求をコピー' }).click();
   const request = await clipboard(web.page);
 
-  await app.page.getByRole('link', { name: '設定' }).click();
   await app.page.getByRole('button', { name: 'ブラウザへ転送' }).click();
   await app.page.locator('input[type=password]').fill(PASSWORD);
   await setClipboard(app.page, request);

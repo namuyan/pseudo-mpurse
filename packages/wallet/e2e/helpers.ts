@@ -33,10 +33,13 @@ interface MockOptions {
   readonly calls?: string[];
   /** ブロードキャストされた tx。 */
   readonly broadcast?: string[];
+  /** 履歴（最初に問い合わせたアドレスについて、txid の一覧・取引の中身・MP の送金を返す）。 */
+  readonly history?: (me: string) => { txids: string[]; txs: Record<string, unknown>; sends: unknown[] };
 }
 
 /** counterblock の API を、固定の応答でモックする（CORS のプリフライトにも答える）。 */
 export async function mockApi(context: BrowserContext, opts: MockOptions = {}): Promise<void> {
+  let historyAddress = '';
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, OPTIONS' };
   await context.route(API, async (route) => {
     const req = route.request();
@@ -49,8 +52,9 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
         result = (body.params.addresses as string[]).map((addr) => ({
           addr,
           info: { balanceSat: 123_456_789, unconfirmedBalanceSat: 0 },
-          last_txns: opts.used?.has(addr) ? ['aa'] : [],
+          last_txns: opts.history ? opts.history(addr).txids : opts.used?.has(addr) ? ['aa'] : [],
         }));
+        if (opts.history) historyAddress = (body.params.addresses as string[])[0]!;
         break;
       case 'get_normalized_balances':
         result = [
@@ -62,7 +66,12 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
         result = (body.params.assetsList as string[]).map((asset) => ({ asset, divisible: asset !== 'FOO', description: '' }));
         break;
       case 'proxy_to_counterpartyd':
-        if (body.params.method === 'create_send') {
+        if (body.params.method === 'getrawtransaction_batch' && opts.history) {
+          const h = opts.history(historyAddress);
+          result = Object.fromEntries((body.params.params.txhash_list as string[]).filter((id) => id in h.txs).map((id) => [id, h.txs[id]]));
+        } else if (body.params.method === 'get_sends' && opts.history) {
+          result = opts.history(historyAddress).sends;
+        } else if (body.params.method === 'create_send') {
           const p = body.params.params as { source: string; destination: string; quantity: number };
           const src = decodeAddress(p.source)!;
           const dst = decodeAddress(p.destination)!;
