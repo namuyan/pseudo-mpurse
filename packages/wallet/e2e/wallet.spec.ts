@@ -54,6 +54,13 @@ test('ブラウザ文脈: 生成の入口が無い。復元でアカウントを
   await page.getByRole('link', { name: '送金' }).click();
   await page.getByLabel('送信先アドレス').fill(ADDRESS_1);
   await page.getByLabel('送信量').fill('0.5');
+  await expect(page.getByRole('button', { name: '送信', exact: true })).toBeDisabled(); // 「送信内容の確認」が出るまで押せない
+  await page.getByRole('button', { name: '内容を確認する' }).click();
+  await expect(page.getByText('トランザクション手数料: 0.00022600 MONA')).toBeVisible();
+  await expect(page.getByRole('button', { name: '送信', exact: true })).toBeEnabled();
+  await page.getByLabel('送信量').fill('0.6'); // 内容を変えると見積もりが消え、また押せなくなる
+  await expect(page.getByRole('button', { name: '送信', exact: true })).toBeDisabled();
+  await page.getByLabel('送信量').fill('0.5');
   await page.getByRole('button', { name: '内容を確認する' }).click();
   await expect(page.getByText('トランザクション手数料: 0.00022600 MONA')).toBeVisible();
   await expect(page.getByText('送信後このアドレスに 0.73434189 MONA が残ります。')).toBeVisible(); // 1.23456789 - 0.5 - 0.000226

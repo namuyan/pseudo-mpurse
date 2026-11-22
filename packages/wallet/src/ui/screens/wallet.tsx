@@ -292,16 +292,15 @@ export function Send(props: { request?: SendRequest } = {}) {
       {fee === null ? (
         <button disabled={action.busy} onClick={review}>{action.busy ? t('common.loading') : t('send.review')}</button>
       ) : (
-        <>
-          <div class="notice">
-            <strong>{t('send.confirm')}</strong>
-            <p>{t('send.estimate', { value: satToMona(BigInt(fee)) })}</p>
-            {remaining !== null && <p>{t('send.remaining', { value: remaining })}</p>}
-          </div>
-          {locked && <UnlockPrompt onUnlocked={() => { setLocked(false); send(); }} />}
-          {!locked && <button disabled={action.busy} onClick={send}>{t('send.send')}</button>}
-        </>
+        <div class="notice">
+          <strong>{t('send.confirm')}</strong>
+          <p>{t('send.estimate', { value: satToMona(BigInt(fee)) })}</p>
+          {remaining !== null && <p>{t('send.remaining', { value: remaining })}</p>}
+        </div>
       )}
+      {locked && fee !== null && <UnlockPrompt onUnlocked={() => { setLocked(false); send(); }} />}
+      {/* 「送信内容の確認」（見積もり）が出るまでは押せない。内容を変えると見積もりが消えるので、また押せなくなる。 */}
+      {!locked && <button disabled={fee === null || action.busy} onClick={send}>{t('send.send')}</button>}
       {request && <button class="secondary" disabled={action.busy} onClick={request.cancel}>{t('common.cancel')}</button>}
     </Screen>
   );
