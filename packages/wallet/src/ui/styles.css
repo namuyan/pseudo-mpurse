@@ -100,4 +100,5 @@ pre.message { white-space: pre-wrap; word-break: break-word; max-height: 40vh; o
 .history .dir { font-weight: 700; } .history .dir.in { color: var(--success); } .history .dir.out { color: var(--danger); } .history .dir.self { color: var(--muted); }
 .history-leg { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: .1rem .75rem; padding: .25rem 0; }
 .history-leg .addr { word-break: break-all; } .history-leg .amount { margin-left: auto; font-weight: 700; } .history-leg .amount.in { color: var(--success); }
-.history-link { margin-top: .25rem; font-size: .85rem; }
+.history-link { margin-top: .25rem; font-size: .85rem; overflow-wrap: anywhere; }
+.history-leg .addr { font-size: min(.8rem, calc((100vw - 5.5rem) / 22)); } /* 履歴は小さめの文字（アドレスが折り返さないように） */

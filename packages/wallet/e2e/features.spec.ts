@@ -1,6 +1,6 @@
 // 受け取り（導出パス・QR）、履歴、送金の QR 読み取り、設定の適用ボタン、転送の案内（08 章）。
 import { expect, test } from '@playwright/test';
-import { ADDRESS_1, acceptTerms, createWallet, newContext } from './helpers.ts';
+import { ADDRESS_1, BROWSER_PASSWORD, acceptTerms, createWallet, newContext, pickWord, wallet } from './helpers.ts';
 
 const id = (c: string): string => c.repeat(64);
 const [T_OUT, T_IN, T_MP, P_MINE, P_OTHER] = ['a', 'b', 'c', 'd', 'e'].map(id) as [string, string, string, string, string];
@@ -29,6 +29,7 @@ test('履歴: 送金・受取・MP の送金（複数）。相手のアドレス
         [P_MINE]: tx(P_MINE, [out(0, 1, me)], 1),
         [P_OTHER]: tx(P_OTHER, [out(0, 1, ADDRESS_1)], 1),
       },
+      mempool: [T_MP], // 実 API は、承認済みの取引でも blocktime を返さない。未承認と分かるのは mempool にあるものだけ
       sends: [
         { status: 'valid', tx_hash: T_MP, source: me, destination: ADDRESS_1, asset: 'XMP', quantity: 1_000_000 },
         { status: 'valid', tx_hash: T_MP, source: me, destination: ADDRESS_1, asset: 'FOO', quantity: 3 },
@@ -49,7 +50,53 @@ test('履歴: 送金・受取・MP の送金（複数）。相手のアドレス
   await expect(cards.nth(2)).toContainText('−0.1 Mona');
   await expect(cards.nth(2)).toContainText(ADDRESS_1.slice(0, 6));
   await expect(cards.nth(2).locator('.dot')).toBeVisible(); // 相手の色の丸
-  await expect(cards.nth(2).getByRole('link', { name: 'ブロックチェーンエクスプローラ' })).toHaveAttribute('href', /^https:\/\/www\.blockexplorer\.com\/monacoin\/tx\//u);
+  // エクスプローラーは 2 件（MP 用・MONA 用）
+  await expect(cards.nth(2).getByRole('link', { name: 'mpchain.info' })).toHaveAttribute('href', /^https:\/\/mpchain\.info\/tx\//u);
+  await expect(cards.nth(2).getByRole('link', { name: 'blockbook.electrum-mona.org' })).toHaveAttribute('href', /^https:\/\/blockbook\.electrum-mona\.org\/tx\//u);
+});
+
+test('履歴: 保存する。開き直しても取得しない。「更新する」を押したときだけ取得する。承認済みを「未承認」と表示しない', async ({ browser }) => {
+  const calls: string[] = [];
+  const { page } = await newContext(browser, 'app', {
+    calls,
+    history: (me) => ({
+      txids: [T_IN],
+      txs: { [T_IN]: tx(P_OTHER, [out(0, 0.5, me)]), [P_OTHER]: tx(P_OTHER, [out(0, 1, ADDRESS_1)], 1) }, // blocktime なし（実 API と同じ）
+      sends: [],
+    }),
+  });
+  await createWallet(page);
+  const fetched = () => calls.filter((c) => c === 'cp:getrawtransaction_batch').length;
+  await page.getByRole('link', { name: '履歴' }).click();
+  await expect(page.locator('.card.history')).toHaveCount(1);
+  await expect(page.locator('.card.history')).not.toContainText('未承認');
+  await expect(page.locator('.card.history')).toContainText('日時不明');
+  const first = fetched();
+  expect(first).toBeGreaterThan(0);
+  await page.getByRole('link', { name: '残高' }).click();
+  await page.getByRole('link', { name: '履歴' }).click();
+  await expect(page.locator('.card.history')).toHaveCount(1);
+  expect(fetched()).toBe(first); // 保存したものを出す
+  await page.getByRole('button', { name: '更新する' }).click();
+  await expect.poll(fetched).toBeGreaterThan(first);
+});
+
+test('履歴（ブラウザ）: 取得せず、アプリへ案内する', async ({ browser }) => {
+  const calls: string[] = [];
+  const { page } = await newContext(browser, 'browser', { calls, used: new Set([ADDRESS_1]) });
+  await page.goto('/');
+  await acceptTerms(page);
+  await page.getByRole('button', { name: 'シードまたは秘密鍵で復元する' }).click();
+  await page.locator('select').first().selectOption('Electrum1');
+  for (const w of wallet.mnemonic.split(' ')) await pickWord(page, w);
+  await page.locator('input[type=password]').nth(0).fill(BROWSER_PASSWORD);
+  await page.locator('input[type=password]').nth(1).fill(BROWSER_PASSWORD);
+  await page.getByRole('button', { name: '復元する' }).click();
+  await expect(page.locator('.addr-block .addr')).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('link', { name: '履歴' }).click();
+  await expect(page.getByText('履歴はアプリでのみ取得できます')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'アプリを開く' })).toBeVisible();
+  expect(calls.filter((c) => c === 'cp:getrawtransaction_batch')).toHaveLength(0);
 });
 
 test('履歴: 取引が無ければ、その旨を出す', async ({ browser }) => {

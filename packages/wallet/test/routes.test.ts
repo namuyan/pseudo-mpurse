@@ -103,3 +103,13 @@ test('txExplorerUrl: MONA だけの取引は軽いエクスプローラー、ア
   assert.equal(txExplorerUrl(test, 'https://testnet.mpchain.info/', false, tx), `https://testnet.mpchain.info/tx/${tx}`);
   assert.equal(txExplorerUrl(main, 'https://mpchain.info', true, 'javascript:alert(1)'), null);
 });
+
+test('txLinks: MP 用と MONA 用の 2 件（ホスト名がラベル）。txid の形でなければ空', async () => {
+  const { txLinks } = await import('../src/routes.ts');
+  const txid = 'a'.repeat(64);
+  assert.deepEqual(txLinks('https://blockbook.electrum-mona.org/tx/{txid}', 'https://mpchain.info', txid), [
+    { label: 'mpchain.info', url: `https://mpchain.info/tx/${txid}` },
+    { label: 'blockbook.electrum-mona.org', url: `https://blockbook.electrum-mona.org/tx/${txid}` },
+  ]);
+  assert.deepEqual(txLinks('https://b.example/tx/{txid}', 'https://mpchain.info', 'zz'), []);
+});

@@ -4,7 +4,7 @@ import type { SendAssetParams } from '@pseudo-mpurse/protocol';
 import type { AccountInfo } from '../../accounts.ts';
 import { describeError, type ErrorText } from '../../errors.ts';
 import type { MessageKey } from '../../i18n.ts';
-import { explorerUrl, txExplorerUrl } from '../../routes.ts';
+import { explorerUrl, txLinks } from '../../routes.ts';
 import {
   amountText, assetList, DEFAULT_FEE_RATE, escapeInvisible, monaToSat, parsePayment, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
 } from '../../ui-logic.ts';
@@ -193,13 +193,18 @@ export function Send(props: { request?: SendRequest } = {}) {
   };
 
   if (txHash && !request) {
-    const link = txExplorerUrl(monaTxUrl, explorer, kind === 'mona', txHash);
+    const links = txLinks(monaTxUrl, explorer, txHash);
     return (
       <Screen title={t('send.title')}>
         <p class="notice">{t('send.sent')}</p>
         <p class="muted">{t('send.txid')}</p>
         <p class="mono">{txHash}</p>
-        {link && <ExternalLink href={link}>{t('home.explorer')}</ExternalLink>}
+        {links.length > 0 && (
+          <p class="history-link">
+            {t('home.explorer')}:{' '}
+            {links.map((l, i) => <span key={l.url}>{i > 0 && ' / '}<ExternalLink href={l.url}>{l.label}</ExternalLink></span>)}
+          </p>
+        )}
         <button onClick={() => go('home')}>{t('common.ok')}</button>
       </Screen>
     );

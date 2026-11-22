@@ -131,6 +131,12 @@ export function explorerUrl(base: string, kind: 'tx' | 'address', value: string)
   return `${base.replace(/\/+$/u, '')}/${kind}/${value}`;
 }
 
+/** 取引のエクスプローラーのリンク（MP を表示できるもの・MONA のもの。取引の種類によらず両方出す）。txid の形でなければ空。 */
+export function txLinks(monaTemplate: string, assetBase: string, txid: string): { label: string; url: string }[] {
+  const urls = [explorerUrl(assetBase, 'tx', txid), TXID.test(txid) ? monaTemplate.replace('{txid}', txid) : null];
+  return urls.flatMap((url) => (url === null ? [] : [{ label: new URL(url).hostname, url }]));
+}
+
 /** MONA だけの取引は、軽いエクスプローラー（`{txid}` のテンプレート）へ。アセットを含む取引（MP）は、MP を表示できるエクスプローラーへ。 */
 export function txExplorerUrl(monaTemplate: string, assetBase: string, monaOnly: boolean, txid: string): string | null {
   if (!TXID.test(txid)) return null;
