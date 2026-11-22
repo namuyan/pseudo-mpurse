@@ -103,3 +103,4 @@ pre.message { white-space: pre-wrap; word-break: break-word; max-height: 40vh; o
 .history-link { margin-top: .25rem; font-size: .85rem; overflow-wrap: anywhere; }
 .history-leg .addr { font-size: min(.8rem, calc((100vw - 5.5rem) / 22)); } /* 履歴は小さめの文字（アドレスが折り返さないように） */
 .icon { vertical-align: -.2em; } .icon-button { padding: .55rem .7rem; line-height: 0; }
+.transfer-steps p { margin: .35rem 0; } .transfer-steps .step-warn { color: var(--danger); font-size: .8rem; margin: .1rem 0 .5rem 1.4em; } .transfer-steps .step-warn .icon { margin-right: .25em; }

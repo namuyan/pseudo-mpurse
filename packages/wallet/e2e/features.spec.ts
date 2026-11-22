@@ -139,7 +139,7 @@ test('転送（ブラウザ）: 最初の手順が出る。応答の貼り付け
   await web.page.goto('/');
   await acceptTerms(web.page);
   await web.page.getByRole('button', { name: 'アプリから取り込む' }).click();
-  await expect(web.page.getByText('手順: ①')).toBeVisible();
+  await expect(web.page.getByText('①「要求を作る」を押す')).toBeVisible();
   await web.page.getByRole('button', { name: '要求を作る' }).click();
   // クリップボードが空
   await web.page.evaluate(() => navigator.clipboard.writeText(''));
@@ -165,5 +165,5 @@ test('転送（ブラウザ）: 要求を作ってから 1 時間以上たって
   await web.page.evaluate(() => localStorage.setItem('pseudo-mpurse/transfer-requested-at', String(Date.now() - 2 * 3600_000)));
   await web.page.reload(); // 転送の画面（hash）のまま開き直す
   await expect(web.page.getByText('要求の有効期限が切れました')).toHaveCount(0);
-  await expect(web.page.getByText('手順: ①')).toBeVisible();
+  await expect(web.page.getByText('①「要求を作る」を押す')).toBeVisible();
 });

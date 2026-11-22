@@ -7,6 +7,7 @@ import type { TransferBundle } from '@pseudo-mpurse/core';
 import { describeError } from '../../errors.ts';
 import { AppTransfer, BrowserTransfer, type PendingRequest } from '../../transfer-session.ts';
 import { useApp } from '../app.ts';
+import { PatchExclamationIcon } from '../icons.tsx';
 import { Addr, CopyButton, ErrorLine, Field, NewPassword, Screen, SlideInput, passwordOk, readClipboard, useAction } from '../components.tsx';
 import { cleanPasted } from '../../ui-logic.ts';
 import { localKeyValue } from '../../settings.ts';
@@ -100,10 +101,20 @@ function BrowserSide() {
 
   return (
     <Screen title={t('transfer.title')} back={() => go(hasVault ? 'settings' : 'gate')}>
+      <p>{t('transfer.heading')}</p>
       {unsupported && <p class="warn">{t('transfer.unsupported')}</p>}
       {pending === null ? (
         <>
-          {expired ? <p class="warn">{t('transfer.expired')}</p> : <p class="notice">{t('transfer.intro')}</p>}
+          {expired ? <p class="warn">{t('transfer.expired')}</p> : (
+            <div class="transfer-steps">
+              <p>{t('transfer.step1')}</p>
+              <p>{t('transfer.step2')}</p>
+              <p>{t('transfer.step3')}</p>
+              <p>{t('transfer.step4')}</p>
+              <p class="step-warn"><PatchExclamationIcon />{t('transfer.step4warn')}</p>
+              <p>{t('transfer.step5')}</p>
+            </div>
+          )}
           <ErrorLine error={action.error} />
           <button disabled={action.busy} onClick={begin}>{expired ? t('transfer.again') : t('transfer.create')}</button>
         </>
