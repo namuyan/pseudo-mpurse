@@ -17,6 +17,7 @@ export type Route =
   | 'home'
   | 'send'
   | 'receive'
+  | 'history'
   | 'sign'
   | 'accounts'
   | 'export'
@@ -26,7 +27,7 @@ export type Route =
 
 export const ROUTES: readonly Route[] = [
   'connect', 'request', 'wait', 'install', 'terms', 'gate', 'create', 'restore', 'unlock', 'home',
-  'send', 'receive', 'sign', 'accounts', 'export', 'transfer', 'settings', 'info',
+  'send', 'receive', 'history', 'sign', 'accounts', 'export', 'transfer', 'settings', 'info',
 ];
 
 /** `#/send` → `send`。知らない値は null。 */

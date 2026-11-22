@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assetList, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, wordCandidates, wordMatches, amountText, escapeInvisible, parsePayment } from '../src/ui-logic.ts';
+import { assetList, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, wordCandidates, wordMatches, amountText, escapeInvisible, historyTime, parsePayment, trimAmount } from '../src/ui-logic.ts';
 
 test('控えの確認の位置: 重ならず昇順。乱数に依らず条件を満たす', () => {
   for (let i = 0; i < 200; i++) {
@@ -163,4 +163,13 @@ test('送金先の QR: アドレスだけ・BIP21。amount は任意で、不正
   assert.equal(parsePayment(TEST, 'mainnet'), null);
   assert.equal(parsePayment('', 'mainnet'), null);
   assert.equal(parsePayment('monacoin:', 'mainnet'), null);
+});
+
+test('履歴の表示: 数量の末尾の 0 を落とす。未承認の時刻は空', () => {
+  assert.equal(trimAmount('0.10000000'), '0.1');
+  assert.equal(trimAmount('5.00000000'), '5');
+  assert.equal(trimAmount('7'), '7');
+  assert.equal(trimAmount('10'), '10');
+  assert.equal(historyTime(null, 'ja'), '');
+  assert.match(historyTime(1795240176, 'en'), /2026/u);
 });

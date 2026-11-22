@@ -72,7 +72,7 @@ input.word-input { width: 13ch; max-width: 100%; }
 .code { font: 700 2rem ui-monospace, Menlo, Consolas, monospace; text-align: center; letter-spacing: .1em; padding: 1rem; background: var(--bg-alt); border-radius: 8px; user-select: all; }
 .choices { display: grid; gap: .5rem; } .choices button { font: 700 1.4rem ui-monospace, Menlo, monospace; }
 .nav { position: sticky; bottom: 0; display: flex; padding-bottom: env(safe-area-inset-bottom); background: var(--bg-alt); border-top: 1px solid var(--border); }
-.nav a { flex: 1; padding: 1rem .25rem; text-align: center; font-size: 1.25rem; color: var(--muted); text-decoration: none; }
+.nav a { flex: 1; padding: 1rem .1rem; text-align: center; font-size: 1.05rem; color: var(--muted); text-decoration: none; }
 .nav a.on { color: var(--primary); font-weight: 700; }
 .mona-balance { margin: .75rem 0 0; text-align: right; font-size: 1.6rem; font-weight: 700; }
 .balance { display: flex; justify-content: space-between; padding: .5rem 0; border-bottom: 1px solid var(--border); }
@@ -94,3 +94,10 @@ pre.message { white-space: pre-wrap; word-break: break-word; max-height: 40vh; o
 .scanner video { width: 100%; max-height: 60vh; object-fit: cover; border-radius: 8px; background: #222; }
 .scanner .scanner-note { text-align: center; } .scanner button.secondary { color: #fff; border-color: #fff; }
 .with-button { display: flex; gap: .5rem; align-items: center; } .with-button input { flex: 1; min-width: 0; } .with-button button { flex: none; width: auto; margin: 0; padding: .6rem .75rem; white-space: nowrap; }
+
+/* 履歴 */
+.history-head { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; margin-bottom: .25rem; }
+.history .dir { font-weight: 700; } .history .dir.in { color: var(--success); } .history .dir.out { color: var(--danger); } .history .dir.self { color: var(--muted); }
+.history-leg { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: .1rem .75rem; padding: .25rem 0; }
+.history-leg .addr { word-break: break-all; } .history-leg .amount { margin-left: auto; font-weight: 700; } .history-leg .amount.in { color: var(--success); }
+.history-link { margin-top: .25rem; font-size: .85rem; }

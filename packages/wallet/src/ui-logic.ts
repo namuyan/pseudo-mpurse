@@ -241,3 +241,15 @@ export function parsePayment(text: string, network: NetworkName): Payment | null
   return d !== null && d.n > 0n ? { address, amount: amount! } : { address };
 }
 
+// ---- 履歴の表示
+
+/** 履歴の時刻（UNIX 秒）の表示。ブラウザの地域の形式。未承認（null）は空。 */
+export function historyTime(time: number | null, lang: string): string {
+  if (time === null) return '';
+  return new Date(time * 1000).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/** 数量の表示から、末尾の 0 を落とす（`0.10000000` → `0.1`、`5.00000000` → `5`、`7` はそのまま）。 */
+export function trimAmount(amount: string): string {
+  return amount.includes('.') ? amount.replace(/\.?0+$/u, '') : amount;
+}

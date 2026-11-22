@@ -20,11 +20,13 @@ import { Info, Settings as SettingsScreen } from './screens/settings.tsx';
 import { Create, Restore, Unlock } from './screens/setup.tsx';
 import { Transfer } from './screens/transfer.tsx';
 import { Request, Wait } from './screens/request.tsx';
+import { History } from './screens/history.tsx';
 import { Home, Receive, Send, Sign } from './screens/wallet.tsx';
 
-const NAV: { route: Route; label: 'nav.balance' | 'nav.send' | 'nav.list' | 'nav.settings' }[] = [
+const NAV: { route: Route; label: 'nav.balance' | 'nav.send' | 'nav.history' | 'nav.list' | 'nav.settings' }[] = [
   { route: 'home', label: 'nav.balance' },
   { route: 'send', label: 'nav.send' },
+  { route: 'history', label: 'nav.history' },
   { route: 'accounts', label: 'nav.list' },
   { route: 'settings', label: 'nav.settings' },
 ];
@@ -197,6 +199,7 @@ function renderRoute(route: Route) {
     case 'home': return <Home />;
     case 'send': return <Send />;
     case 'receive': return <Receive />;
+    case 'history': return <History />;
     case 'sign': return <Sign />;
     case 'accounts': return <Accounts />;
     case 'export': return <Export />;
