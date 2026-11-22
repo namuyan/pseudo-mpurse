@@ -16,7 +16,9 @@
   "dependencies": {
     "@pseudo-mpurse/core": "0.0.0",
     "@pseudo-mpurse/protocol": "0.0.0",
-    "preact": "^10.26.0"
+    "jsqr": "1.4.0",
+    "preact": "^10.26.0",
+    "qrcode-generator": "2.0.4"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",

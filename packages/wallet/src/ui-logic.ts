@@ -209,3 +209,35 @@ export function amountText(n: number): string {
 export function escapeInvisible(text: string): string {
   return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => (c === '\n' ? c : `\\u{${c.codePointAt(0)!.toString(16).toUpperCase()}}`));
 }
+
+// ---- 送金先の QR（BIP21）
+
+export interface Payment {
+  readonly address: string;
+  /** MONA の数量（表示単位）。無い・不正なときは省く。 */
+  readonly amount?: string;
+}
+
+const AMOUNT = /^(?:\d+(?:\.\d{1,8})?|\.\d{1,8})$/u;
+
+/**
+ * 読み取った QR の文字列を、送金先（と数量）にする。使えなければ null。
+ * 受け付ける形: `M…`（アドレスだけ）と、BIP21 の `monacoin:<アドレス>?amount=<MONA>`（`amount` などの属性は任意。大文字小文字は区別しない）。
+ * アドレスは選択中のネットワークのものだけ。`req-` で始まる属性は、知らないので拒否する（BIP21）。
+ * `amount` が不正なら、アドレスだけを使う（利用者は送信の前に確認する）。
+ */
+export function parsePayment(text: string, network: NetworkName): Payment | null {
+  const t = text.trim();
+  if (t === '' || t.length > 500) return null;
+  const m = /^monacoin:([^?#]*)(?:\?([^#]*))?$/iu.exec(t);
+  const address = m ? (m[1] ?? '') : t;
+  const decoded = decodeAddress(address);
+  if (!decoded || decoded.network !== network) return null;
+  if (!m || m[2] === undefined) return { address };
+  const params = new URLSearchParams(m[2]);
+  for (const key of params.keys()) if (key.toLowerCase().startsWith('req-')) return null;
+  const amount = params.get('amount');
+  const d = amount !== null && AMOUNT.test(amount) ? toDecimal(amount) : null;
+  return d !== null && d.n > 0n ? { address, amount: amount! } : { address };
+}
+

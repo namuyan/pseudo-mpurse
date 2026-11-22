@@ -3,6 +3,7 @@ import { useState } from 'preact/hooks';
 import { differsFromBip32, mnemonicWords, seedBytes, type SeedSpec } from '@pseudo-mpurse/core';
 import { Addr, CopyButton, DiffersNotice, ErrorLine, Field, Screen, useAction } from '../components.tsx';
 import { useApp } from '../app.ts';
+import { QrCode } from '../qr.tsx';
 
 type Dialog =
   | { kind: 'add' }
@@ -130,9 +131,16 @@ export function Export() {
               {seedDiffers(shown.spec) && <DiffersNotice />}
               <ol class="words">{mnemonicWords(shown.spec).map((w, i) => <li key={i}>{w}</li>)}</ol>
               <p class="muted">{t('seed.path')}: <span class="mono">{shown.spec.basePath}</span></p>
+              <QrCode text={mnemonicWords(shown.spec).join(' ')} label={t('export.qrLabel')} />
             </>
           )}
-          {shown.kind === 'wif' && <p class="mono">{shown.value}</p>}
+          {shown.kind === 'wif' && (
+            <>
+              <p class="mono">{shown.value}</p>
+              <p class="muted">{t('seed.path')}: <span class="mono">{selected.path ?? t('receive.noPath')}</span></p>
+              <QrCode text={shown.value} label={t('export.qrLabel')} />
+            </>
+          )}
           {shown.kind === 'file' && (
             <>
               <p class="muted">{t('export.fileNote')}</p>

@@ -26,6 +26,8 @@ export interface AccountInfo {
   readonly index: number;
   /** シードから導出したアカウントか（削除できない）。 */
   readonly derived: boolean;
+  /** 導出パス（`m/44'/22'/0'/0/3`。秘密ではない）。秘密鍵（WIF）から取り込んだアカウントは null。 */
+  readonly path: string | null;
 }
 
 export const MAX_NAME_LENGTH = 40;
@@ -64,7 +66,7 @@ export function accountEntries(plain: VaultPlain, network: NetworkName): { info:
     try {
       for (let i = 0; i < n; i++) {
         const key = accountKey(seed, hd.basePath, i);
-        out.push({ info: { address: addressOf(key, network), name: plain.meta.accounts[i]!.name, source: 'hd', index: i, derived: true }, key });
+        out.push({ info: { address: addressOf(key, network), name: plain.meta.accounts[i]!.name, source: 'hd', index: i, derived: true, path: `${hd.basePath}${i}` }, key });
       }
     } finally {
       seed.fill(0);
@@ -73,7 +75,7 @@ export function accountEntries(plain: VaultPlain, network: NetworkName): { info:
   plain.privatekeys.forEach((text, j) => {
     const key = privateKeyFromWif(text, network);
     const m = plain.meta.accounts[n + j]!;
-    out.push({ info: { address: addressOf(key, network), name: m.name, source: m.source, index: m.index, derived: false }, key });
+    out.push({ info: { address: addressOf(key, network), name: m.name, source: m.source, index: m.index, derived: false, path: null }, key });
   });
   return out;
 }

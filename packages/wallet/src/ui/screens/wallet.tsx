@@ -6,10 +6,11 @@ import { describeError, type ErrorText } from '../../errors.ts';
 import type { MessageKey } from '../../i18n.ts';
 import { explorerUrl, txExplorerUrl } from '../../routes.ts';
 import {
-  amountText, assetList, DEFAULT_FEE_RATE, escapeInvisible, monaToSat, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
+  amountText, assetList, DEFAULT_FEE_RATE, escapeInvisible, monaToSat, parsePayment, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
 } from '../../ui-logic.ts';
 import { useApp } from '../app.ts';
 import { Addr, AddrRow, CopyButton, ErrorLine, ExternalLink, Field, PersistLine, Screen, Spinner, useAction } from '../components.tsx';
+import { QrCode, QrScanner } from '../qr.tsx';
 
 interface Balances {
   mona: string;
@@ -104,6 +105,8 @@ export function Receive() {
     <Screen title={t('receive.title')} back={() => go('home')}>
       <p class="muted">{selected.name}</p>
       <p><Addr address={selected.address} /></p>
+      <p class="muted mono">{selected.path !== null ? `${t('receive.path')}: ${selected.path}` : t('receive.noPath')}</p>
+      <QrCode text={selected.address} label={t('receive.qrLabel')} />
       <CopyButton text={selected.address} />
     </Screen>
   );
@@ -158,6 +161,8 @@ export function Send(props: { request?: SendRequest } = {}) {
   const [fee, setFee] = useState<number | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
   const [locked, setLocked] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState(false);
   const [kind, setKind] = useState<'mona' | 'asset'>(preset && preset.asset !== '' && preset.asset !== 'MONA' ? 'asset' : 'mona');
   const [formError, setFormError] = useState<MessageKey | null>(null);
   const { data } = useBalances(selected?.address);
@@ -221,6 +226,19 @@ export function Send(props: { request?: SendRequest } = {}) {
 
   return (
     <Screen title={t('send.title')} {...(request ? {} : { back: () => go('home') })}>
+      {scanning && (
+        <QrScanner
+          onClose={() => setScanning(false)}
+          onResult={(text) => {
+            setScanning(false);
+            const payment = parsePayment(text, network);
+            if (payment === null) return setScanError(true);
+            // 数量（BIP21 の amount）は MONA の数量なので、MONA 送金だけに使う。サイトが数量を指定しているときは変えない
+            setForm({ ...form, to: payment.address, ...(kind === 'mona' && !lockAmount && payment.amount !== undefined ? { amount: payment.amount } : {}) });
+            setFee(null);
+          }}
+        />
+      )}
       <AddrRow address={selected.address} attr={selected.name} />
       {request && (lockTo || lockAsset || lockAmount || lockMemo) && <p class="muted">{t('request.locked')}</p>}
       {!lockAsset && (
@@ -230,7 +248,12 @@ export function Send(props: { request?: SendRequest } = {}) {
         </div>
       )}
       <Field label={t('send.destination')}>
-        <input class="mono" autocomplete="off" spellcheck={false} readOnly={lockTo} value={form.to} onInput={(e) => set('to', e.currentTarget.value)} />
+        <div class="with-button">
+          <input class="mono" autocomplete="off" spellcheck={false} readOnly={lockTo} value={form.to} onInput={(e) => set('to', e.currentTarget.value)} />
+          {/* 宛先を QR で読み取る（アドレスは長いので、欄の外の右端に置く）。サイトが宛先を指定したときは出さない */}
+          {!lockTo && <button class="secondary" type="button" onClick={() => { setScanError(false); setScanning(true); }}>{t('qr.scan')}</button>}
+        </div>
+        {scanError && <p class="warn" role="alert">{t('qr.invalid')}</p>}
       </Field>
       {kind === 'asset' && (
         <Field label={t('send.asset')}>

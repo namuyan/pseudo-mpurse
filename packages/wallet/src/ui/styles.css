@@ -87,3 +87,10 @@ dl { display: grid; grid-template-columns: auto 1fr; gap: .25rem .75rem; font-si
 /* サイトからの要求: 要求元のオリジンを常に見せる（スクロールしても消えない） */
 .origin-bar { position: sticky; top: 2.6rem; z-index: 5; padding: 0.4rem 0.8rem; background: #fff3e0; border-bottom: 2px solid #e65100; color: #7a2e00; font-size: 0.85rem; word-break: break-all; }
 pre.message { white-space: pre-wrap; word-break: break-word; max-height: 40vh; overflow: auto; padding: 0.6rem; border: 1px solid #999; border-radius: 6px; }
+
+/* QR コード（表示）と読み取り */
+.qr { display: block; width: min(100%, 18rem); margin: 1rem auto; border: 1px solid var(--border); border-radius: 8px; }
+.scanner { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; justify-content: center; gap: .5rem; padding: 1rem; background: #000; color: #fff; }
+.scanner video { width: 100%; max-height: 60vh; object-fit: cover; border-radius: 8px; background: #222; }
+.scanner .scanner-note { text-align: center; } .scanner button.secondary { color: #fff; border-color: #fff; }
+.with-button { display: flex; gap: .5rem; align-items: center; } .with-button input { flex: 1; min-width: 0; } .with-button button { flex: none; width: auto; margin: 0; padding: .6rem .75rem; white-space: nowrap; }

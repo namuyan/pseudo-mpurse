@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assetList, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, wordCandidates, wordMatches, amountText, escapeInvisible } from '../src/ui-logic.ts';
+import { assetList, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, wordCandidates, wordMatches, amountText, escapeInvisible, parsePayment } from '../src/ui-logic.ts';
 
 test('控えの確認の位置: 重ならず昇順。乱数に依らず条件を満たす', () => {
   for (let i = 0; i < 200; i++) {
@@ -141,4 +141,26 @@ test('takeWords: 空白で区切った語を順に取り出す。途中の語は
   assert.deepEqual(takeWords(WORDS, 'abandon able zoo ', 2), { words: ['abandon', 'able'], rest: 'zoo' }); // 上限
   assert.deepEqual(takeWords(WORDS, ' abandon ', 5), { words: ['abandon'], rest: '' }); // 先頭の空白
   assert.deepEqual(takeWords(WORDS, 'abo', 5), { words: [], rest: 'abo' });
+});
+
+const MAIN = 'MKdqxpWJ1ZbtBhwjV7f61BrHFACtSfe4Jn';
+const TEST = 'mqyF9nXhYpsWHftB7V3nN8s36FkkNthw9'; // 形だけ（testnet のバージョンバイトではないので null になる）
+
+test('送金先の QR: アドレスだけ・BIP21。amount は任意で、不正なら捨てる。別のネットワーク・req- は拒否', () => {
+  assert.deepEqual(parsePayment(MAIN, 'mainnet'), { address: MAIN });
+  assert.deepEqual(parsePayment(` ${MAIN}\n`, 'mainnet'), { address: MAIN });
+  assert.deepEqual(parsePayment(`monacoin:${MAIN}`, 'mainnet'), { address: MAIN });
+  assert.deepEqual(parsePayment(`MONACOIN:${MAIN}?amount=1.5`, 'mainnet'), { address: MAIN, amount: '1.5' });
+  assert.deepEqual(parsePayment(`monacoin:${MAIN}?label=x&amount=0.00000001&message=y`, 'mainnet'), { address: MAIN, amount: '0.00000001' });
+  assert.deepEqual(parsePayment(`monacoin:${MAIN}?label=x`, 'mainnet'), { address: MAIN });
+  // 不正な amount（桁・符号・指数・0）は、アドレスだけを使う
+  for (const a of ['1.123456789', '-1', '1e3', '0', '', 'abc']) assert.deepEqual(parsePayment(`monacoin:${MAIN}?amount=${a}`, 'mainnet'), { address: MAIN }, a);
+  // 拒否: ネットワーク違い・知らない必須の属性・アドレスの誤り・別のスキーム・空
+  assert.equal(parsePayment(MAIN, 'testnet'), null);
+  assert.equal(parsePayment(`monacoin:${MAIN}?req-x=1`, 'mainnet'), null);
+  assert.equal(parsePayment(`monacoin:${MAIN}x?amount=1`, 'mainnet'), null);
+  assert.equal(parsePayment(`bitcoin:${MAIN}`, 'mainnet'), null);
+  assert.equal(parsePayment(TEST, 'mainnet'), null);
+  assert.equal(parsePayment('', 'mainnet'), null);
+  assert.equal(parsePayment('monacoin:', 'mainnet'), null);
 });
