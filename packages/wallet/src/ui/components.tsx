@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { describeError, type ErrorText } from '../errors.ts';
 import { errorMessage } from '../i18n.ts';
 import { addressColor } from '@pseudo-mpurse/core';
-import { cleanPasted, MAX_PASTE_LENGTH, passwordState, splitAddress, takeWords, wordCandidates } from '../ui-logic.ts';
+import { cleanPasted, formatBytes, MAX_PASTE_LENGTH, passwordState, splitAddress, takeWords, wordCandidates } from '../ui-logic.ts';
 import { useApp } from './app.ts';
 import type { MessageKey } from '../i18n.ts';
 
@@ -204,7 +204,7 @@ export function useStorage() {
       const p = navigator.storage?.persisted ? await navigator.storage.persisted() : null;
       setPersisted(p === null ? 'n/a' : p ? 'true' : 'false');
       const e = await navigator.storage?.estimate?.();
-      setUsage(e?.usage !== undefined ? `${e.usage} / ${e.quota ?? '?'} bytes` : 'n/a');
+      setUsage(e?.usage !== undefined ? `${formatBytes(e.usage)}${e.quota !== undefined ? ` / ${formatBytes(e.quota)}` : ''}` : 'n/a');
     })();
   }, []);
   return { persisted, usage };

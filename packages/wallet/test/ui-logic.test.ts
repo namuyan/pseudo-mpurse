@@ -173,3 +173,14 @@ test('履歴の表示: 数量の末尾の 0 を落とす。未承認の時刻は
   assert.equal(historyTime(null, 'ja'), '');
   assert.match(historyTime(1795240176, 'en'), /2026/u);
 });
+
+test('formatBytes: 小数点第 3 桁まで、k・M・G（1024 進。k は小文字）', async () => {
+  const { formatBytes } = await import('../src/ui-logic.ts');
+  assert.equal(formatBytes(0), '0.000 k');
+  assert.equal(formatBytes(512), '0.500 k');
+  assert.equal(formatBytes(1024), '1.000 k');
+  assert.equal(formatBytes(12345), '12.056 k');
+  assert.equal(formatBytes(1024 ** 2 * 1.5), '1.500 M');
+  assert.equal(formatBytes(1024 ** 3 * 2.25), '2.250 G');
+  assert.equal(formatBytes(Number.NaN), '0.000 k');
+});

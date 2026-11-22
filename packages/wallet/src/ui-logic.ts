@@ -249,6 +249,13 @@ export function historyTime(time: number | null, lang: string): string {
   return new Date(time * 1000).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
+/** バイト数を、小数点第 3 桁までの k（キロ）・M（メガ）・G（ギガ）で表す（1024 進。例: `12.345 k`、`1.500 M`）。 */
+export function formatBytes(bytes: number): string {
+  const n = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+  const [value, unit] = n >= 1024 ** 3 ? [n / 1024 ** 3, 'G'] : n >= 1024 ** 2 ? [n / 1024 ** 2, 'M'] : [n / 1024, 'k'];
+  return `${value.toFixed(3)} ${unit}`;
+}
+
 /** 数量の表示から、末尾の 0 を落とす（`0.10000000` → `0.1`、`5.00000000` → `5`、`7` はそのまま）。 */
 export function trimAmount(amount: string): string {
   return amount.includes('.') ? amount.replace(/\.?0+$/u, '') : amount;
