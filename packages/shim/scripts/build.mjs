@@ -1,11 +1,11 @@
 // pseudo-mpurse.js を単一の IIFE としてビルドする。
 //
 // 使い方:
-//   PSEUDO_MPURSE_WALLET_ORIGIN=https://wallet.example npm run build -w @pseudo-mpurse/shim
+//   PSEUDO_MPURSE_WALLET_ORIGIN=https://monakeys.org npm run build -w @pseudo-mpurse/shim
 //
 // 環境変数が無い場合は、開発用に http://localhost:5173 を埋め込む（警告を出す）。
 // Windows のシェルでは環境変数の指定が面倒なので、同じ値を引数でも渡せる:
-//   npm run build -w @pseudo-mpurse/shim -- --origin=https://wallet.example --network=testnet --api=https://…
+//   npm run build -w @pseudo-mpurse/shim -- --origin=https://monakeys.org --network=testnet --api=https://…
 //   PSEUDO_MPURSE_NETWORK  mainnet（既定）| testnet。読み取り系（counterBlock など）の API の既定を決める
 //   PSEUDO_MPURSE_API_URL  counterblock の URL（省略すると、ネットワークごとの公開サーバー）
 
