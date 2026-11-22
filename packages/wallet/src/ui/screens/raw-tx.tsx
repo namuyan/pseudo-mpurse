@@ -8,7 +8,7 @@ import { describeError, type ErrorText } from '../../errors.ts';
 import { escapeInvisible } from '../../ui-logic.ts';
 import type { MessageKey } from '../../i18n.ts';
 import { useApp } from '../app.ts';
-import { Addr, ErrorLine, Screen, Spinner, useAction } from '../components.tsx';
+import { AddrRow, ErrorLine, Screen, Spinner, useAction } from '../components.tsx';
 import { UnlockPrompt } from './wallet.tsx';
 
 export interface RawRequest {
@@ -147,7 +147,7 @@ export function RawTx(props: { request: RawRequest }) {
   const { flow } = verdict;
   return (
     <Screen title={title}>
-      <p class="muted">{request.account.name} · <Addr address={request.account.address} /></p>
+      <AddrRow address={request.account.address} attr={request.account.name} />
       <p class="notice">{t(request.send ? 'raw.noteSend' : 'raw.noteSign')}</p>
       {verdict.mp && <p><strong>{t('raw.kindMp')}</strong> {mpText(t, verdict.mp)}</p>}
       {verdict.dam && <p><strong>{t('raw.kindDam')}</strong> {damText(t, verdict.dam)}</p>}
@@ -157,7 +157,7 @@ export function RawTx(props: { request: RawRequest }) {
           <h2>{t('raw.assetTo')}</h2>
           <ul>
             {verdict.recipients.map((r, i) => (
-              <li key={i}><Addr address={r.address} /> {recipientText(t, r)}</li>
+              <li key={i}><AddrRow address={r.address} attr={recipientText(t, r)} /></li>
             ))}
           </ul>
         </>
@@ -167,7 +167,7 @@ export function RawTx(props: { request: RawRequest }) {
           <h2>{t('raw.toOthers')}</h2>
           <ul>
             {flow.toOthers.map((r, i) => (
-              <li key={i}><Addr address={r.address} /> {formatSat(r.value)} MONA</li>
+              <li key={i}><AddrRow address={r.address} attr={`${formatSat(r.value)} MONA`} /></li>
             ))}
           </ul>
         </>

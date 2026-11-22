@@ -65,6 +65,16 @@ export function Addr(props: { address: string }) {
   );
 }
 
+/** アドレスと、その属性（名前・数量など）。属性はアドレスとは別の行に出す（同じ行だとアドレスが途中で折り返して読みにくい）。 */
+export function AddrRow(props: { address: string; attr?: ComponentChildren }) {
+  return (
+    <div class="addr-row">
+      <Addr address={props.address} />
+      {props.attr !== undefined && props.attr !== '' && <span class="attr">{props.attr}</span>}
+    </div>
+  );
+}
+
 /** クリップボードへコピーする。コピーできたら「コピーしました」を出す。 */
 export function CopyButton(props: { text: string; label?: MessageKey; secondary?: boolean }) {
   const { t } = useApp();

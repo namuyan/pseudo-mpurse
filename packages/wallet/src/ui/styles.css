@@ -51,7 +51,10 @@ button.link { width: auto; margin: 0; padding: 0; color: var(--primary); backgro
 button:disabled { opacity: .5; cursor: default; }
 .row { display: flex; gap: .5rem; } .row > * { flex: 1; }
 .mono { font-family: ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
+.addr { display: block; overflow-wrap: anywhere; font-size: min(1rem, calc((100vw - 3.5rem) / 22)); } /* 34 文字が 1 行に収まる大きさ（収まらない端末では折り返す） */
 .addr strong { color: var(--primary); }
+.addr-row { margin: .3rem 0; } .addr-row .attr { display: block; margin-left: 1.3em; color: var(--muted); font-size: .85rem; }
+ul:has(.addr-row) { padding-left: 1rem; }
 .dot { display: inline-block; width: .8em; height: .8em; border-radius: 50%; margin-right: .35em; vertical-align: baseline; border: 1px solid var(--border); }
 .check { display: flex; gap: .5rem; align-items: center; margin: .4rem 0; font-size: .9rem; }
 .check input { width: auto; margin: 0; }

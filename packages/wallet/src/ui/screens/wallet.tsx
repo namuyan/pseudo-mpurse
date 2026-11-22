@@ -9,7 +9,7 @@ import {
   amountText, assetList, DEFAULT_FEE_RATE, escapeInvisible, monaToSat, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
 } from '../../ui-logic.ts';
 import { useApp } from '../app.ts';
-import { Addr, CopyButton, ErrorLine, ExternalLink, Field, PersistLine, Screen, Spinner, useAction } from '../components.tsx';
+import { Addr, AddrRow, CopyButton, ErrorLine, ExternalLink, Field, PersistLine, Screen, Spinner, useAction } from '../components.tsx';
 
 interface Balances {
   mona: string;
@@ -103,7 +103,7 @@ export function Receive() {
   return (
     <Screen title={t('receive.title')} back={() => go('home')}>
       <p class="muted">{selected.name}</p>
-      <p class="mono addr"><Addr address={selected.address} /></p>
+      <p><Addr address={selected.address} /></p>
       <CopyButton text={selected.address} />
     </Screen>
   );
@@ -221,7 +221,7 @@ export function Send(props: { request?: SendRequest } = {}) {
 
   return (
     <Screen title={t('send.title')} {...(request ? {} : { back: () => go('home') })}>
-      <p class="muted">{selected.name} · <Addr address={selected.address} /></p>
+      <AddrRow address={selected.address} attr={selected.name} />
       {request && (lockTo || lockAsset || lockAmount || lockMemo) && <p class="muted">{t('request.locked')}</p>}
       {!lockAsset && (
         <div class="tabs">
@@ -336,7 +336,7 @@ export function Sign(props: { request?: SignRequest } = {}) {
     });
   return (
     <Screen title={t('sign.title')} {...(request ? {} : { back: () => go('home') })}>
-      <p class="muted">{selected.name} · <Addr address={selected.address} /></p>
+      <AddrRow address={selected.address} attr={selected.name} />
       {request ? (
         <>
           <p class="notice">{t('request.signNote')}</p>
