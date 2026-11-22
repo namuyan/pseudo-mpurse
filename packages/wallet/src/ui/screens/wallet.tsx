@@ -10,6 +10,7 @@ import {
 } from '../../ui-logic.ts';
 import { useApp } from '../app.ts';
 import { Addr, AddrRow, CopyButton, ErrorLine, ExternalLink, Field, PersistLine, Screen, Spinner, useAction } from '../components.tsx';
+import { QrCodeIcon } from '../icons.tsx';
 import { QrCode, QrScanner } from '../qr.tsx';
 
 interface Balances {
@@ -231,6 +232,13 @@ export function Send(props: { request?: SendRequest } = {}) {
   const error: ErrorText | null = formError ? { key: formError } : action.error;
   const remaining = fee !== null && kind === 'mona' ? remainingMona(data?.mona, fee, form.amount.trim()) : fee !== null ? remainingMona(data?.mona, fee, 0) : null;
 
+  // 宛先を QR で読み取る。アドレス欄が短くならないよう、送信量（アセット送信はアセット）の欄の横に置く。サイトが宛先を指定したときは出さない。
+  const scanButton = lockTo ? null : (
+    <button class="secondary icon-button" type="button" aria-label={t('qr.scan')} title={t('qr.scan')} onClick={() => { setScanError(false); setScanning(true); }}>
+      <QrCodeIcon />
+    </button>
+  );
+
   return (
     <Screen title={t('send.title')} {...(request ? {} : { back: () => go('home') })}>
       {scanning && (
@@ -255,28 +263,30 @@ export function Send(props: { request?: SendRequest } = {}) {
         </div>
       )}
       <Field label={t('send.destination')}>
-        <div class="with-button">
-          <input class="mono" autocomplete="off" spellcheck={false} readOnly={lockTo} value={form.to} onInput={(e) => set('to', e.currentTarget.value)} />
-          {/* 宛先を QR で読み取る（アドレスは長いので、欄の外の右端に置く）。サイトが宛先を指定したときは出さない */}
-          {!lockTo && <button class="secondary" type="button" onClick={() => { setScanError(false); setScanning(true); }}>{t('qr.scan')}</button>}
-        </div>
+        <input class="mono" autocomplete="off" spellcheck={false} readOnly={lockTo} value={form.to} onInput={(e) => set('to', e.currentTarget.value)} />
         {scanError && <p class="warn" role="alert">{t('qr.invalid')}</p>}
       </Field>
       {kind === 'asset' && (
         <Field label={t('send.asset')}>
-          {lockAsset ? (
-            <input class="mono" readOnly value={asset} />
-          ) : assets.length === 0 ? (
-            <p class="muted">{data ? t('send.noAssets') : t('common.loading')}</p>
-          ) : (
-            <select value={asset} onChange={(e) => set('asset', e.currentTarget.value)}>
-              {assets.map((a) => <option key={a.asset} value={a.asset}>{a.asset}</option>)}
-            </select>
-          )}
+          <div class="with-button">
+            {lockAsset ? (
+              <input class="mono" readOnly value={asset} />
+            ) : assets.length === 0 ? (
+              <p class="muted">{data ? t('send.noAssets') : t('common.loading')}</p>
+            ) : (
+              <select value={asset} onChange={(e) => set('asset', e.currentTarget.value)}>
+                {assets.map((a) => <option key={a.asset} value={a.asset}>{a.asset}</option>)}
+              </select>
+            )}
+            {scanButton}
+          </div>
         </Field>
       )}
       <Field label={t('send.amount')}>
-        <input class="mono" inputMode="decimal" readOnly={lockAmount} value={form.amount} onInput={(e) => set('amount', e.currentTarget.value)} />
+        <div class="with-button">
+          <input class="mono" inputMode="decimal" readOnly={lockAmount} value={form.amount} onInput={(e) => set('amount', e.currentTarget.value)} />
+          {kind === 'mona' && scanButton}
+        </div>
       </Field>
       {kind === 'asset' && asset !== '' && (
         <p class="muted">{t('send.available')}: <span class="mono">{assets.find((a) => a.asset === asset)?.quantity ?? ''}</span></p>

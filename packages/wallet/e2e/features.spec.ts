@@ -113,7 +113,7 @@ test('送金: QR リーダーの起動ボタンがある。カメラが使えな
   for (const tab of ['Mona送金', 'アセット送信']) {
     const button = page.getByRole('tab', { name: tab }).or(page.getByRole('button', { name: tab }));
     await button.first().click();
-    await page.getByRole('button', { name: 'QR を読み取る' }).click();
+    await page.getByRole('button', { name: 'QR を読み取る' }).click(); // アイコンのみのボタン（aria-label）。Mona 送金は送信量、アセット送信はアセットの横
     await expect(page.getByText('カメラを使えません')).toBeVisible();
     await page.getByRole('button', { name: 'キャンセル' }).click();
     await expect(page.locator('.scanner')).toHaveCount(0);
