@@ -4,7 +4,7 @@ import { Counterblock } from '@pseudo-mpurse/core';
 import { ApprovedOrigins } from '../approved-origins.ts';
 import { RequestBroker } from '../request-broker.ts';
 import type { AccountInfo } from '../accounts.ts';
-import { API_URL, EXPLORER, NETWORK, VERSION } from '../config.ts';
+import { API_URL, EXPLORER, MONA_EXPLORER, NETWORK, VERSION } from '../config.ts';
 import { readEnvironment } from '../context.ts';
 import { gateStateOf } from '../gate.ts';
 import { translator, type Lang } from '../i18n.ts';
@@ -125,6 +125,7 @@ export function App() {
     ...services,
     network: NETWORK,
     explorer: EXPLORER,
+    monaExplorer: MONA_EXPLORER,
     version: VERSION,
     env,
     gate,

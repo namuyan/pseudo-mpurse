@@ -26,4 +26,7 @@ export const API_URL: string = settings.apiUrl(NETWORK) ?? defaultApiUrl(NETWORK
 /** エクスプローラー（外部リンクの許可リスト。testnet は無し）。 */
 export const EXPLORER: string | null = NETWORK === 'mainnet' ? 'https://mpchain.info' : null;
 
+/** MONA だけの取引のエクスプローラー（mpchain.info は遅いので、MONA だけの取引はこちら）。 */
+export const MONA_EXPLORER: string | null = NETWORK === 'mainnet' ? 'https://www.blockexplorer.com/monacoin' : null;
+
 export const VERSION: string = (env['VITE_VERSION'] as string | undefined) ?? '0.0.0-dev';

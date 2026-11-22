@@ -129,3 +129,12 @@ export function explorerUrl(base: string, kind: 'tx' | 'address', value: string)
   if (kind === 'tx' ? !TXID.test(value) : !ADDRESS.test(value)) return null;
   return `${base.replace(/\/+$/u, '')}/${kind}/${value}`;
 }
+
+/** MONA だけの取引は、軽い blockexplorer.com へ。アセットを含む取引（MP）は、MP を表示できるエクスプローラーへ。 */
+export function txExplorerUrl(monaBase: string | null, assetBase: string | null, monaOnly: boolean, txid: string): string | null {
+  if (monaOnly) {
+    if (monaBase === null || !TXID.test(txid)) return null;
+    return `${monaBase.replace(/\/+$/u, '')}/tx/${txid}#overview`;
+  }
+  return assetBase === null ? null : explorerUrl(assetBase, 'tx', txid);
+}

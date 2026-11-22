@@ -4,7 +4,7 @@ import type { SendAssetParams } from '@pseudo-mpurse/protocol';
 import type { AccountInfo } from '../../accounts.ts';
 import { describeError, type ErrorText } from '../../errors.ts';
 import type { MessageKey } from '../../i18n.ts';
-import { explorerUrl } from '../../routes.ts';
+import { explorerUrl, txExplorerUrl } from '../../routes.ts';
 import {
   amountText, assetList, DEFAULT_FEE_RATE, escapeInvisible, monaToSat, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
 } from '../../ui-logic.ts';
@@ -138,7 +138,7 @@ export interface SendRequest {
 }
 
 export function Send(props: { request?: SendRequest } = {}) {
-  const { t, service, selected: appSelected, network, explorer, go } = useApp();
+  const { t, service, selected: appSelected, network, explorer, monaExplorer, go } = useApp();
   const request = props.request;
   const selected = request?.account ?? appSelected;
   const preset = request?.preset;
@@ -186,7 +186,7 @@ export function Send(props: { request?: SendRequest } = {}) {
   };
 
   if (txHash && !request) {
-    const link = explorer ? explorerUrl(explorer, 'tx', txHash) : null;
+    const link = txExplorerUrl(monaExplorer, explorer, kind === 'mona', txHash);
     return (
       <Screen title={t('send.title')}>
         <p class="notice">{t('send.sent')}</p>

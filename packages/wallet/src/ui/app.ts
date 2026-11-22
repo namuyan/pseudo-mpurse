@@ -26,6 +26,7 @@ export interface App {
   readonly network: NetworkName;
   /** エクスプローラーの基点（testnet は無し）。 */
   readonly explorer: string | null;
+  readonly monaExplorer: string | null;
   readonly version: string;
   readonly env: Environment;
   readonly gate: GateState;

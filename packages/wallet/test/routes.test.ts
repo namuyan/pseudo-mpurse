@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canEnter, explorerUrl, hashOf, parseHash, resolveRoute, startRoute, type Boot } from '../src/routes.ts';
+import { canEnter, explorerUrl, txExplorerUrl, hashOf, parseHash, resolveRoute, startRoute, type Boot } from '../src/routes.ts';
 
 const boot = (over: Partial<Boot> = {}): Boot => ({
   entry: 'app',
@@ -91,4 +91,15 @@ test('opener の無い /connect/（直接開いた）は案内だけ。request�
   assert.equal(canEnter('request', boot()), false); // アプリ・通常のブラウザには出ない
   assert.equal(canEnter('wait', boot({ vault: 'none' })), false);
   assert.equal(resolveRoute('request', boot()), 'home');
+});
+
+test('txExplorerUrl: MONA だけの取引は blockexplorer.com、アセットを含む取引は MP のエクスプローラー', () => {
+  const tx = '9b9ca6c8ba5a1ea7058f35fa0efee50429c5bd1f644f4a587591f971831b4875';
+  const mona = 'https://www.blockexplorer.com/monacoin';
+  assert.equal(txExplorerUrl(mona, 'https://mpchain.info', true, tx), `${mona}/tx/${tx}#overview`);
+  assert.equal(txExplorerUrl(`${mona}/`, 'https://mpchain.info', true, tx), `${mona}/tx/${tx}#overview`);
+  assert.equal(txExplorerUrl(mona, 'https://mpchain.info', false, tx), `https://mpchain.info/tx/${tx}`);
+  assert.equal(txExplorerUrl(null, null, true, tx), null); // testnet は無し
+  assert.equal(txExplorerUrl(mona, null, false, tx), null);
+  assert.equal(txExplorerUrl(mona, null, true, 'javascript:alert(1)'), null);
 });
