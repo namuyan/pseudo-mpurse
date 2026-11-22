@@ -59,6 +59,8 @@ export { SIGHASH_ALL, sighashAll, signP2pkhInputs } from './tx-sign.ts';
 export type { SignResult } from './tx-sign.ts';
 export { buildSend, checkSendOutputs, MAX_DATA_OUTPUT_SAT, sendAsset } from './send.ts';
 export type { BuiltSend, MemoType, SendParams } from './send.ts';
+export { formatUnits, loadHistory } from './history.ts';
+export type { HistoryItem, HistoryLeg } from './history.ts';
 export { countUsedAccounts, GAP_LIMIT, MAX_SCAN } from './discover.ts';
 export {
   BIP39_WORDLISTS,
