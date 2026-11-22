@@ -8,8 +8,10 @@ import { describeError } from '../../errors.ts';
 import { AppTransfer, BrowserTransfer, type PendingRequest } from '../../transfer-session.ts';
 import { useApp } from '../app.ts';
 import { Addr, CopyButton, ErrorLine, Field, NewPassword, Screen, SlideInput, passwordOk, readClipboard, useAction } from '../components.tsx';
+import { cleanPasted } from '../../ui-logic.ts';
+import { localKeyValue } from '../../settings.ts';
 
-const browserTransfer = new BrowserTransfer();
+const browserTransfer = new BrowserTransfer(Date.now, localKeyValue());
 
 function BrowserSide() {
   const { t, service, network, go, refresh } = useApp();
@@ -19,7 +21,9 @@ function BrowserSide() {
   const [hasVault, setHasVault] = useState(false);
   const [pw, setPw] = useState<[string, string]>(['', '']);
   const [existingPw, setExistingPw] = useState('');
-  const [expired, setExpired] = useState(false);
+  // 期限切れの案内は、要求を作ってから 1 時間以内だけ。長く空けて戻ったときは、最初の手順を示す。
+  const [expired, setExpired] = useState(() => browserTransfer.pending() === null && browserTransfer.recentRequest());
+  const [notice, setNotice] = useState<'clipboardEmpty' | 'notYetResponse' | null>(null);
   const [unsupported, setUnsupported] = useState(false);
   const action = useAction();
 
@@ -31,7 +35,7 @@ function BrowserSide() {
     const id = setInterval(() => {
       const p = browserTransfer.pending();
       setPending(p);
-      if (p === null) setExpired(true);
+      if (p === null) setExpired(browserTransfer.recentRequest());
     }, 5000);
     return () => clearInterval(id);
   }, []);
@@ -41,11 +45,21 @@ function BrowserSide() {
       try {
         setPending(await browserTransfer.begin());
         setExpired(false);
+        setNotice(null);
         setUnsupported(false);
       } catch {
         setUnsupported(true); // X25519 に対応しない端末
       }
     });
+
+  // 「要求をコピー」の直後に押されることが多い。クリップボードが空か、要求のままなら、アプリでの操作へ誘導する。
+  const pasteResponse = async () => {
+    const text = await readClipboard();
+    if (!text) return setNotice('clipboardEmpty');
+    if (pending !== null && text === cleanPasted(pending.text)) return setNotice('notYetResponse');
+    setNotice(null);
+    readResponse(text);
+  };
 
   const readResponse = (text: string) =>
     void action.run(async () => {
@@ -89,7 +103,7 @@ function BrowserSide() {
       {unsupported && <p class="warn">{t('transfer.unsupported')}</p>}
       {pending === null ? (
         <>
-          {expired && <p class="warn">{t('transfer.expired')}</p>}
+          {expired ? <p class="warn">{t('transfer.expired')}</p> : <p class="notice">{t('transfer.intro')}</p>}
           <ErrorLine error={action.error} />
           <button disabled={action.busy} onClick={begin}>{expired ? t('transfer.again') : t('transfer.create')}</button>
         </>
@@ -102,7 +116,8 @@ function BrowserSide() {
           <p class="warn">{t('transfer.codeWarn')}</p>
           <p>{t('transfer.browserStep3')}</p>
           <ErrorLine error={action.error} />
-          <button disabled={action.busy} onClick={async () => { const text = await readClipboard(); if (text) readResponse(text); }}>{t('transfer.pasteResponse')}</button>
+          {notice !== null && <p class="warn" role="alert">{t(`transfer.${notice}` as const)}</p>}
+          <button disabled={action.busy} onClick={() => void pasteResponse()}>{t('transfer.pasteResponse')}</button>
           <SlideInput value={response} onChange={(v) => { setResponse(v); if (v.length > 100) readResponse(v); }} />
           <button class="secondary" onClick={begin}>{t('transfer.again')}</button>
         </>
@@ -120,6 +135,7 @@ function AppSide() {
   const [bundleText, setBundleText] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [empty, setEmpty] = useState(false);
   const action = useAction();
 
   const open = (text: string) =>
@@ -190,7 +206,17 @@ function AppSide() {
       </Field>
       <p>{t('transfer.appStep2')}</p>
       <ErrorLine error={action.error} />
-      <button disabled={action.busy || chosen.length === 0 || pw === ''} onClick={async () => { const text = await readClipboard(); if (text) open(text); }}>{t('transfer.pasteRequest')}</button>
+      {empty && <p class="warn" role="alert">{t('transfer.clipboardEmpty')}</p>}
+      <button
+        disabled={action.busy || chosen.length === 0 || pw === ''}
+        onClick={async () => {
+          const text = await readClipboard();
+          setEmpty(!text); // 空のとき（または貼り付けを許可されなかったとき）は、何も起きないように見えるので知らせる
+          if (text) open(text);
+        }}
+      >
+        {t('transfer.pasteRequest')}
+      </button>
       <SlideInput value={request} onChange={(v) => { setRequest(v); if (v.length > 40 && chosen.length > 0 && pw !== '') open(v); }} />
     </Screen>
   );

@@ -94,6 +94,8 @@ export function Home() {
       )}
       <button class="secondary" disabled={loading} onClick={reload}>{loading && data ? t('home.refreshing') : t('home.refresh')}</button>
       <button class="secondary" onClick={() => go('sign')}>{t('home.sign')}</button>
+      {/* ブラウザへの転送・アプリからの取り込みは、特殊で重要な操作なので、ここに置く（アプリ → ブラウザの順で使う） */}
+      <button class="secondary" onClick={() => go('transfer')}>{gate.context === 'app' ? t('transfer.appTitle') : t('transfer.title')}</button>
     </Screen>
   );
 }

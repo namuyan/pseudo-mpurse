@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { address, wif, type TransferAccount } from '@pseudo-mpurse/core';
-import { AppTransfer, BrowserTransfer, REQUEST_KEY_MAX_AGE_MS, type BundleInput } from '../src/transfer-session.ts';
+import { AppTransfer, BrowserTransfer, RECENT_REQUEST_MS, REQUEST_KEY_MAX_AGE_MS, type BundleInput } from '../src/transfer-session.ts';
+import { MemoryKeyValue } from '../src/settings.ts';
 
 function bundleInput(): BundleInput {
   const key = Uint8Array.from(randomBytes(32));
@@ -110,4 +111,35 @@ test('ブラウザ: begin し直すと、前の鍵は使えない', async () => 
   const text = await app.choose(app.choices.indexOf(first.code), bundleInput);
   await browser.begin();
   await assert.rejects(browser.import(text, 'mainnet'), /transfer: decryption failed/);
+});
+
+test('要求を作った時刻を覚える: 1 時間以内は「期限切れ」を伝え、過ぎたら最初の手順から（鍵はメモリだけなので、破棄されても時刻は残る）', async () => {
+  const c = clock();
+  const store = new MemoryKeyValue();
+  const first = new BrowserTransfer(c.now, store);
+  assert.equal(first.recentRequest(), false); // 一度も作っていない
+  await first.begin();
+  assert.equal(first.recentRequest(), true);
+  // ページが破棄されて戻った（新しいインスタンス。鍵は無い）
+  c.advance(REQUEST_KEY_MAX_AGE_MS + 1000);
+  const second = new BrowserTransfer(c.now, store);
+  assert.equal(second.pending(), null);
+  assert.equal(second.recentRequest(), true);
+  c.advance(RECENT_REQUEST_MS);
+  assert.equal(second.recentRequest(), false);
+  // 壊れた値・保存先なしは「最近ではない」
+  store.set('pseudo-mpurse/transfer-requested-at', 'abc');
+  assert.equal(second.recentRequest(), false);
+  assert.equal(new BrowserTransfer(c.now).recentRequest(), false);
+});
+
+test('取り込めたら時刻を消す（次に開いたときは最初の手順から）', async () => {
+  const c = clock();
+  const store = new MemoryKeyValue();
+  const browser = new BrowserTransfer(c.now, store);
+  const request = await browser.begin();
+  const app = AppTransfer.open(request.text);
+  const text = await app.choose(app.choices.indexOf(request.code), bundleInput);
+  await browser.import(text, 'mainnet');
+  assert.equal(browser.recentRequest(), false);
 });

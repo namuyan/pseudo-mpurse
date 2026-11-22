@@ -19,6 +19,18 @@ import {
 /** ブラウザの鍵対の有効期限（作成から）。バンドル自体の期限（30 分）とは別。 */
 export const REQUEST_KEY_MAX_AGE_MS = 15 * 60 * 1000;
 
+/** 要求を作ってからこれ以内なら、「期限が切れました」と伝える。これを過ぎたら、最初の手順を示す（長く空けて戻った利用者を戸惑わせない）。 */
+export const RECENT_REQUEST_MS = 60 * 60 * 1000;
+
+const REQUESTED_AT_KEY = 'pseudo-mpurse/transfer-requested-at';
+
+/** 要求を作った時刻だけを覚える保存先（localStorage など。鍵・要求の中身は入れない）。 */
+export interface TimeStore {
+  get(key: string): string | null;
+  set(key: string, value: string): void;
+  remove(key: string): void;
+}
+
 const fail = (reason: string): never => {
   throw new Error(`transfer: ${reason}`);
 };
@@ -34,9 +46,18 @@ export class BrowserTransfer {
   private request: TransferRequest | null = null;
   private createdAt = 0;
   private readonly now: () => number;
+  private readonly store: TimeStore | null;
 
-  constructor(now: () => number = Date.now) {
+  constructor(now: () => number = Date.now, store: TimeStore | null = null) {
     this.now = now;
+    this.store = store;
+  }
+
+  /** 要求を作ってから 1 時間以内か（ページが破棄されて鍵が無くなったあとも、時刻から分かる）。 */
+  recentRequest(): boolean {
+    const at = Number(this.store?.get(REQUESTED_AT_KEY));
+    const age = this.now() - at;
+    return Number.isFinite(at) && at > 0 && age >= 0 && age < RECENT_REQUEST_MS;
   }
 
   /** 新しい鍵対と要求を作る。前の鍵があれば破棄する（確認コードも変わる）。 */
@@ -45,6 +66,7 @@ export class BrowserTransfer {
     const request = await createTransferRequest();
     this.request = request;
     this.createdAt = this.now();
+    this.store?.set(REQUESTED_AT_KEY, String(this.createdAt));
     return { text: request.text, code: request.code };
   }
 
@@ -64,6 +86,7 @@ export class BrowserTransfer {
     if (!request) return fail('no request');
     const bundle = await importTransferBundle(text, request, network, this.now());
     this.dispose();
+    this.store?.remove(REQUESTED_AT_KEY); // 取り込めたので、次に開いたときは最初の手順から
     return bundle;
   }
 

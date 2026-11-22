@@ -47,6 +47,7 @@ function NetworkSettings() {
     setUrl(settings.apiUrl(n) ?? '');
     setInvalid(false);
   };
+  const changed = selected !== network || url.trim() !== (settings.apiUrl(network) ?? '');
   const apply = (value: string) => {
     if (value !== '' && !isApiUrl(value)) {
       setInvalid(true);
@@ -68,8 +69,9 @@ function NetworkSettings() {
       <input class="mono" autocomplete="off" spellcheck={false} placeholder={defaultApiUrl(selected)} value={url} onInput={(e) => { setUrl(e.currentTarget.value); setInvalid(false); }} />
       <p class="muted">{t('settings.apiNote')}</p>
       {invalid && <p class="warn" role="alert">{t('settings.apiInvalid')}</p>}
-      <button onClick={() => apply(url.trim())}>{t('settings.apply')}</button>
-      <button class="secondary" onClick={() => { setUrl(''); apply(''); }}>{t('settings.apiReset')}</button>
+      {/* 変更が無いときは押せない（押しても何も変わらず、読み込み直すだけなので） */}
+      <button disabled={!changed} onClick={() => apply(url.trim())}>{changed ? t('settings.apply') : t('settings.noChange')}</button>
+      <button class="secondary" disabled={url === '' && settings.apiUrl(selected) === null} onClick={() => { setUrl(''); apply(''); }}>{t('settings.apiReset')}</button>
     </>
   );
 }
@@ -104,10 +106,6 @@ export function Settings() {
       <p>{t('settings.usage', { value: storage.usage })}</p>
       <ConnectedSites />
       <NetworkSettings />
-      <h2>{t('transfer.title')}</h2>
-      <button class="secondary" onClick={() => go('transfer')} disabled={gate.request}>
-        {gate.context === 'app' ? t('transfer.appTitle') : t('transfer.title')}
-      </button>
       {gate.context === 'app' && !gate.request && <button class="secondary" onClick={() => go('export')}>{t('export.title')}</button>}
       <button class="secondary" onClick={() => go('accounts')}>{t('accounts.title')}</button>
       <button class="secondary" onClick={() => go('info')}>{t('info.title')}</button>
