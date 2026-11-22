@@ -23,7 +23,7 @@
 body[data-ctx=browser] { --primary: #8a5a2b; --primary-shade: #6f4620; }
 * { box-sizing: border-box; }
 html { font-size: 120%; }
-html, body { margin: 0; background: var(--bg); color: var(--text); font: 1rem/1.5 system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif; }
+html, body { margin: 0; touch-action: pan-x pan-y; /* ピンチ（拡大）を無効にする */ background: var(--bg); color: var(--text); font: 1rem/1.5 system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif; }
 #root { max-width: 480px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; }
 .bar { position: sticky; top: 0; z-index: 2; display: flex; gap: .5rem; align-items: center; justify-content: space-between; padding: .5rem .75rem; background: var(--bg-alt); background: color-mix(in srgb, var(--primary) 12%, var(--bg-alt)); border-bottom: 3px solid var(--primary); font-size: .9rem; }
 .badge { padding: .1rem .5rem; border-radius: 999px; background: var(--primary); color: #fff; }
