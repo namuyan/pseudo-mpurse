@@ -131,7 +131,7 @@ test('データが読めない DAM（仕様違反）は、OP_RETURN が説明の
   assert.equal(problems(verify(t.tx, t.prev, SELF)), 'unexplained-output');
 });
 
-test('DAM のデータの後ろに MP の sweep を隠した tx（multisig）は、どちらにも読めるので不可', () => {
+test('DAM のデータの後ろに MP の sweep を隠した tx（multisig）は不可（DAM は後ろのデータ出力で無効。Q32）', () => {
   const key = (b: number): number[] => [33, 0x02, ...new Uint8Array(32).fill(b)];
   const damOut = Uint8Array.from([0x51, ...key(0), ...key(0), ...key(0), 0x53, 0xae]); // 形だけ。中身は下で置き換える
   const body = Uint8Array.from([4, 0x32, ...new Uint8Array(20).fill(9), 3]);
@@ -148,7 +148,7 @@ test('DAM のデータの後ろに MP の sweep を隠した tx（multisig）は
   const t = base([{ value: 78_000n, script: damMulti }, { value: 78_000n, script: mpOut }, { value: 4_000_000n, script: p2pkh(SELF) }], 4_300_000n);
   const v = verify(t.tx, t.prev, SELF);
   assert.equal(v.allowed, false);
-  assert.ok(v.problems.includes('data-ambiguous'), problems(v));
+  assert.ok(v.problems.includes('data-ambiguous') || v.problems.includes('unexplained-output'), problems(v));
 });
 
 test('DAM の投稿（multisig 運搬）: 署名してよい。データの出力の額は上限（100,000 sat）まで', () => {

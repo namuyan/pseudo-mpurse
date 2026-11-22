@@ -78,7 +78,14 @@ export function parseDam(tx: Tx, options: DamOptions = {}): DamParse | null {
   if (!isDamMagic(magic, options.network) || stream[3] !== DAM_PROTO_VERSION) return null;
   const bodySize = total - HEADER;
   if (bodySize > DAM_MAX_BODY) return null;
-  const body = stream.subarray(HEADER, total); // total より後ろ（0x00 の埋め）は読まない
+  // 末尾の余り（Q32）: total より後ろは、最後の multisig の埋め（すべて 0x00）だけを許す。それ以外は無効
+  if (stream.subarray(total).some((x) => x !== 0)) return null;
+  // vout k 以降（投げ銭先など）に、データ出力（OP_RETURN・bare multisig）が付いていれば無効
+  for (let i = k; i < tx.outputs.length; i++) {
+    const type = classifyScript(tx.outputs[i]!.script).type;
+    if (type === 'nulldata' || type === 'multisig') return null;
+  }
+  const body = stream.subarray(HEADER, total);
   const message = parseBody(type, body);
   return message === null ? null : { message, dataOutputCount: k };
 }

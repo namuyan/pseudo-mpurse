@@ -37,9 +37,10 @@ test('仕様の例: THREAD_META（計 70 バイト。key-value の 2 エント�
 test('multisig 運搬: 32 バイトずつ連結し、Header + body_size に達したら止める。余り（0x00）は読まない。続く出力は宛先', () => {
   const padded = Uint8Array.from([...META, ...new Uint8Array(96 - META.length)]); // 70 バイトを 3 つの出力（96 バイト）に
   const outs = [0, 32, 64].map((i) => multisigOf(padded.subarray(i, i + 32)));
-  const r = parseDam(tx(...outs, multisigOf(new Uint8Array(32)), p2pkh));
+  const r = parseDam(tx(...outs, p2pkh));
   assert.equal(r?.message.type, 'thread_meta');
-  assert.equal(r?.dataOutputCount, 3); // 4 つ目は、長さに達したあとなのでデータではない
+  assert.equal(r?.dataOutputCount, 3);
+  assert.equal(parseDam(tx(...outs, multisigOf(new Uint8Array(32)), p2pkh)), null); // 長さに達したあとのデータ出力は無効（Q32）
   assert.equal(parseDam(tx(...outs.slice(0, 2), p2pkh)), null); // 長さに足りないまま、データ出力が途切れた
   assert.equal(parseDam(tx(multisigOf(POST.subarray(0, 26)), p2pkh))?.dataOutputCount, 1);
 });
@@ -112,4 +113,18 @@ test('key-value blob: 同じ key の重複・最後の余り・key が空・区�
   assert.equal(parseDam(tx(opReturn(meta([[3, 0x61, 0x62, 0x63]])))), null); // 区切りの改行が無い
   assert.equal(parseDam(tx(opReturn(meta([e('name', '')]))))?.message.type, 'profile_meta'); // 空の value（削除）は有効
   assert.equal(parseDam(tx(opReturn(Uint8Array.from([0xde, 0xde, 0x20, 1, 0, 1, 0])))), null); // エントリが 0 個
+});
+
+test('末尾の余り（Q32）: 0x00 の埋めは許し、0x00 以外の余り・vout k 以降のデータ出力は null', () => {
+  const withTail = (...tail: number[]): Uint8Array => Uint8Array.from([...POST, ...tail]);
+  assert.equal(parseDam(tx(opReturn(withTail(0x00)), p2pkh))?.message.type, 'thread_post'); // 余りがすべて 0x00
+  assert.equal(parseDam(tx(opReturn(withTail(0x00, 0x01)), p2pkh)), null); // 0x00 以外が混ざる
+  assert.equal(parseDam(tx(opReturn(withTail(0x41)), p2pkh)), null);
+  assert.equal(parseDam(tx(multisigOf(POST), p2pkh))?.dataOutputCount, 1); // multisig の 0x00 の埋めは許す
+  const junk = Uint8Array.from([...POST, ...new Uint8Array(6), 1]); // 32 バイトの鍵の最後に 0x01
+  assert.equal(parseDam(tx(multisigOf(junk), p2pkh)), null);
+  // 長さに達したあとに、データ出力（OP_RETURN は vout 0 以外でもデータ候補、bare multisig）が付いている
+  assert.equal(parseDam(tx(opReturn(POST), opReturn(Uint8Array.from([1, 2, 3])))), null);
+  assert.equal(parseDam(tx(opReturn(POST), p2pkh, multisigOf(new Uint8Array(32)))), null);
+  assert.equal(parseDam(tx(opReturn(POST), p2pkh, p2pkh))?.dataOutputCount, 1); // 普通の出力は付いていてよい
 });

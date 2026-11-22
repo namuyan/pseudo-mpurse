@@ -285,7 +285,7 @@ test('取り違え 1: DAM の投稿（OP_RETURN）の後ろに MP の destroy �
   const destroy = [110, ...u64(XMP), ...u64(1_000_000n), ...ascii('hidden!!')];
   const t = tx([{ value: 0n, script: opReturn(DAM_POST) }, ...mpOutputs(destroy).map((script) => ({ script })), { value: 1_000_000n, script: p2pkh(SELF) }]);
   const v = verify(t, inputFor(t));
-  assert.equal(v.kind, 'dam'); // ノードは先頭の OP_RETURN が MP でないので MP として読まない
+  assert.equal(v.kind, 'plain'); // ノードは先頭の OP_RETURN が MP でないので MP として読まない。DAM も、後ろにデータ出力があるので無効（Q32）
   assert.equal(v.allowed, false);
   assert.equal(problemsOf(v), 'unexplained-output');
 });
@@ -307,7 +307,8 @@ test('取り違え 2: DAM のデータ（multisig）の後ろに MP のデータ
     const t = tx([{ value: 1000n, script: damOut }, ...mpOutputs(body).map((script) => ({ script })), { value: 1_000_000n, script: p2pkh(SELF) }]);
     const v = verify(t, inputFor(t));
     assert.equal(v.allowed, false, String(body[0]));
-    assert.ok(v.problems.includes('data-ambiguous'), `${body[0]}: ${problemsOf(v)}`);
+    // DAM は、後ろに MP のデータ出力が付くので無効（Q32）。どの形でも署名不可で、理由はデータの説明がつかないこと
+    assert.ok(v.problems.includes('unexplained-output') || v.problems.includes('data-ambiguous'), `${body[0]}: ${problemsOf(v)}`);
   }
   // 対照: DAM のデータだけなら署名してよい
   const alone = tx([{ value: 1000n, script: damOut }, { value: 1_000_000n, script: p2pkh(SELF) }]);
