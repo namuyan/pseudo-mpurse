@@ -23,10 +23,13 @@ export const NETWORK: NetworkName = settings.network ?? BUILD_NETWORK;
 
 export const API_URL: string = settings.apiUrl(NETWORK) ?? defaultApiUrl(NETWORK);
 
-/** エクスプローラー（外部リンクの許可リスト。testnet は無し）。 */
-export const EXPLORER: string | null = NETWORK === 'mainnet' ? 'https://mpchain.info' : null;
+/** MP（アセット）を表示できるエクスプローラー。Mainnet と Testnet で別（外部リンクの許可リスト）。 */
+export const EXPLORER: string = NETWORK === 'mainnet' ? 'https://mpchain.info' : 'https://testnet.mpchain.info';
 
-/** MONA だけの取引のエクスプローラー（mpchain.info は遅いので、MONA だけの取引はこちら）。 */
-export const MONA_EXPLORER: string | null = NETWORK === 'mainnet' ? 'https://www.blockexplorer.com/monacoin' : null;
+/** MONA だけの取引のエクスプローラー（mpchain.info は遅いので、MONA だけの取引はこちら）。`{txid}` を置き換える。 */
+export const MONA_TX_URL: string =
+  NETWORK === 'mainnet'
+    ? 'https://www.blockexplorer.com/monacoin/tx/{txid}#overview'
+    : 'https://testnet-blockbook.electrum-mona.org/tx/{txid}';
 
 export const VERSION: string = (env['VITE_VERSION'] as string | undefined) ?? '0.0.0-dev';

@@ -93,13 +93,13 @@ test('opener の無い /connect/（直接開いた）は案内だけ。request�
   assert.equal(resolveRoute('request', boot()), 'home');
 });
 
-test('txExplorerUrl: MONA だけの取引は blockexplorer.com、アセットを含む取引は MP のエクスプローラー', () => {
+test('txExplorerUrl: MONA だけの取引は軽いエクスプローラー、アセットを含む取引は MP のエクスプローラー（Mainnet・Testnet）', () => {
   const tx = '9b9ca6c8ba5a1ea7058f35fa0efee50429c5bd1f644f4a587591f971831b4875';
-  const mona = 'https://www.blockexplorer.com/monacoin';
-  assert.equal(txExplorerUrl(mona, 'https://mpchain.info', true, tx), `${mona}/tx/${tx}#overview`);
-  assert.equal(txExplorerUrl(`${mona}/`, 'https://mpchain.info', true, tx), `${mona}/tx/${tx}#overview`);
-  assert.equal(txExplorerUrl(mona, 'https://mpchain.info', false, tx), `https://mpchain.info/tx/${tx}`);
-  assert.equal(txExplorerUrl(null, null, true, tx), null); // testnet は無し
-  assert.equal(txExplorerUrl(mona, null, false, tx), null);
-  assert.equal(txExplorerUrl(mona, null, true, 'javascript:alert(1)'), null);
+  const main = 'https://www.blockexplorer.com/monacoin/tx/{txid}#overview';
+  const test = 'https://testnet-blockbook.electrum-mona.org/tx/{txid}';
+  assert.equal(txExplorerUrl(main, 'https://mpchain.info', true, tx), `https://www.blockexplorer.com/monacoin/tx/${tx}#overview`);
+  assert.equal(txExplorerUrl(main, 'https://mpchain.info', false, tx), `https://mpchain.info/tx/${tx}`);
+  assert.equal(txExplorerUrl(test, 'https://testnet.mpchain.info', true, tx), `https://testnet-blockbook.electrum-mona.org/tx/${tx}`);
+  assert.equal(txExplorerUrl(test, 'https://testnet.mpchain.info/', false, tx), `https://testnet.mpchain.info/tx/${tx}`);
+  assert.equal(txExplorerUrl(main, 'https://mpchain.info', true, 'javascript:alert(1)'), null);
 });

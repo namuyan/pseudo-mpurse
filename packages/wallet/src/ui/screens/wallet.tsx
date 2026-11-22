@@ -62,7 +62,7 @@ export function Home() {
   const { t, selected, accounts, select, go, explorer, gate } = useApp();
   const { data, error, loading, reload } = useBalances(selected?.address);
   if (!selected) return null;
-  const link = explorer ? explorerUrl(explorer, 'address', selected.address) : null;
+  const link = explorerUrl(explorer, 'address', selected.address);
   const assets = data ? assetList(data.xmp, data.assets) : [];
   return (
     <Screen title={t('nav.balance')}>
@@ -138,7 +138,7 @@ export interface SendRequest {
 }
 
 export function Send(props: { request?: SendRequest } = {}) {
-  const { t, service, selected: appSelected, network, explorer, monaExplorer, go } = useApp();
+  const { t, service, selected: appSelected, network, explorer, monaTxUrl, go } = useApp();
   const request = props.request;
   const selected = request?.account ?? appSelected;
   const preset = request?.preset;
@@ -186,7 +186,7 @@ export function Send(props: { request?: SendRequest } = {}) {
   };
 
   if (txHash && !request) {
-    const link = txExplorerUrl(monaExplorer, explorer, kind === 'mona', txHash);
+    const link = txExplorerUrl(monaTxUrl, explorer, kind === 'mona', txHash);
     return (
       <Screen title={t('send.title')}>
         <p class="notice">{t('send.sent')}</p>

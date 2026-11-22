@@ -24,9 +24,10 @@ export interface App {
   /** 承認済みのサイト。 */
   readonly approved: ApprovedOrigins;
   readonly network: NetworkName;
-  /** エクスプローラーの基点（testnet は無し）。 */
-  readonly explorer: string | null;
-  readonly monaExplorer: string | null;
+  /** MP を表示できるエクスプローラーの基点。 */
+  readonly explorer: string;
+  /** MONA だけの取引のエクスプローラー（`{txid}` のテンプレート）。 */
+  readonly monaTxUrl: string;
   readonly version: string;
   readonly env: Environment;
   readonly gate: GateState;
