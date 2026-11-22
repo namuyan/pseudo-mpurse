@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>monakeys: window.mpurse の取り付けの診断</title>
+<!--
+  Firefox などで「拡張機能版 Mpurse より先に、シム（monakeys）のポップアップが開く」原因を調べる診断ページ。
+  `node sandbox/serve.mjs` で配る（/diagnose）。使い方は sandbox/README.md。
+  下の最初のスクリプト（プローブ）は、シムより前に動き、`window.mpurse` の変化を時刻つきで記録する。プローブは `window.mpurse` に
+  アクセサを付けない（付けると、シムの取り付けの挙動を変えてしまうため）。記録するのは、定義の試み・状態の変化・イベント・呼び出し・`window.open`。
+-->
+<script>
+(() => {
+  const params = new URLSearchParams(location.search);
+  const log = [];
+  const rec = (type, data = {}) => log.push({ t: Math.round(performance.now() * 10) / 10, type, ...data });
+  const stack = () => String(new Error().stack ?? '').split('\n').slice(2, 7).map((s) => s.trim()).join(' | ');
+  const safe = (fn) => { try { return fn(); } catch (e) { return { threw: String(e) }; } };
+
+  // 値の形（本物の判定に使われる項目。例外も記録する: Xray の「Permission denied」など）
+  const describeValue = (v) => ({
+    typeof: typeof v,
+    tag: safe(() => Object.prototype.toString.call(v)),
+    isPseudo: safe(() => v?.isPseudo),
+    pseudoVersion: safe(() => v?.pseudoVersion),
+    constructor: safe(() => v?.constructor?.name),
+    keys: safe(() => Object.getOwnPropertyNames(v).slice(0, 40)),
+    protoKeys: safe(() => Object.getOwnPropertyNames(Object.getPrototypeOf(v) ?? {}).slice(0, 40)),
+    getAddress: safe(() => typeof v?.getAddress),
+  });
+  const describeProp = () => {
+    const d = Object.getOwnPropertyDescriptor(window, 'mpurse');
+    if (!d) return { present: false };
+    const accessor = 'get' in d || 'set' in d;
+    const out = { present: true, kind: accessor ? 'accessor' : 'data', configurable: d.configurable, enumerable: d.enumerable };
+    if (accessor) Object.assign(out, { hasGetter: typeof d.get === 'function', hasSetter: typeof d.set === 'function', current: safe(() => describeValue(window.mpurse)) });
+    else Object.assign(out, { writable: d.writable, current: describeValue(d.value) });
+    return out;
+  };
+  // 本物（拡張機能）が見えているか: isPseudo が true でない、オブジェクト（シムの `isReal` と同じ条件）
+  const implOf = (p) => (!p.present ? 'none' : p.current?.typeof !== 'object' ? 'other' : p.current.isPseudo === true ? 'pseudo' : 'extension-like');
+  const signature = (p) => `${p.present}|${p.kind}|${p.configurable}|${implOf(p)}`;
+
+  let last = '';
+  const snapshot = (why) => {
+    const p = describeProp();
+    const s = signature(p);
+    if (s !== last || why.startsWith('call') || why === 'final') { rec('state', { why, impl: implOf(p), prop: p }); last = s; }
+    return p;
+  };
+
+  // 定義の試みを記録する（通す）。ページのワールドの Object.defineProperty を通るものだけ。拡張機能が別の経路で設定しても、状態の変化で分かる。
+  for (const [owner, name] of [[Object, 'defineProperty'], [Reflect, 'defineProperty']]) {
+    const orig = owner[name];
+    owner[name] = function (target, key, descriptor) {
+      if (target === window && key === 'mpurse') rec('define', { via: `${owner === Object ? 'Object' : 'Reflect'}.${name}`, descriptor: Object.keys(descriptor ?? {}), value: 'value' in (descriptor ?? {}) ? safe(() => describeValue(descriptor.value)) : undefined, stack: stack() });
+      return orig.apply(this, arguments);
+    };
+  }
+  const origOpen = window.open;
+  window.open = function (url, target, features) {
+    rec('window.open', { url: String(url), userActivation: navigator.userActivation?.isActive ?? 'n/a', impl: implOf(describeProp()), stack: stack() });
+    return origOpen.apply(this, arguments);
+  };
+
+  rec('probe-start', { readyState: document.readyState, ua: navigator.userAgent, url: location.href });
+  for (const ev of ['readystatechange', 'DOMContentLoaded', 'load', 'pageshow']) {
+    (ev === 'load' || ev === 'pageshow' ? window : document).addEventListener(ev, () => { rec('event', { name: ev, readyState: document.readyState }); snapshot(`event:${ev}`); });
+  }
+  window.addEventListener('mpurse#ready', (e) => { rec('event', { name: 'mpurse#ready', kind: e.detail?.kind }); snapshot('event:mpurse#ready'); });
+  for (const ms of [0, 25, 100, 250, 500, 1000, 2000, 5000]) setTimeout(() => snapshot(`timer:${ms}ms`), ms);
+
+  // ツール自身の確認用: 拡張機能の注入のふるまいを真似る（?simulate=late|early|define）。実際の拡張機能の診断では使わない。
+  const fake = () => ({ getAddress: () => Promise.resolve('MSimulatedExtensionAddress'), updateEmitter: {} });
+  const sim = params.get('simulate');
+  if (sim === 'early') { window.mpurse = fake(); rec('simulate', { mode: sim }); }
+  if (sim === 'late') document.addEventListener('DOMContentLoaded', () => { window.mpurse = fake(); rec('simulate', { mode: sim, how: 'assignment' }); });
+  if (sim === 'define') document.addEventListener('DOMContentLoaded', () => { Object.defineProperty(window, 'mpurse', { value: fake(), configurable: true, enumerable: true, writable: true }); rec('simulate', { mode: sim, how: 'defineProperty' }); });
+
+  window.__diag = {
+    log, rec, snapshot, implOf, describeProp, params,
+    mark: (name) => { rec('script', { name }); snapshot(`script:${name}`); },
+  };
+  snapshot('probe-start');
+})();
+</script>
+<!--SHIM_HEAD-->
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; max-width: 48rem; margin: 1rem auto; padding: 0 1rem; }
+  button, a.btn { margin: .25rem .25rem .25rem 0; } pre { background: #f4f4f4; padding: .6rem; white-space: pre-wrap; word-break: break-all; }
+  .verdict { padding: .6rem; border-left: 4px solid #3880ff; background: #eef3ff; } .bad { border-color: #eb445a; background: #fdeef0; }
+  code { background: #eee; padding: 0 .2rem; }
+</style>
+<h1>window.mpurse の取り付けの診断</h1>
+<p>拡張機能版 Mpurse を有効にした<strong>同じブラウザ</strong>（Firefox など）で開きます。結果（下の「レポート」）を、そのままコピーして渡してください。</p>
+<p>
+  シムの読み込み位置:
+  <a class="btn" href="?shim=off">なし（拡張機能だけ）</a>
+  <a class="btn" href="?shim=head">head（同期）</a>
+  <a class="btn" href="?shim=body">body の最後</a>
+  <a class="btn" href="?shim=defer">defer</a>
+  <a class="btn" href="?shim=async">async</a>
+  ／ 呼び出し: <a class="btn" href="?shim=head&amp;early=1">ページの読み込み中に getAddress()</a>
+</p>
+<p>
+  <button id="call">getAddress() を呼ぶ（クリック）</button>
+  <button id="snap">いまの状態を記録</button>
+  <button id="copy">レポートをコピー</button>
+</p>
+<div id="verdict" class="verdict">…</div>
+<h2>レポート</h2>
+<pre id="report"></pre>
+<script>
+(() => {
+  const d = window.__diag;
+  const shim = d.params.get('shim') ?? 'head';
+  if (d.params.get('early') === '1') {
+    // ページの読み込み中（DOMContentLoaded の前）の呼び出し。クリックの操作が無いので、ポップアップは開けない（ブロックされる）。
+    d.rec('call-early', { readyState: document.readyState });
+    d.snapshot('call-early');
+    try { Promise.resolve(window.mpurse?.getAddress()).then((r) => d.rec('call-early result', { ok: String(r) }), (e) => d.rec('call-early result', { ng: JSON.stringify(e) })); } catch (e) { d.rec('call-early threw', { error: String(e) }); }
+  }
+  document.getElementById('call').onclick = () => {
+    d.snapshot('call-click');
+    d.rec('call-click', { userActivation: navigator.userActivation?.isActive ?? 'n/a', impl: d.implOf(d.describeProp()) });
+    try { Promise.resolve(window.mpurse?.getAddress()).then((r) => d.rec('call-click result', { ok: String(r) }), (e) => d.rec('call-click result', { ng: JSON.stringify(e) })); } catch (e) { d.rec('call-click threw', { error: String(e) }); }
+    setTimeout(render, 300);
+  };
+  document.getElementById('snap').onclick = () => { d.snapshot('final'); render(); };
+
+  // 判定: 記録から、考えられる原因を絞る（断定はしない。レポート全体と合わせて読む）
+  const verdict = () => {
+    const log = d.log;
+    const states = log.filter((e) => e.type === 'state');
+    const firstExt = states.find((s) => s.impl === 'extension-like');
+    const shimLoaded = log.find((e) => e.type === 'script' && e.name === 'shim-loaded');
+    const opens = log.filter((e) => e.type === 'window.open');
+    const lines = [];
+    if (shim === 'off') {
+      lines.push(firstExt ? `拡張機能だけのとき、window.mpurse は ${firstExt.t} ms に現れた（${firstExt.why}）。` : '拡張機能だけでも window.mpurse が現れていません（拡張機能が無効か、このサイトで注入されていない）。');
+      return { text: lines.join(' '), bad: !firstExt };
+    }
+    if (!shimLoaded) lines.push('シムの読み込みの記録がありません（読み込みに失敗した可能性。コンソールを確認）。');
+    else lines.push(`シムは ${shimLoaded.t} ms に実行された。`);
+    const early = log.filter((e) => e.type === 'call-early' || e.type === 'call-click').map((e) => ({ ...e, impl: states.filter((s) => s.t <= e.t).at(-1)?.impl }));
+    const extAt = firstExt?.t;
+    lines.push(extAt === undefined ? '本物（拡張機能）は、記録の間（約 5 秒）に現れなかった。シムの取り付けが妨げているか、拡張機能が注入されていない。「なし」で開いて比べる。' : `本物は ${extAt} ms に現れた（${firstExt.why}）。`);
+    const preExt = early.filter((e) => e.impl === 'pseudo' || e.impl === 'none');
+    if (preExt.length > 0) lines.push(`本物が現れる前に呼ばれた（${preExt.map((e) => `${e.type}@${e.t}ms`).join(', ')}）→ この呼び出しはシムが答える。呼び出しの時刻が、本物の出現より早いことが原因。`);
+    if (opens.some((o) => o.impl !== 'extension-like')) lines.push(`シムのポップアップ（window.open）を開いた: ${opens.filter((o) => o.impl !== 'extension-like').map((o) => `@${o.t}ms（クリック中=${o.userActivation}）`).join(', ')}。`);
+    const last = states.at(-1);
+    if (last && last.impl === 'pseudo' && extAt !== undefined) lines.push('本物が現れたのに、最終状態は pseudo → 本物の値がシムのセッターに受け付けられていない（isReal の判定、または定義の方法）。レポートの define・state の prop を確認。');
+    const defineAfterShim = log.find((e) => e.type === 'define' && shimLoaded && e.t > shimLoaded.t);
+    if (defineAfterShim) lines.push(`シムの後に Object.defineProperty でプロパティが定義された（@${defineAfterShim.t}ms）→ シムのアクセサは置き換わった。`);
+    return { text: lines.join('\n'), bad: preExt.length > 0 || (last && last.impl === 'pseudo') };
+  };
+
+  const render = () => {
+    const v = verdict();
+    const el = document.getElementById('verdict');
+    el.textContent = v.text; el.className = `verdict${v.bad ? ' bad' : ''}`;
+    document.getElementById('report').textContent = JSON.stringify({ shim, userAgent: navigator.userAgent, verdict: v.text, log: d.log }, null, 1);
+  };
+  document.getElementById('copy').onclick = async () => { render(); try { await navigator.clipboard.writeText(document.getElementById('report').textContent); document.getElementById('copy').textContent = 'コピーしました'; } catch { document.getElementById('report').focus(); } };
+  window.addEventListener('load', () => setTimeout(render, 5200)); // 5 秒の記録が終わったあと
+  setInterval(render, 1000);
+  render();
+})();
+</script>
+<!--SHIM_BODY_END-->
+</html>
