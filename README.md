@@ -1,5 +1,7 @@
 # PseudoMpurse
 
+![monakey image icon](packages/wallet/public/app/icon-192.png)
+
 Mpurse の代わりに使える Web ウォレットです。Mpurse は Monacoin・Monaparty 用のウォレットで、モバイル版は配信が終了しました。
 
 - **ウォレット本体**: ブラウザで動く PWA です。ホーム画面に追加して使います。鍵はウォレットのオリジンの外に出ません。
