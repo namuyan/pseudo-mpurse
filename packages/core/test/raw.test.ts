@@ -48,6 +48,8 @@ test('inspectRaw: 不正な tx・上限超の入力・不正な API 応答は例
   await assert.rejects(inspectRaw(cbFor([], 'abc'), hex, OPTIONS), /unexpected previous output/);
   await assert.rejects(inspectRaw(cbFor([], 0.000000001), hex, OPTIONS), /unexpected previous output/); // satoshi 未満
   await assert.rejects(inspectRaw(cbFor([], 0.5, 'xyz'), hex, OPTIONS), /unexpected previous output/);
+  const segwit = `01000000${'00'}${'01'}01${'11'.repeat(32)}00000000${'00'}ffffffff01${'00'.repeat(8)}00${'00'}00000000`; // segwit の形式は読めない（拒否）
+  await assert.rejects(inspectRaw(cbFor([]), segwit, OPTIONS), /invalid transaction/);
   const other = await inspectRaw(cbFor([], 0.5, bytesToHex(p2pkh(new Uint8Array(20).fill(5)))), hex, OPTIONS);
   assert.equal(other.verdict.allowed, false); // 実際の前の出力は他人のもの
 });

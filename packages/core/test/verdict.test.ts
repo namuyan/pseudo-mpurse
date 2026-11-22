@@ -151,6 +151,17 @@ test('DAM のデータの後ろに MP の sweep を隠した tx（multisig）は
   assert.ok(v.problems.includes('data-ambiguous'), problems(v));
 });
 
+test('DAM の投稿（multisig 運搬）: 署名してよい。データの出力の額は上限（100,000 sat）まで', () => {
+  const dam = new Uint8Array(96); // 32 バイトずつ 3 つの公開鍵欄に載せる（余りは 0x00）
+  dam.set(POST);
+  const multi = Uint8Array.from([0x51, ...[0, 1, 2].flatMap((i) => [33, 0x02, ...dam.slice(i * 32, i * 32 + 32)]), 0x53, 0xae]);
+  const t = base([{ value: 78_000n, script: multi }, { value: 4_000_000n, script: p2pkh(SELF) }], 4_400_000n);
+  const v = verify(t.tx, t.prev, SELF);
+  assert.deepEqual([v.allowed, v.kind, v.dam?.type, v.flow.dataTotal], [true, 'dam', 'thread_post', 78_000n]);
+  const rich = base([{ value: 100_001n, script: multi }, { value: 4_000_000n, script: p2pkh(SELF) }], 4_400_000n);
+  assert.equal(problems(verify(rich.tx, rich.prev, SELF)), 'data-output-value');
+});
+
 test('データの無い取引: 宛先と額を要約に出して、署名してよい（利用者が承認画面で決める）', () => {
   const t = base([{ value: 100_000_000n, script: p2pkh(OTHER) }, { value: 4_000_000n, script: p2pkh(SELF) }], 104_100_000n);
   const v = verify(t.tx, t.prev, SELF);
