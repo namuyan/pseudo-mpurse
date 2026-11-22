@@ -218,7 +218,7 @@ export const en = {
   'settings.network': 'Network',
   'settings.networkNote': 'Each network has its own wallet. The page reloads when you switch.',
   'settings.api': 'API URL (counterblock)',
-  'settings.apiNote': 'Only specify servers you trust. Only https (or http://localhost for local development) is accepted.',
+  'settings.apiNote': 'Only specify servers you trust. Only https (or http://localhost for local development) is accepted. The public build can only reach the official mainnet and testnet APIs because of its security policy (CSP), so any other URL will not work (it works only if you build it yourself and change the CSP).',
   'settings.apiInvalid': 'The API URL is not valid',
   'settings.apply': 'Apply',
   'settings.apiReset': 'Reset to default',

@@ -233,7 +233,7 @@ export const ja = {
   'settings.network': 'ネットワーク',
   'settings.networkNote': 'ネットワークごとに、別のウォレットを持ちます。切り替えるとページを読み込み直します。',
   'settings.api': 'API の URL（counterblock）',
-  'settings.apiNote': '信頼できるサーバーだけを指定してください。https（手元の開発用に限り http://localhost）のみ使えます。',
+  'settings.apiNote': '信頼できるサーバーだけを指定してください。https（手元の開発用に限り http://localhost）のみ使えます。公開版は、セキュリティ設定（CSP）で公式の mainnet・testnet の API にしか通信できないため、それ以外の URL を指定しても動きません（自分でビルドして CSP を変えた場合だけ使えます）。',
   'settings.apiInvalid': 'API の URL が正しくありません',
   'settings.apply': '適用する',
   'settings.apiReset': '既定に戻す',
