@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import preact from '@preact/preset-vite';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 // 同じコードを 2 つの URL 階層で配信する。
@@ -8,8 +9,14 @@ import { fileURLToPath } from 'node:url';
 //   /          … ブラウザで開く画面（鍵の複製）。scope の外
 const page = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
+// `vite preview` に、本番と同じヘッダ（リポジトリ直下の vercel.json の、全ページ向けの設定）を付ける。
+// CSP で壊れる箇所を、E2E で見つけるため（Phase 6。09 章 3）。ヘッダの正本は vercel.json の 1 か所。
+const vercel = JSON.parse(readFileSync(page('../../vercel.json'), 'utf8')) as { headers: { source: string; headers: { key: string; value: string }[] }[] };
+const siteHeaders = Object.fromEntries(vercel.headers[0]!.headers.map((h) => [h.key, h.value]));
+
 export default defineConfig({
   plugins: [preact()],
+  preview: { headers: siteHeaders },
   build: {
     target: 'es2022',
     sourcemap: false,
