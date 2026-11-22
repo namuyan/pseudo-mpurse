@@ -14,6 +14,7 @@ import { createOverlay } from './overlay.ts';
 
 export const shimInfo = {
   walletOrigin: __WALLET_ORIGIN__,
+  network: __NETWORK__,
   apiUrl: __API_URL__,
   version: __SHIM_VERSION__,
   protocol: PROTOCOL_VERSION,
@@ -38,6 +39,7 @@ function start(): void {
   })();
   const client = new WalletClient({
     walletOrigin: shimInfo.walletOrigin,
+    network: shimInfo.network,
     open: () => window.open(`${shimInfo.walletOrigin}${CONNECT_PATH}`, 'pseudo-mpurse', 'width=375,height=636'),
     listen: (handler) => {
       const fn = (e: MessageEvent): void => handler(e);

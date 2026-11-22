@@ -24,6 +24,10 @@ export type Kind = (typeof KINDS)[number];
 
 export type MemoType = 'no' | 'hex' | 'plain';
 
+/** シムが動くネットワーク（シムはネットワークごとのビルド）。ウォレットの選択中のネットワークと違えば、ウォレットは要求を処理しない（Q39）。 */
+export const NETWORKS = ['mainnet', 'testnet'] as const;
+export type Network = (typeof NETWORKS)[number];
+
 /** エラー値（`window.mpurse` の reject の値。05 章。文字列は参照実装と同じで、翻訳しない）。 */
 export const ERRORS = {
   cancelled: 'User Cancelled',
@@ -32,6 +36,8 @@ export const ERRORS = {
   notResponding: 'Wallet not responding',
   unverifiable: 'Rejected: unverifiable transaction',
   tooManyRequests: 'Too many requests',
+  /** ウォレットが選択中のネットワークと、シムのネットワークが違う（Q39）。 */
+  networkMismatch: 'Network mismatch',
 } as const;
 
 export interface Envelope {
@@ -43,6 +49,8 @@ export interface Envelope {
   /** request のみ。 */
   readonly method?: Method;
   readonly params?: unknown;
+  /** request のみ。シムのネットワーク。無ければ mainnet として扱う（Q39）。 */
+  readonly network?: Network;
   /** response（成功）。 */
   readonly result?: unknown;
   /** response（失敗）。文字列とは限らない（JSON-RPC のエラーオブジェクトのこともある）。 */
@@ -57,6 +65,7 @@ export function envelope(kind: Kind, fields: Omit<Envelope, 'proto' | 'v' | 'kin
 }
 
 const isKind = (v: unknown): v is Kind => (KINDS as readonly unknown[]).includes(v);
+export const isNetwork = (v: unknown): v is Network => (NETWORKS as readonly unknown[]).includes(v);
 export const isMethod = (v: unknown): v is Method => (METHODS as readonly unknown[]).includes(v);
 
 /** `id` の上限（文字数）。`crypto.randomUUID()`（36 文字）より十分に長い。 */
@@ -80,6 +89,10 @@ export function parseEnvelope(data: unknown): Envelope | null {
     out.method = d['method'];
   }
   if ('params' in d) out.params = d['params'];
+  if ('network' in d) {
+    if (!isNetwork(d['network'])) return null;
+    out.network = d['network'];
+  }
   if ('result' in d) out.result = d['result'];
   if ('error' in d) out.error = d['error'];
   if ('address' in d) {

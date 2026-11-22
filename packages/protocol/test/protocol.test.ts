@@ -54,3 +54,10 @@ test('サイトのオリジン: https と、手元の開発用 http だけ。不
   for (const bad of ['null', '', 'http://example.com', 'https://example.com/', 'https://u:p@example.com', 'file://', 'javascript:alert(1)', 'https://example.com/x'])
     assert.equal(isSiteOrigin(bad), false, bad);
 });
+
+test('network は mainnet・testnet だけ。それ以外が載ったエンベロープは捨てる（Q39）', () => {
+  assert.equal(parseEnvelope(envelope('request', { id: 'a', method: 'getAddress', network: 'testnet' }))?.network, 'testnet');
+  assert.equal(parseEnvelope(envelope('request', { id: 'a', method: 'getAddress' }))?.network, undefined);
+  assert.equal(parseEnvelope({ ...envelope('request', { id: 'a', method: 'getAddress' }), network: 'regtest' }), null);
+  assert.equal(parseEnvelope({ ...envelope('request', { id: 'a', method: 'getAddress' }), network: 1 }), null);
+});

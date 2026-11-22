@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { ERRORS } from '@pseudo-mpurse/protocol';
 import { useApp } from '../app.ts';
+import type { NetworkName } from '@pseudo-mpurse/core';
 import { Addr, Screen, Spinner } from '../components.tsx';
 import { RawTx } from './raw-tx.tsx';
 import { Send, Sign } from './wallet.tsx';
@@ -30,14 +31,29 @@ function Approve(props: { origin: string; onApprove: (address: string) => void; 
   );
 }
 
+/** シムのネットワークとウォレットの選択中のネットワークが違う（Q39）。要求は処理せず、切り替えるか拒否するかを選ばせる。
+ * 切り替えると読み込み直すが、サイト側のシムが要求を持っているので、ウォレットの `ready` で送り直される（解錠は要る）。 */
+function NetworkMismatch(props: { site: NetworkName; onCancel: () => void }) {
+  const { t, settings, network } = useApp();
+  const name = (n: NetworkName) => (n === 'mainnet' ? 'Mainnet' : 'Testnet');
+  return (
+    <Screen title={t('mismatch.title')}>
+      <p>{t('mismatch.message', { site: name(props.site), wallet: name(network) })}</p>
+      <p class="muted">{t('mismatch.note')}</p>
+      <button onClick={() => { settings.network = props.site; location.reload(); }}>{t('mismatch.switch', { site: name(props.site) })}</button>
+      <button class="secondary" onClick={props.onCancel}>{t('mismatch.reject')}</button>
+    </Screen>
+  );
+}
+
 /** 要求を 1 件処理する（解錠済みのときだけ表示される）。
  * 処理するアカウントは「承認の記録」ではなく、いま選択中のアカウント（`selected`）。承認はサイト（オリジン）を許すだけで、
  * アカウントは固定しない（拡張機能版と同じ。ウォレットで選び直せば、次の要求から変わる）。要求の画面でも切り替えられる。 */
 export function Request() {
-  const { t, broker, approved, accounts, selected, select } = useApp();
+  const { t, broker, approved, accounts, selected, select, network } = useApp();
   const [, bump] = useState(0);
   const cur = broker.current;
-  const connected = cur ? approved.get(cur.origin) !== null : false;
+  const connected = cur ? cur.network === network && approved.get(cur.origin) !== null : false; // ネットワークが違う要求は、承認済みでも処理しない（Q39）
   const account = connected ? selected : null;
   const id = cur?.id;
 
@@ -60,6 +76,7 @@ export function Request() {
     );
   }
   const cancel = () => broker.respond(cur.id, { error: ERRORS.cancelled });
+  if (cur.network !== network) return <NetworkMismatch site={cur.network} onCancel={() => broker.respond(cur.id, { error: ERRORS.networkMismatch })} />;
 
   if (account === null) {
     return (

@@ -124,3 +124,15 @@ test('承認済みサイト: 保存・取り消し・壊れた値の破棄', () 
   kv.set('pseudo-mpurse/approved-origins', JSON.stringify([{ origin: 'javascript:1', address: ADDR }, null, 5]));
   assert.deepEqual(a.list(), []);
 });
+
+test('要求のネットワークは、要求に載った値（無ければ mainnet）を持つ。ウォレットとの照合は画面が行う（Q39）', () => {
+  const { broker, opener } = setup();
+  const send = (id: string, network?: string) => broker.handle({ origin: SITE, source: opener, data: { ...envelope('request'), id, method: 'getAddress', params: {}, ...(network ? { network } : {}) } });
+  send('a', 'testnet');
+  send('b');
+  send('c', 'regtest'); // 不正な値は、要求ごと捨てる
+  assert.equal(broker.size, 2);
+  assert.equal(broker.current?.network, 'testnet');
+  broker.respond('a', { error: 'Network mismatch' });
+  assert.equal(broker.current?.network, 'mainnet');
+});

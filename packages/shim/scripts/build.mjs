@@ -59,6 +59,7 @@ await build({
     __WALLET_ORIGIN__: JSON.stringify(origin),
     __SHIM_VERSION__: JSON.stringify(pkg.version),
     __API_URL__: JSON.stringify(apiUrl),
+    __NETWORK__: JSON.stringify(network),
   },
   banner: { js: `/*! pseudo-mpurse.js v${pkg.version} | MIT License */` },
 });

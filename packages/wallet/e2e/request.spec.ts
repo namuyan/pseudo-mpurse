@@ -25,14 +25,14 @@ raw.onclick = () => show(window.mpurse.signRawTransaction(window.RAW));
 rawsend.onclick = () => show(window.mpurse.sendRawTransaction(window.RAW));
 </script>`;
 
-async function setup(browser: Parameters<typeof newContext>[0]): Promise<{ context: BrowserContext; site: Page; address: string; broadcast: string[] }> {
+async function setup(browser: Parameters<typeof newContext>[0], shim = SHIM): Promise<{ context: BrowserContext; site: Page; address: string; broadcast: string[] }> {
   const broadcast: string[] = [];
   const { context, page } = await newContext(browser, 'app', { broadcast });
   const address = await createWallet(page);
   await context.route(`${SITE}/**`, (route) => {
     const path = new URL(route.request().url()).pathname;
     return path === '/pseudo-mpurse.js'
-      ? route.fulfill({ contentType: 'text/javascript', body: SHIM })
+      ? route.fulfill({ contentType: 'text/javascript', body: shim })
       : route.fulfill({ contentType: 'text/html', body: PAGE });
   });
   const site = await context.newPage();
@@ -252,4 +252,27 @@ test('signRawTransaction: enhanced send の送り先（データの中）と数�
   await popup.getByRole('button', { name: '署名', exact: true }).click();
   await expect(site.locator('#out')).toHaveText(/^ok:"[0-9a-f]+"$/u);
   await popup.waitForEvent('close');
+});
+
+// Q39: シムのネットワークとウォレットの選択中のネットワークが違うときは、処理せず、切り替えるか拒否するかを選ばせる
+const TESTNET_SHIM = (() => {
+  expect(SHIM).toContain('network:"mainnet"');
+  return SHIM.replace('network:"mainnet"', 'network:"testnet"');
+})();
+
+test('ネットワークの食い違い: 承認済みでも処理せず、拒否すると Network mismatch。切り替えると読み込み直す', async ({ browser }) => {
+  const { site } = await setup(browser, TESTNET_SHIM);
+  const popup = await openPopup(site, 'addr');
+  await unlock(popup);
+  await expect(popup.getByText('このサイトは Testnet 用ですが、ウォレットは Mainnet を選択中です。')).toBeVisible();
+  await popup.getByRole('button', { name: '拒否する' }).click();
+  await expect(site.locator('#out')).toHaveText('ng:"Network mismatch"');
+  await popup.waitForEvent('close');
+
+  // 切り替える: Testnet のウォレットはまだ無いので、待機の画面（要求は保持）になる
+  const second = await openPopup(site, 'sign');
+  await unlock(second);
+  await second.getByRole('button', { name: 'Testnet に切り替える' }).click();
+  await expect(second.getByRole('heading', { name: 'ウォレットを待っています' })).toBeVisible();
+  await second.close();
 });

@@ -73,6 +73,7 @@ export function harness(opts: { block?: boolean } = {}) {
   let n = 0;
   const deps: ClientDeps = {
     walletOrigin: WALLET,
+    network: 'mainnet',
     open: () => {
       state.opens++;
       if (state.block) return null;

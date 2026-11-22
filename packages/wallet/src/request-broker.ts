@@ -6,7 +6,7 @@
 // - `signRawTransaction` / `sendRawTransaction` も同じキューに入れる。検証（07 章）は画面とサービスの側が行い、
 //   署名してよい取引でなければ `Rejected: unverifiable transaction` で返す。
 
-import { envelope, ERRORS, isSiteOrigin, normalizeParams, parseEnvelope, type Method, type RequestParams } from '@pseudo-mpurse/protocol';
+import { envelope, ERRORS, isSiteOrigin, normalizeParams, parseEnvelope, type Method, type Network, type RequestParams } from '@pseudo-mpurse/protocol';
 
 export interface Target {
   postMessage(message: unknown, targetOrigin: string): void;
@@ -24,6 +24,8 @@ export interface IncomingRequest<M extends Method = Method> {
   readonly params: RequestParams[M];
   /** 固定した要求元オリジン。 */
   readonly origin: string;
+  /** シムのネットワーク（要求に無ければ mainnet。Q39）。ウォレットの選択中のネットワークと違えば、処理しない。 */
+  readonly network: Network;
 }
 
 export type Outcome = { readonly result: unknown; readonly address?: string } | { readonly error: unknown };
@@ -94,7 +96,7 @@ export class RequestBroker {
     const params = normalizeParams(env.method, env.params);
     if (params === null) return this.reply(env.id, { error: ERRORS.invalidArgument });
     if (this.queue.length >= MAX_QUEUE) return this.reply(env.id, { error: ERRORS.tooManyRequests });
-    this.queue.push({ id: env.id, method: env.method, params, origin: this.pinned });
+    this.queue.push({ id: env.id, method: env.method, params, origin: this.pinned, network: env.network ?? 'mainnet' });
     this.notify();
   }
 
