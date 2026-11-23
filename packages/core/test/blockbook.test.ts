@@ -34,18 +34,21 @@ const bb = (body: unknown, log: string[] = [], status = 200): Blockbook =>
   });
 const page = (transactions?: unknown[]) => ({ page: 1, totalPages: 1, ...(transactions === undefined ? {} : { transactions }) });
 
-function server(calls: string[] = []): FetchLike {
+const SENDS = [
+  { status: 'valid', tx_hash: C, source: ME, destination: X, asset: 'XMP', quantity: 1000000, block_index: 7 },
+  { status: 'valid', tx_hash: C, source: ME, destination: Y, asset: 'ZZZ', quantity: 7 },
+];
+
+function server(calls: string[] = [], sends: unknown[] = SENDS): FetchLike {
   return async (_url, init) => {
     const body = JSON.parse(init.body);
     const method = body.method === 'proxy_to_counterpartyd' ? body.params.method : body.method;
     calls.push(method);
     let result: unknown;
     if (method === 'get_sends') {
-      result = [
-        { status: 'valid', tx_hash: C, source: ME, destination: X, asset: 'XMP', quantity: 1000000, block_index: 7 },
-        { status: 'valid', tx_hash: C, source: ME, destination: Y, asset: 'ZZZ', quantity: 7 },
-      ];
-    } else if (method === 'get_assets_info') result = [{ asset: 'XMP', divisible: true }, { asset: 'ZZZ', divisible: false }];
+      result = sends;
+    } else if (method === 'get_blocks') result = [{ block_index: 150, block_time: 2500 }];
+    else if (method === 'get_assets_info') result = [{ asset: 'XMP', divisible: true }, { asset: 'ZZZ', divisible: false }];
     return { json: async () => ({ jsonrpc: '2.0', id: 0, result }) };
   };
 }
@@ -104,8 +107,8 @@ test('履歴（Blockbook）: 送金・受取・データ・MP の送金（複数
 
 test('履歴（Blockbook）: 取引が無ければ Counterblock を呼ばない。保存済みの未承認（アセット）は、Blockbook が見せるデータの取引より優先する', async () => {
   const calls: string[] = [];
-  assert.deepEqual(await loadHistory(new Counterblock('http://x', server(calls)), ME, 20, [], bb(page())), []);
-  assert.deepEqual(calls, []);
+  assert.deepEqual(await loadHistory(new Counterblock('http://x', server(calls, [])), ME, 20, [], bb(page())), []);
+  assert.deepEqual(calls, ['get_sends']); // アセットは Blockbook に出ないことがあるので、get_sends だけは見る
   const local: HistoryItem = { txid: D, time: null, pending: true, direction: 'out', kind: 'asset', legs: [{ counterparty: X, asset: 'XMP', amount: '1.00000000' }] };
   const items = await loadHistory(new Counterblock('http://x', server()), ME, 20, [local], bb(page(TXS)));
   assert.deepEqual(items.find((i) => i.txid === D), local);
@@ -115,4 +118,18 @@ test('履歴（Blockbook）: Blockbook が使えなければ BlockbookError を�
   const calls: string[] = [];
   await assert.rejects(loadHistory(new Counterblock('http://x', server(calls)), ME, 20, [], bb(page(), [], 503)), BlockbookError);
   assert.deepEqual(calls, []);
+});
+
+test('履歴（Blockbook）: enhanced_send で受け取ったアセット（自分宛ての出力が無く、Blockbook に出ない）も、高さの順に足す。Blockbook が空でも出る', async () => {
+  const E = id('e');
+  const received = { status: 'valid', tx_hash: E, source: Y, destination: ME, asset: 'ZZZ', quantity: 5, block_index: 150 };
+  const calls: string[] = [];
+  const items = await loadHistory(new Counterblock('http://x', server(calls, [...SENDS, received])), ME, 20, [], bb(page(TXS)));
+  assert.deepEqual(items.map((i) => i.txid), [F, D, E, C, B, A]); // 未承認が先頭、次に高さ 150 の E、高さ 100 の C・B・A
+  const got = items.find((i) => i.txid === E)!;
+  assert.deepEqual([got.direction, got.kind, got.pending, got.time], ['in', 'asset', false, 2500]);
+  assert.deepEqual(got.legs, [{ counterparty: Y, asset: 'ZZZ', amount: '5' }]);
+  // limit で切る（Blockbook・get_sends とも新しい順の limit 件を取るので、合わせた上位 limit 件は正しい）
+  assert.deepEqual((await loadHistory(new Counterblock('http://x', server([], [received])), ME, 20, [], bb(page()))).map((i) => i.txid), [E]);
+  assert.deepEqual((await loadHistory(new Counterblock('http://x', server([], [...SENDS, received])), ME, 3, [], bb(page(TXS)))).map((i) => i.txid), [F, D, E]);
 });

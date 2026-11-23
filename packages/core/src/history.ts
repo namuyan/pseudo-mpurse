@@ -254,21 +254,33 @@ function monaItem(txid: string, time: number | null, pending: boolean, address: 
  * Blockbook の経路。取引の一覧（新しい順・時刻・未承認）は Blockbook、アセットの送金は `get_sends`。
  * MP の送金は、アセットの行だけを出す（MONA の出力は、受取人への少額とおつり）。`known` にある保存済みの未承認は、Blockbook がまだデータの取引
  * としか見せない（アセットが分からない）ので、そのまま使う。Blockbook が使えなければ `BlockbookError`（Counterblock の失敗はそのまま投げる）。
+ * 注意: `enhanced_send`・MPMA で受け取ったアセットは、取引に自分宛ての出力が無い（宛先はデータの中）ので、Blockbook のアドレスの履歴に出ない。
+ * そのため `get_sends` にあって Blockbook の一覧に無い取引も足し、ブロックの高さの新しい順（未承認が先頭）に並べて、`limit` 件に切る。
  */
 async function loadViaBlockbook(client: Client, blockbook: Blockbook, address: string, limit: number, known: readonly HistoryItem[]): Promise<HistoryItem[]> {
   const { txs } = await blockbook.addressTxs(address, limit);
-  if (txs.length === 0) return [];
   const sends = parseSends(await fetchSends(client, address, limit));
-  const divisible = await fetchDivisible(client, txs.flatMap((t) => (sends.get(t.txid) ?? []).map((s) => s.asset)));
+  if (txs.length === 0 && sends.size === 0) return [];
+  const inBlockbook = new Set(txs.map((t) => t.txid));
+  const extra = [...sends].filter(([txid]) => !inBlockbook.has(txid));
+  const divisible = await fetchDivisible(client, [...sends.values()].flat().map((s) => s.asset));
+  const blockTimes = await fetchBlockTimes(client, [...new Set(extra.flatMap(([, list]) => list.flatMap((s) => (s.block === null ? [] : [s.block]))))]);
   const local = new Map(known.filter((i) => i.pending).map((i) => [i.txid, i]));
-  return txs.flatMap((t) => {
+  const entries: { height: number; item: HistoryItem }[] = txs.flatMap((t) => {
+    const height = t.height ?? Infinity; // 未承認は先頭
     const sent = sends.get(t.txid);
-    if (sent !== undefined) return [assetItem(t.txid, t.time, t.pending, address, sent, divisible)];
+    if (sent !== undefined) return [{ height, item: assetItem(t.txid, t.time, t.pending, address, sent, divisible) }];
     const saved = t.pending ? local.get(t.txid) : undefined;
-    if (saved !== undefined) return [saved];
+    if (saved !== undefined) return [{ height, item: saved }];
     const item = monaItem(t.txid, t.time, t.pending, address, t.inputs, t.outputs, t.hasData);
-    return item === null ? [] : [item];
+    return item === null ? [] : [{ height, item }];
   });
+  for (const [txid, list] of extra) {
+    const block = list.find((s) => s.block !== null)?.block ?? null;
+    if (block === null) continue;
+    entries.push({ height: block, item: assetItem(txid, blockTimes.get(block) ?? null, false, address, list, divisible) });
+  }
+  return entries.sort((a, b) => b.height - a.height).slice(0, limit).map((e) => e.item); // sort は安定（同じ高さは Blockbook の順）
 }
 
 /**

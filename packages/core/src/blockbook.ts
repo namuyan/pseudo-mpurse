@@ -25,6 +25,8 @@ export interface BlockbookTx {
   readonly txid: string;
   /** 承認済みのブロックの時刻（UNIX 秒）。未承認は null。 */
   readonly time: number | null;
+  /** 承認済みのブロックの高さ。未承認は null。 */
+  readonly height: number | null;
   readonly pending: boolean;
   /** 入力ごとの、元の出力のアドレス（コインベースなどは空）。 */
   readonly inputs: readonly (readonly string[])[];
@@ -57,7 +59,7 @@ function parseTx(v: unknown): BlockbookTx {
     else hasData = true;
   }
   const inputs = asArray(v['vin']).map((i) => (isObject(i) && i['isAddress'] === true ? strings(i['addresses']).slice(0, 1) : []));
-  return { txid: v['txid'], time: pending ? null : (blockTime as number), pending, inputs, outputs, hasData };
+  return { txid: v['txid'], time: pending ? null : (blockTime as number), height: pending ? null : (height as number), pending, inputs, outputs, hasData };
 }
 
 export class Blockbook {
