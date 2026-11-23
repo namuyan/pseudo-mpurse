@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { headTags, isIndexable, PRODUCTION_ORIGIN } from '../seo.ts';
+import { headTags, isIndexable, PRODUCTION_ORIGIN, robotsTxt } from '../seo.ts';
 
 const join = (tags: string[]) => tags.join('\n');
 
@@ -38,4 +38,20 @@ test('/connect/ は本番でも noindex だけ', () => {
   const tags = headTags('connect', PRODUCTION_ORIGIN);
   assert.equal(tags.length, 1);
   assert.match(tags[0]!, /noindex/);
+});
+
+test('robots.txt: 本番は全許可（/connect/ 以外）と Sitemap', () => {
+  const t = robotsTxt(PRODUCTION_ORIGIN);
+  assert.match(t, /Disallow: \/connect\//);
+  assert.match(t, /Sitemap: https:\/\/monakeys\.org\/sitemap\.xml/);
+  assert.doesNotMatch(t, /Disallow: \/\n/);
+});
+
+test('robots.txt: 試験用は検索エンジンを締め出し、SNS のカード用クローラーだけ許可する', () => {
+  for (const origin of ['https://pseudo-mpurse-wallet.vercel.app', undefined]) {
+    const t = robotsTxt(origin);
+    assert.match(t, /User-agent: Twitterbot\nUser-agent: /); // 同じ規則を共有する
+    assert.match(t, /User-agent: facebookexternalhit/);
+    assert.match(t, /Allow: \/\nDisallow: \/connect\/\n\nUser-agent: \*\nDisallow: \/\n$/);
+  }
 });

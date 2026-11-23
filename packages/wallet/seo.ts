@@ -3,12 +3,17 @@ import type { Plugin } from 'vite';
 // 検索・SNS 向けのメタ情報（OGP・Twitter Card・canonical・robots・JSON-LD）と、robots.txt・sitemap.xml を、ビルドで作る。
 // 絶対 URL（og:image・canonical など）が要るので、ウォレットのオリジン（環境変数 PSEUDO_MPURSE_WALLET_ORIGIN。シムと同じ値）を使う。
 //   - 本番のオリジン（PRODUCTION_ORIGIN）のときだけ、検索に載せる（index）。
-//   - それ以外（未設定の開発・E2E、vercel.app での試験）は noindex と `Disallow: /`。試験用のオリジンが検索に出ないように。
+//   - それ以外（未設定の開発・E2E、vercel.app での試験）は noindex と、`Disallow: /`（検索エンジン向け）。試験用のオリジンが検索に出ないように。
+//     ただし SNS のカード用クローラー（SOCIAL_BOTS）は robots.txt に従うので、`Disallow: /` だと入口の HTML を取れず OGP が出ない。
+//     それらだけ許可する（noindex の meta は残るので、検索エンジンには載らない）。
 //   - /connect/（サイトから開くポップアップ）は、本番でも noindex。
 // OGP 画像は `public/app/ogp-1200.png`（1200×630）。
 
 export const PRODUCTION_ORIGIN = 'https://monakeys.org';
 const OGP_IMAGE_PATH = '/app/ogp-1200.png';
+
+// SNS・チャットがリンクのカード（OGP）を作るときに使うクローラー。robots.txt の User-agent に使う。
+export const SOCIAL_BOTS = ['facebookexternalhit', 'Facebot', 'Twitterbot', 'Slackbot', 'Discordbot', 'LinkedInBot', 'Line', 'WhatsApp'];
 
 const SITE_NAME = 'Monakeys';
 const TITLE = 'Monakeys | Monacoin・Monaparty の Web ウォレット（Mpurse 互換）';
@@ -23,6 +28,13 @@ const escapeAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;
 
 /** 本番のオリジンなら、検索に載せてよい。 */
 export const isIndexable = (origin: string | undefined) => origin === PRODUCTION_ORIGIN;
+
+/** robots.txt の中身。 */
+export function robotsTxt(origin: string | undefined): string {
+  if (isIndexable(origin)) return `User-agent: *\nDisallow: /connect/\n\nSitemap: ${origin}/sitemap.xml\n`;
+  const social = SOCIAL_BOTS.map((b) => `User-agent: ${b}`).join('\n');
+  return `${social}\nAllow: /\nDisallow: /connect/\n\nUser-agent: *\nDisallow: /\n`;
+}
 
 /** `<head>` に足すタグ。`origin` が無ければ（開発・E2E）絶対 URL の項目は出さない。 */
 export function headTags(page: Page, origin: string | undefined): string[] {
@@ -98,10 +110,7 @@ export function seoPlugin(originEnv: string | undefined): Plugin {
       },
     },
     generateBundle() {
-      const robots = isIndexable(origin)
-        ? `User-agent: *\nDisallow: /connect/\n\nSitemap: ${origin}/sitemap.xml\n`
-        : 'User-agent: *\nDisallow: /\n';
-      this.emitFile({ type: 'asset', fileName: 'robots.txt', source: robots });
+      this.emitFile({ type: 'asset', fileName: 'robots.txt', source: robotsTxt(origin) });
       if (isIndexable(origin)) {
         const urls = (['browser', 'app'] as const).map((p) => `  <url><loc>${origin}${PATHS[p]}</loc></url>`).join('\n');
         const sitemap = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
