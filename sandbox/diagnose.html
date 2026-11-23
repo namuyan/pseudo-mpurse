@@ -140,8 +140,12 @@
       lines.push(firstExt ? `拡張機能だけのとき、window.mpurse は ${firstExt.t} ms に現れた（${firstExt.why}）。` : '拡張機能だけでも window.mpurse が現れていません（拡張機能が無効か、このサイトで注入されていない）。');
       return { text: lines.join(' '), bad: !firstExt };
     }
-    if (!shimLoaded) lines.push('シムの読み込みの記録がありません（読み込みに失敗した可能性。コンソールを確認）。');
-    else lines.push(`シムは ${shimLoaded.t} ms に実行された。`);
+    // シムの有無は、(1) serve.mjs が付ける onload の記録、(2) 手書きの <script src> でも分かるよう、リソースの取得記録とアクセサの有無から判断する
+    const fetched = performance.getEntriesByType('resource').find((r) => /pseudo-mpurse/u.test(r.name));
+    const accessorSeen = states.some((s) => s.prop?.kind === 'accessor');
+    if (shimLoaded) lines.push(`シムは ${shimLoaded.t} ms に実行された（onload の記録）。`);
+    else if (fetched || accessorSeen) lines.push(`シムは取得・実行されたと見られる（onload の記録は無い。手書きの <script> タグでは記録されない）。${fetched ? `取得: ${fetched.name}（${Math.round(fetched.responseEnd)} ms）。` : ''}${accessorSeen ? 'window.mpurse はアクセサ（シムの取り付け）になっている。' : ''}`);
+    else lines.push('シムの読み込みの記録がありません（読み込みに失敗した可能性。コンソールを確認）。');
     const early = log.filter((e) => e.type === 'call-early' || e.type === 'call-click').map((e) => ({ ...e, impl: states.filter((s) => s.t <= e.t).at(-1)?.impl }));
     const extAt = firstExt?.t;
     lines.push(extAt === undefined ? '本物（拡張機能）は、記録の間（約 5 秒）に現れなかった。シムの取り付けが妨げているか、拡張機能が注入されていない。「なし」で開いて比べる。' : `本物は ${extAt} ms に現れた（${firstExt.why}）。`);
