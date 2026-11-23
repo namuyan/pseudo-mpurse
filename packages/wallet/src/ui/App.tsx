@@ -4,12 +4,15 @@ import { Counterblock } from '@pseudo-mpurse/core';
 import { ApprovedOrigins } from '../approved-origins.ts';
 import { RequestBroker } from '../request-broker.ts';
 import type { AccountInfo } from '../accounts.ts';
-import { API_URL, EXPLORER, MONA_TX_URL, NETWORK, VERSION } from '../config.ts';
+import { API_URL, EXPLORER, IPFS_IMAGE_URL, MONA_TX_URL, NETWORK, VERSION } from '../config.ts';
 import { readEnvironment } from '../context.ts';
 import { gateStateOf } from '../gate.ts';
 import { translator, type Lang } from '../i18n.ts';
 import { hashOf, parseHash, resolveRoute, type Boot, type Route, type VaultState } from '../routes.ts';
 import { localKeyValue, Settings } from '../settings.ts';
+import { shrinkImage } from '../thumbnail-shrink.ts';
+import { IdbThumbnailStore } from '../thumbnail-store-idb.ts';
+import { ThumbnailService } from '../thumbnails.ts';
 import { UnlockSession } from '../unlock.ts';
 import { IdbVaultStore } from '../vault-store-idb.ts';
 import { WalletService } from '../wallet-service.ts';
@@ -56,7 +59,13 @@ function createServices() {
     persist: async () => navigator.storage?.persist?.(), // 保存した時点で、永続化を要求する（Firefox は許可を求める）
     announce: announceVault,
   });
-  return { settings, session, cb, service, broker, approved };
+  // モナカードのサムネイルは、アプリの文脈だけ（ブラウザ（複製）側の記憶容量は増やさない）
+  const store = new IdbThumbnailStore(NETWORK);
+  const thumbs =
+    gateStateOf(readEnvironment()).context === 'app'
+      ? { store, service: new ThumbnailService({ store, baseUrl: () => IPFS_IMAGE_URL, fetchImage: (url, init) => fetch(url, init), shrink: shrinkImage }) }
+      : null;
+  return { settings, session, cb, thumbs, service, broker, approved };
 }
 
 export function App() {

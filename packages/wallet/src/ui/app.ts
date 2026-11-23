@@ -12,6 +12,7 @@ import type { Lang, Translate } from '../i18n.ts';
 import type { Route, VaultState } from '../routes.ts';
 import type { Settings } from '../settings.ts';
 import type { UnlockSession } from '../unlock.ts';
+import type { ThumbnailService, ThumbnailStore } from '../thumbnails.ts';
 import type { WalletService } from '../wallet-service.ts';
 
 export interface App {
@@ -19,6 +20,8 @@ export interface App {
   readonly session: UnlockSession;
   readonly settings: Settings;
   readonly cb: Counterblock;
+  /** モナカードのサムネイル（アプリの文脈だけ。ブラウザの文脈・要求の処理では null）。 */
+  readonly thumbs: { readonly service: ThumbnailService; readonly store: ThumbnailStore } | null;
   /** サイトからの要求の受け口（シムが開いたポップアップでだけ、opener がある）。 */
   readonly broker: RequestBroker;
   /** 承認済みのサイト。 */

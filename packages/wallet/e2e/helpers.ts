@@ -38,6 +38,8 @@ interface MockOptions {
   /** 履歴（最初に問い合わせたアドレスについて、txid の一覧・取引の中身・MP の送金を返す）。 */
   /** Blockbook（MONA の履歴の情報源）の、アドレスの取引。null を返す（または未指定）と、サーバーが落ちている（503）。 */
   readonly blockbook?: (me: string) => unknown[] | null;
+  /** モナカード 1 枚を持っている（画像の CID を説明に持つ）。`image` は画像サーバーが返す画像（null なら 404）。 */
+  readonly card?: { readonly asset: string; readonly cid: string; readonly image: Buffer | null };
   readonly history?: (me: string) => { txids: string[]; txs: Record<string, unknown>; sends: unknown[]; mempool?: string[]; search?: unknown[] };
 }
 
@@ -57,6 +59,13 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
     const list = opts.blockbook?.(me) ?? null;
     if (list === null) return route.fulfill({ status: 503, headers, body: 'down' });
     return route.fulfill({ status: 200, headers, contentType: 'application/json', body: JSON.stringify({ page: 1, totalPages: 1, transactions: list }) });
+  });
+  await context.route(/mcspare\.nachatdayo\.com\/image_server\/img\//u, async (route) => {
+    const headers = { 'access-control-allow-origin': '*' };
+    opts.calls?.push('ipfs');
+    const image = opts.card?.image ?? null;
+    if (image === null) return route.fulfill({ status: 404, headers, body: 'no' });
+    return route.fulfill({ status: 200, headers, contentType: 'image/png', body: image });
   });
   await context.route(API, async (route) => {
     const req = route.request();
@@ -78,10 +87,15 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
         result = [
           { asset: 'XMP', quantity: 250_000_000, owner: false },
           { asset: 'FOO', quantity: 5, owner: false },
+          ...(opts.card ? [{ asset: opts.card.asset, quantity: 1, owner: false }] : []),
         ];
         break;
       case 'get_assets_info':
-        result = (body.params.assetsList as string[]).map((asset) => ({ asset, divisible: asset !== 'FOO', description: '' }));
+        result = (body.params.assetsList as string[]).map((asset) => ({
+          asset,
+          divisible: asset !== 'FOO' && asset !== opts.card?.asset,
+          description: asset === opts.card?.asset ? JSON.stringify({ monacard: { name: 'テスト', owner: 'x', cid: opts.card.cid, ver: '2' } }) : '',
+        }));
         break;
       case 'proxy_to_counterpartyd':
         if (body.params.method === 'getrawtransaction_batch' && opts.history) {

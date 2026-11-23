@@ -300,3 +300,70 @@ test('API が応答する: 残高が出れば、設定画面にオフライン�
   await page.getByRole('link', { name: '設定' }).click();
   await expect(page.getByText('Counterblock APIがオフラインです')).toHaveCount(0);
 });
+
+// ---- モナカードのサムネイル（アプリの文脈だけ）。画像サーバーはモックで、1×1 の PNG を返す。
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+const CARD = { asset: 'A123456789', cid: 'bafybmidtnmp3y34aphf6re5nusrvia7j5rzv7kdfy2ke6kobduzguxokla' };
+
+test('サムネイル: アセットを受け取ると、画像サーバーから取り、縮小して保存し、残高の一覧に出す。次からは取り直さない', async ({ browser }) => {
+  const calls: string[] = [];
+  const { page } = await newContext(browser, 'app', { calls, card: { ...CARD, image: PNG } });
+  await createWallet(page);
+  await expect(page.locator('img.thumb')).toHaveCount(1);
+  await expect(page.locator('img.thumb')).toHaveAttribute('src', /^data:image\/(webp|jpeg);base64,/u);
+  expect(calls.filter((c) => c === 'ipfs')).toHaveLength(1);
+  // もう一度ホームを開いても（保存済み）、取り直さずに出る
+  await page.getByRole('link', { name: '設定' }).click();
+  await page.getByRole('link', { name: '残高' }).click();
+  await expect(page.locator('img.thumb')).toHaveCount(1);
+  expect(calls.filter((c) => c === 'ipfs')).toHaveLength(1);
+});
+
+test('サムネイル: 設定で保存数が分かり、一括の確認と削除ができる。画像サーバーの URL も設定できる', async ({ browser }) => {
+  const calls: string[] = [];
+  const { page } = await newContext(browser, 'app', { calls, card: { ...CARD, image: PNG } });
+  await createWallet(page);
+  await expect(page.locator('img.thumb')).toHaveCount(1);
+  await page.getByRole('link', { name: '設定' }).click();
+  await expect(page.getByText(/保存済み: 1 枚/u)).toBeVisible();
+  await expect(page.getByText('IPFS 画像サーバー', { exact: false })).toBeVisible();
+  // 一括の確認: すでに最新なので、取り直さない
+  await page.getByRole('button', { name: '画像を確認して更新する' }).click();
+  await expect(page.getByText('取得 0 件、最新のまま 1 件、失敗 0 件')).toBeVisible();
+  expect(calls.filter((c) => c === 'ipfs')).toHaveLength(1);
+  // 削除してから確認すると、取り込み直す
+  await page.getByRole('button', { name: '保存した画像を削除する' }).click();
+  await expect(page.getByText(/保存済み: 0 枚/u)).toBeVisible();
+  await page.getByRole('button', { name: '画像を確認して更新する' }).click();
+  await expect(page.getByText('取得 1 件、最新のまま 0 件、失敗 0 件')).toBeVisible();
+  expect(calls.filter((c) => c === 'ipfs')).toHaveLength(2);
+});
+
+test('サムネイル: 画像が取れなくても残高は出る（失敗と数えられる）。ブラウザの文脈では、取得も設定の項目も無い', async ({ browser }) => {
+  const calls: string[] = [];
+  const failing = await newContext(browser, 'app', { calls, card: { ...CARD, image: null } });
+  await createWallet(failing.page);
+  await expect(failing.page.getByText('A123456789')).toBeVisible();
+  await expect(failing.page.locator('img.thumb')).toHaveCount(0);
+  await failing.page.getByRole('link', { name: '設定' }).click();
+  await failing.page.getByRole('button', { name: '画像を確認して更新する' }).click();
+  await expect(failing.page.getByText('取得 0 件、最新のまま 0 件、失敗 1 件')).toBeVisible(); // 利用者が押した確認は、失敗したものも取り直す
+
+  // ブラウザの文脈（複製）: 取得も、保存も、設定の項目も無い（記憶容量を増やさない）
+  const browserCalls: string[] = [];
+  const { page } = await newContext(browser, 'browser', { calls: browserCalls, card: { ...CARD, image: PNG } });
+  await page.goto('/');
+  await acceptTerms(page);
+  await page.getByRole('button', { name: 'シードまたは秘密鍵で復元する' }).click();
+  await page.locator('select').first().selectOption('Electrum1');
+  for (const w of wallet.mnemonic.split(' ')) await pickWord(page, w);
+  await page.locator('input[type=password]').nth(0).fill(BROWSER_PASSWORD);
+  await page.locator('input[type=password]').nth(1).fill(BROWSER_PASSWORD);
+  await page.getByRole('button', { name: '復元する' }).click();
+  await expect(page.getByText('A123456789')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('img.thumb')).toHaveCount(0);
+  await page.getByRole('link', { name: '設定' }).click();
+  await expect(page.getByRole('heading', { name: 'モナカードのサムネイル' })).toHaveCount(0);
+  await expect(page.getByText('IPFS 画像サーバー')).toHaveCount(0);
+  expect(browserCalls).not.toContain('ipfs');
+});

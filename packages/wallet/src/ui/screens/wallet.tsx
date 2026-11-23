@@ -1,5 +1,6 @@
 // ホーム・受け取り・送金・メッセージ署名の画面。残高は API から取得するので、どちらの文脈でも見られる。
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { monacardCid } from '@pseudo-mpurse/core';
 import type { SendAssetParams } from '@pseudo-mpurse/protocol';
 import type { AccountInfo } from '../../accounts.ts';
 import { describeError, type ErrorText } from '../../errors.ts';
@@ -7,6 +8,8 @@ import type { MessageKey } from '../../i18n.ts';
 import { HistoryStore } from '../../history-store.ts';
 import { explorerUrl, txLinks } from '../../routes.ts';
 import { localKeyValue } from '../../settings.ts';
+import { toDataUrl } from '../../thumbnail-shrink.ts';
+import type { CardAsset } from '../../thumbnails.ts';
 import {
   amountText, assetList, DEFAULT_FEE_RATE, escapeInvisible, monaToSat, parsePayment, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
   API_OFFLINE_AFTER_MS,
@@ -21,6 +24,8 @@ interface Balances {
   unconfirmed: string;
   xmp: string;
   assets: AssetBalance[];
+  /** モナカードのアセット（サムネイルの取得に使う。説明に画像の CID があるものだけ）。 */
+  cards: CardAsset[];
 }
 
 /** アドレスの残高。アドレスが変わったら前の残高は捨てる（`data` は null に戻り、読み込み中になる）。 */
@@ -56,6 +61,8 @@ function useBalances(address: string | undefined) {
               unconfirmed: String(info.unconfirmed_mona_balance),
               xmp: String(info.xmp_balance),
               assets: (list.data as AssetBalance[]).map((a) => ({ asset: String(a.asset), quantity: String(a.quantity) })),
+              cards: (list.data as { asset: unknown; description?: unknown }[]).flatMap((a) =>
+                monacardCid(a.description) === null ? [] : [{ asset: String(a.asset), description: a.description }]),
             },
           });
         }
@@ -75,9 +82,40 @@ function useBalances(address: string | undefined) {
   return { data, error, loading, reload: () => setTick((n) => n + 1) };
 }
 
+/**
+ * モナカードのサムネイル（アセット名 → 表示用の data URL）。保存済みのものをすぐ出し、アセットを受け取っていて
+ * まだ保存していないものは、画像サーバーから取って保存する（受け取り時の取得）。アプリの文脈だけで、失敗しても画面は変えない。
+ */
+function useThumbnails(cards: readonly CardAsset[] | undefined): ReadonlyMap<string, string> {
+  const { thumbs } = useApp();
+  const [urls, setUrls] = useState<ReadonlyMap<string, string>>(new Map());
+  useEffect(() => {
+    if (thumbs === null || cards === undefined || cards.length === 0) return;
+    let live = true;
+    const load = async (): Promise<void> => {
+      const next = new Map<string, string>();
+      for (const c of cards) {
+        const record = await thumbs.store.get(c.asset);
+        if (record !== null) next.set(c.asset, await toDataUrl(record));
+      }
+      if (live) setUrls(next);
+    };
+    void (async () => {
+      await load();
+      const result = await thumbs.service.sync(cards, { onlyMissing: true });
+      if (result.fetched > 0) await load();
+    })().catch(() => undefined); // サムネイルは飾り。取れなくても残高の表示は変えない
+    return () => {
+      live = false;
+    };
+  }, [cards]);
+  return urls;
+}
+
 export function Home() {
   const { t, selected, accounts, select, go, explorer, gate } = useApp();
   const { data, error, loading, reload } = useBalances(selected?.address);
+  const thumbUrls = useThumbnails(data?.cards);
   if (!selected) return null;
   const link = explorerUrl(explorer, 'address', selected.address);
   const assets = data ? assetList(data.xmp, data.assets) : [];
@@ -105,7 +143,15 @@ export function Home() {
           <p class="mona-balance mono">{data.mona} Mona</p>
           <h2>{t('home.assets')}</h2>
           {assets.length === 0 && <p class="muted">{t('home.noAssets')}</p>}
-          {assets.map((a) => <div class="balance" key={a.asset}><span>{a.asset}</span><span class="mono">{a.quantity}</span></div>)}
+          {assets.map((a) => (
+            <div class="balance" key={a.asset}>
+              <span class="asset-name">
+                {thumbUrls.has(a.asset) && <img class="thumb" src={thumbUrls.get(a.asset)} alt="" width="42" height="60" />}
+                <span>{a.asset}</span>
+              </span>
+              <span class="mono">{a.quantity}</span>
+            </div>
+          ))}
         </>
       )}
       <button class="secondary" disabled={loading} onClick={reload}>{loading && data ? t('home.refreshing') : t('home.refresh')}</button>

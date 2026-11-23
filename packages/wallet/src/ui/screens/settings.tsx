@@ -1,13 +1,15 @@
 // 設定と情報（診断表示）。
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import type { NetworkName } from '@pseudo-mpurse/core';
-import { defaultApiUrl, defaultBlockbookUrl } from '../../config.ts';
+import { defaultApiUrl, defaultBlockbookUrl, defaultIpfsUrl } from '../../config.ts';
 import { AUTO_LOCK_CHOICES, isApiUrl } from '../../settings.ts';
 import { EXTERNAL_LINKS } from '../../routes.ts';
 import type { MessageKey } from '../../i18n.ts';
 import { readEnvironment } from '../../context.ts';
 import { useApp } from '../app.ts';
 import { ErrorLine, ExternalLink, PersistLine, Screen, useAction, useStorage } from '../components.tsx';
+import { formatBytes } from '../../ui-logic.ts';
+import type { CardAsset } from '../../thumbnails.ts';
 
 const AUTO_LOCK_KEYS: Record<(typeof AUTO_LOCK_CHOICES)[number], MessageKey> = {
   1: 'settings.after1m',
@@ -38,10 +40,12 @@ function ConnectedSites() {
 
 /** ネットワークと API の URL。ネットワークごとに別のウォレット（Vault）を持つので、切り替えると読み込み直す。 */
 function NetworkSettings() {
-  const { t, settings, network, apiOffline } = useApp();
+  const { t, settings, network, apiOffline, gate } = useApp();
   const [selected, setSelected] = useState<NetworkName>(network);
   const [url, setUrl] = useState(settings.apiUrl(network) ?? '');
   const [bb, setBb] = useState(settings.blockbookUrl(network) ?? '');
+  const [ipfs, setIpfs] = useState(settings.ipfsUrl(network) ?? '');
+  const showIpfs = gate.context === 'app'; // サムネイルはアプリだけ
   const [invalid, setInvalid] = useState(false);
   const [confirmTestnet, setConfirmTestnet] = useState(false);
   const choose = (n: NetworkName) => {
@@ -49,11 +53,12 @@ function NetworkSettings() {
     setSelected(n);
     setUrl(settings.apiUrl(n) ?? '');
     setBb(settings.blockbookUrl(n) ?? '');
+    setIpfs(settings.ipfsUrl(n) ?? '');
     setInvalid(false);
   };
-  const changed = selected !== network || url.trim() !== (settings.apiUrl(network) ?? '') || bb.trim() !== (settings.blockbookUrl(network) ?? '');
-  const apply = (value: string, blockbook: string) => {
-    if ((value !== '' && !isApiUrl(value)) || (blockbook !== '' && !isApiUrl(blockbook))) {
+  const changed = selected !== network || url.trim() !== (settings.apiUrl(network) ?? '') || bb.trim() !== (settings.blockbookUrl(network) ?? '') || ipfs.trim() !== (settings.ipfsUrl(network) ?? '');
+  const apply = (value: string, blockbook: string, ipfsUrl: string) => {
+    if ([value, blockbook, ipfsUrl].some((u) => u !== '' && !isApiUrl(u))) {
       setInvalid(true);
       return;
     }
@@ -64,6 +69,7 @@ function NetworkSettings() {
     }
     settings.setApiUrl(selected, value === '' ? null : value);
     settings.setBlockbookUrl(selected, blockbook === '' ? null : blockbook);
+    settings.setIpfsUrl(selected, ipfsUrl === '' ? null : ipfsUrl);
     settings.network = selected;
     location.reload();
   };
@@ -80,12 +86,62 @@ function NetworkSettings() {
       <input class="mono" autocomplete="off" spellcheck={false} placeholder={defaultApiUrl(selected)} value={url} onInput={(e) => { setUrl(e.currentTarget.value); setInvalid(false); }} />
       <label>{t('settings.blockbook')}</label>
       <input class="mono" autocomplete="off" spellcheck={false} placeholder={defaultBlockbookUrl(selected)} value={bb} onInput={(e) => { setBb(e.currentTarget.value); setInvalid(false); }} />
+      {showIpfs && (
+        <>
+          <label>{t('settings.ipfs')}</label>
+          <input class="mono" autocomplete="off" spellcheck={false} placeholder={defaultIpfsUrl(selected)} value={ipfs} onInput={(e) => { setIpfs(e.currentTarget.value); setInvalid(false); }} />
+        </>
+      )}
       <p class="muted">{t('settings.apiNote')}</p>
       {invalid && <p class="warn" role="alert">{t('settings.apiInvalid')}</p>}
       {selected === 'testnet' && network !== 'testnet' && <p class="warn" role="alert">{t('network.testnetWarn')}</p>}
       {/* 変更が無いときは押せない（押しても何も変わらず、読み込み直すだけなので） */}
-      <button disabled={!changed} onClick={() => apply(url.trim(), bb.trim())}>{!changed ? t('settings.noChange') : confirmTestnet ? t('network.testnetConfirm') : t('settings.apply')}</button>
-      <button class="secondary" disabled={url === '' && bb === '' && settings.apiUrl(selected) === null && settings.blockbookUrl(selected) === null} onClick={() => { setUrl(''); setBb(''); apply('', ''); }}>{t('settings.apiReset')}</button>
+      <button disabled={!changed} onClick={() => apply(url.trim(), bb.trim(), ipfs.trim())}>{!changed ? t('settings.noChange') : confirmTestnet ? t('network.testnetConfirm') : t('settings.apply')}</button>
+      <button class="secondary" disabled={url === '' && bb === '' && ipfs === '' && settings.apiUrl(selected) === null && settings.blockbookUrl(selected) === null && settings.ipfsUrl(selected) === null} onClick={() => { setUrl(''); setBb(''); setIpfs(''); apply('', '', ''); }}>{t('settings.apiReset')}</button>
+    </>
+  );
+}
+
+/** モナカードのサムネイル（アプリだけ）。所有するすべてのアカウントのモナカードについて、画像の CID を確かめ、変わったもの・取り逃したものを取り込む。 */
+function ThumbnailSettings() {
+  const { t, thumbs, cb, accounts } = useApp();
+  const [stats, setStats] = useState<{ count: number; bytes: number } | null>(null);
+  const [progress, setProgress] = useState<[number, number] | null>(null);
+  const [result, setResult] = useState<{ fetched: number; current: number; failed: number } | null>(null);
+  const action = useAction();
+  const refreshStats = () => void thumbs?.store.stats().then(setStats, () => setStats(null));
+  useEffect(refreshStats, []);
+  if (thumbs === null) return null;
+  const check = () =>
+    void action.run(async () => {
+      setResult(null);
+      setProgress([0, 0]);
+      try {
+        // 持っているアセットを、アカウントごとに、すべてのページから集める（1 ページ 50 件）
+        const owned: CardAsset[] = [];
+        for (const account of accounts) {
+          for (let page = 1; page <= 20; page++) {
+            const r = await cb.getBalances(account.address, page, 50);
+            for (const a of r.data as { asset: unknown; description?: unknown }[]) owned.push({ asset: String(a.asset), description: a.description });
+            if (page * 50 >= Number(r.total)) break;
+          }
+        }
+        setResult(await thumbs.service.sync(owned, { retryFailed: true, onProgress: (done, total) => setProgress([done, total]) }));
+      } finally {
+        setProgress(null);
+        refreshStats();
+      }
+    });
+  return (
+    <>
+      <h2>{t('settings.thumbs')}</h2>
+      <p class="muted">{t('settings.thumbsNote')}</p>
+      {stats !== null && <p>{t('settings.thumbsStored', { count: String(stats.count), size: formatBytes(stats.bytes) })}</p>}
+      <ErrorLine error={action.error} />
+      {progress !== null && <p class="muted" role="status">{t('settings.thumbsChecking', { done: String(progress[0]), total: String(progress[1]) })}</p>}
+      {result !== null && <p class="notice" role="status">{t('settings.thumbsResult', { fetched: String(result.fetched), current: String(result.current), failed: String(result.failed) })}</p>}
+      <button class="secondary" disabled={action.busy} onClick={check}>{t('settings.thumbsCheck')}</button>
+      <button class="secondary" disabled={action.busy || stats === null || stats.count === 0} onClick={() => void thumbs.store.clear().then(() => { setResult(null); refreshStats(); })}>{t('settings.thumbsClear')}</button>
     </>
   );
 }
@@ -131,6 +187,7 @@ export function Settings() {
       <p>{t('settings.usage', { value: storage.usage })}</p>
       <ConnectedSites />
       <NetworkSettings />
+      {gate.context === 'app' && !gate.request && <ThumbnailSettings />}
       {gate.context === 'app' && !gate.request && <button class="secondary" onClick={() => go('export')}>{t('export.title')}</button>}
       <button class="secondary" onClick={() => go('accounts')}>{t('accounts.title')}</button>
       <button class="secondary" onClick={() => go('info')}>{t('info.title')}</button>

@@ -132,6 +132,8 @@ export interface SyncOptions {
   /** true なら、まだ保存していないアセットだけ取る（受け取り時。CID の変更は確かめない）。 */
   readonly onlyMissing?: boolean;
   readonly onProgress?: (done: number, total: number) => void;
+  /** true なら、このページで失敗したものも取り直す（利用者が押した一括の確認。自動の取得は、失敗を繰り返さない）。 */
+  readonly retryFailed?: boolean;
 }
 
 export interface ThumbnailDeps {
@@ -165,7 +167,7 @@ export class ThumbnailService {
     for (const [asset, cid] of cards) {
       const have = stored.get(asset);
       if (have === cid || (options.onlyMissing === true && have !== undefined)) current++;
-      else if (!this.failed.has(`${asset}:${cid}`)) todo.push([asset, cid]);
+      else if (options.retryFailed === true || !this.failed.has(`${asset}:${cid}`)) todo.push([asset, cid]);
     }
     let fetched = 0;
     let failed = 0;

@@ -108,6 +108,8 @@ test('失敗: 1 つの失敗はほかを止めない。失敗は数え、同じ�
   urls.length = 0;
   assert.deepEqual(await service.sync(list), { fetched: 0, current: 1, failed: 0 }); // 失敗したものは、いまは取り直さない
   assert.equal(urls.length, 0);
+  assert.deepEqual(await service.sync(list, { retryFailed: true }), { fetched: 0, current: 1, failed: 2 }); // 利用者の一括の確認は、取り直す
+  assert.equal(urls.length, 2);
 });
 
 test('大きすぎる寸法の画像は、縮小に渡さず拒否する', async () => {
