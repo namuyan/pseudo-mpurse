@@ -17,6 +17,11 @@ export function defaultBlockbookUrl(network: NetworkName): string {
   return network === 'testnet' ? 'https://testnet-blockbook.electrum-mona.org/api/v2' : 'https://blockbook.electrum-mona.org/api/v2';
 }
 
+/** 既定の IPFS 画像サーバー（モナカードのサムネイル。`<URL>/<CID>` で画像が返る）。ネットワークによらず同じ。 */
+export function defaultIpfsUrl(_network: NetworkName): string {
+  return 'https://mcspare.nachatdayo.com/image_server/img';
+}
+
 const settings = new Settings(localKeyValue());
 
 export const NETWORK: NetworkName = settings.network ?? 'mainnet';
@@ -37,5 +42,8 @@ export const MONA_TX_URL: string =
  * 使えないときは、利用者に確かめてから Counterblock の経路（重い）に切り替える（history.tsx）。
  */
 export const BLOCKBOOK_API: string = settings.blockbookUrl(NETWORK) ?? defaultBlockbookUrl(NETWORK);
+
+/** モナカードのサムネイルの取得先（アプリの文脈だけで使う）。設定画面で変えられる（公開版は CSP の connect-src が許すホストだけ）。 */
+export const IPFS_IMAGE_URL: string = settings.ipfsUrl(NETWORK) ?? defaultIpfsUrl(NETWORK);
 
 export const VERSION: string = (env['VITE_VERSION'] as string | undefined) ?? '0.0.0-dev';

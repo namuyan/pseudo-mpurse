@@ -47,6 +47,11 @@ test('ネットワークと API の URL: ネットワークごとに保存し、
   assert.deepEqual([new Settings(kv).blockbookUrl('testnet'), new Settings(kv).blockbookUrl('mainnet')], ['https://bb.example.com/api/v2', null]);
   s.setBlockbookUrl('testnet', null);
   assert.equal(new Settings(kv).blockbookUrl('testnet'), null);
+  s.setIpfsUrl('mainnet', 'https://ipfs.example.com/img');
+  s.setIpfsUrl('testnet', 'ftp://example.com/img'); // 不正なので保存しない
+  assert.deepEqual([new Settings(kv).ipfsUrl('mainnet'), new Settings(kv).ipfsUrl('testnet')], ['https://ipfs.example.com/img', null]);
+  s.setIpfsUrl('mainnet', null);
+  assert.equal(new Settings(kv).ipfsUrl('mainnet'), null);
   s.network = 'testnet';
   s.reset(); // 初期化しても、ネットワークの選択は残す
   assert.equal(new Settings(kv).network, 'testnet');

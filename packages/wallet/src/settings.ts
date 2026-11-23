@@ -125,6 +125,17 @@ export class Settings {
     else if (isApiUrl(url)) this.kv.set(`${PREFIX}blockbook-${network}`, url);
   }
 
+  /** ネットワークごとに利用者が指定した IPFS 画像サーバー（モナカードのサムネイル用。末尾に `/<CID>` をつなげて取得する）の URL（無い・不正なときは null）。 */
+  ipfsUrl(network: NetworkName): string | null {
+    const v = this.kv.get(`${PREFIX}ipfs-${network}`);
+    return v !== null && isApiUrl(v) ? v : null;
+  }
+  /** `null` で既定に戻す。不正な URL は保存しない。 */
+  setIpfsUrl(network: NetworkName, url: string | null): void {
+    if (url === null) this.kv.remove(`${PREFIX}ipfs-${network}`);
+    else if (isApiUrl(url)) this.kv.set(`${PREFIX}ipfs-${network}`, url);
+  }
+
   get selected(): string | null {
     return this.kv.get(`${PREFIX}selected`);
   }
