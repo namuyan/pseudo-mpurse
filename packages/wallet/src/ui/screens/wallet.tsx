@@ -4,7 +4,9 @@ import type { SendAssetParams } from '@pseudo-mpurse/protocol';
 import type { AccountInfo } from '../../accounts.ts';
 import { describeError, type ErrorText } from '../../errors.ts';
 import type { MessageKey } from '../../i18n.ts';
+import { HistoryStore } from '../../history-store.ts';
 import { explorerUrl, txLinks } from '../../routes.ts';
+import { localKeyValue } from '../../settings.ts';
 import {
   amountText, assetList, DEFAULT_FEE_RATE, escapeInvisible, monaToSat, parsePayment, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
 } from '../../ui-logic.ts';
@@ -143,8 +145,10 @@ export interface SendRequest {
   readonly cancel: () => void;
 }
 
+const historyStore = new HistoryStore(localKeyValue());
+
 export function Send(props: { request?: SendRequest } = {}) {
-  const { t, service, selected: appSelected, network, explorer, monaTxUrl, go } = useApp();
+  const { t, service, selected: appSelected, network, explorer, monaTxUrl, go, gate } = useApp();
   const request = props.request;
   const selected = request?.account ?? appSelected;
   const preset = request?.preset;
@@ -222,6 +226,17 @@ export function Send(props: { request?: SendRequest } = {}) {
     void action.run(async () => {
       try {
         const hash = (await service.send(params)).txHash;
+        // 履歴は、アプリの文脈でだけ保存する（history.tsx と同じ）。送金の直後に「未承認」の 1 件を足す（確認されたら、更新で外れる）
+        if (gate.context === 'app') {
+          historyStore.addPending(network, selected.address, {
+            txid: hash,
+            time: Math.floor(Date.now() / 1000),
+            pending: true,
+            direction: params.destination === selected.address ? 'self' : 'out',
+            kind: asset === 'MONA' ? 'mona' : 'asset',
+            legs: [{ counterparty: params.destination, asset, amount: params.amount }],
+          });
+        }
         if (request) request.done(hash);
         else setTxHash(hash);
       } catch (e) {

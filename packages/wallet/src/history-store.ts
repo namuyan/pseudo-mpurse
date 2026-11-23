@@ -64,4 +64,14 @@ export class HistoryStore {
   save(network: NetworkName, address: string, items: readonly HistoryItem[]): void {
     this.kv.set(this.key(network, address), JSON.stringify(items.slice(0, HISTORY_MAX)));
   }
+
+  /**
+   * 送金の直後に、未承認の 1 件を先頭へ足す。履歴を保存していないとき（一度も開いていない）は足さない。
+   * 足すと保存が「ある」扱いになり、最初の取得（開いたとき）が行われなくなるため。その場合は最初の取得で API から出る。
+   */
+  addPending(network: NetworkName, address: string, item: HistoryItem): void {
+    const saved = this.load(network, address);
+    if (saved === null) return;
+    this.save(network, address, [item, ...saved.filter((i) => i.txid !== item.txid)]);
+  }
 }

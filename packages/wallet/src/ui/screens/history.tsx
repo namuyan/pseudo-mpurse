@@ -61,6 +61,12 @@ function HistoryApp() {
   const { items, error, loading, limit, refresh, more } = useHistory(selected?.address);
   if (!selected) return null;
   const label = { in: t('history.in'), out: t('history.out'), self: t('history.self') } as const;
+  // 未承認でも、送金の時刻（端末で足した分）が分かれば並べる。承認済みで時刻が無いものは「時刻不明」
+  const stamp = (item: HistoryItem) => {
+    const when = item.time === null ? (item.pending ? null : t('history.timeUnknown')) : historyTime(item.time, lang);
+    if (!item.pending) return when;
+    return when === null ? t('history.unconfirmed') : `${t('history.unconfirmed')} · ${when}`;
+  };
   return (
     <Screen title={t('history.title')}>
       {loading && items === null && <Spinner />}
@@ -71,7 +77,7 @@ function HistoryApp() {
         <div class="card history" key={item.txid}>
           <div class="history-head">
             <span class={`dir ${item.direction}`}>{label[item.direction]}</span>
-            <span class="muted">{item.pending ? t('history.unconfirmed') : item.time === null ? t('history.timeUnknown') : historyTime(item.time, lang)}</span>
+            <span class="muted">{stamp(item)}</span>
           </div>
           {item.kind === 'other' && <p class="muted">{t('history.other')}</p>}
           {item.legs.map((leg, i) => (

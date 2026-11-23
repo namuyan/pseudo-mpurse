@@ -21,6 +21,18 @@ test('履歴の保存: 往復できる。ネットワーク・アドレスごと
   assert.deepEqual(store.load('mainnet', 'MA'), [item('a')]);
 });
 
+test('送金の直後の未承認: 保存が無いときは足さない。あるときは先頭に足し、同じ txid は 1 つにする', () => {
+  const kv = new MemoryKeyValue();
+  const store = new HistoryStore(kv);
+  const sent: HistoryItem = { ...item('e', true), time: 100, direction: 'out' };
+  store.addPending('mainnet', 'MA', sent);
+  assert.equal(store.load('mainnet', 'MA'), null, '保存が無ければ足さない（最初の取得で出る）');
+  store.save('mainnet', 'MA', [item('a')]);
+  store.addPending('mainnet', 'MA', sent);
+  store.addPending('mainnet', 'MA', sent);
+  assert.deepEqual(store.load('mainnet', 'MA'), [sent, item('a')]);
+});
+
 test('履歴の統合: 新しい方を使う。保存済みの未承認で新しい履歴に無いものは捨て、承認済みの古いものは残す。件数を超えない', () => {
   const merged = mergeHistory([item('a'), item('b')], [item('b', true), item('c', true), item('d')]);
   assert.deepEqual(merged.map((i) => i.txid), [id('a'), id('b'), id('d')]);
