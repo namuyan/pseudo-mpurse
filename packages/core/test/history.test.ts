@@ -15,6 +15,8 @@ const tx = (vin: [string, number][], vout: unknown[], blocktime?: number) => ({
   vout,
   ...(blocktime === undefined ? {} : { blocktime }),
 });
+// `search_raw_transactions` の 1 件（実 API と同じく、承認済みは blocktime と confirmations を持ち、未承認は持たない）
+const found = (txid: string, blocktime?: number) => ({ txid, ...TXS[txid] as object, ...(blocktime === undefined ? {} : { blocktime, confirmations: 10 }) });
 
 // 取引の表（verbose）。P1: 自分の出力を持つ前の取引、P2: 他人の出力を持つ前の取引
 const TXS: Record<string, unknown> = {
@@ -29,13 +31,16 @@ const TXS: Record<string, unknown> = {
 };
 
 // 実 API と同じく、承認済みの取引でも blocktime を返さない（`TXS` の blocktime は、返す API の場合の試験用）
-function server(txids: string[], log: string[] = [], flaky: Set<string> = new Set()): FetchLike {
+function server(txids: string[], log: string[] = [], flaky: Set<string> = new Set(), search: unknown[] | 'error' = []): FetchLike {
   return async (_url, init) => {
     const body = JSON.parse(init.body);
     const method = body.method === 'proxy_to_counterpartyd' ? body.params.method : body.method;
     log.push(method);
     let result: unknown;
-    if (method === 'get_chain_address_info') result = [{ addr: ME, last_txns: txids }];
+    if (method === 'search_raw_transactions') {
+      if (search === 'error') return { json: async () => ({ jsonrpc: '2.0', id: 0, error: { code: -32000, message: 'Server error' } }) };
+      result = search;
+    } else if (method === 'get_chain_address_info') result = [{ addr: ME, last_txns: txids }];
     else if (method === 'getrawtransaction_batch') {
       result = Object.fromEntries(
         (body.params.params.txhash_list as string[]).filter((h) => h in TXS && !flaky.delete(h)).map((h) => [h, TXS[h]]), // flaky: 1 回目は「存在しない」と答える
@@ -83,8 +88,8 @@ test('履歴: MONA の送金・受取・自分宛て・データの取引・MP �
   ]);
   assert.deepEqual(by(D).legs, []);
   assert.deepEqual(by(E).legs, [{ counterparty: ME, asset: 'MONA', amount: '0.30000000' }]);
-  // 呼び出しの回数は少ない（info・取引・入力の元・sends・アセット情報）
-  assert.deepEqual(calls, ['get_chain_address_info', 'getrawtransaction_batch', 'getrawtransaction_batch', 'get_sends', 'get_mempool', 'get_blocks', 'get_assets_info']);
+  // 呼び出しの回数は少ない（info・全取引・取引・入力の元・sends・アセット情報）
+  assert.deepEqual(calls, ['get_chain_address_info', 'search_raw_transactions', 'getrawtransaction_batch', 'getrawtransaction_batch', 'get_sends', 'get_mempool', 'get_blocks', 'get_assets_info']);
 });
 
 test('履歴: blocktime が無くても（実 API）、mempool に無ければ未承認にしない', async () => {
@@ -105,4 +110,32 @@ test('履歴: 取引が無ければ空（以降の呼び出しをしない）。
   assert.deepEqual(calls, ['get_chain_address_info']);
   const items = await loadHistory(new Counterblock('http://x', server(['zz', id('9'), A])), ME);
   assert.deepEqual(items.map((i) => i.txid), [A]);
+});
+
+test('履歴: search_raw_transactions の blocktime で、MONA だけの取引の時刻が分かる。MP の送金は block_index の時刻を優先する', async () => {
+  const search = [found(A, 1000), found(B, 2000), found(C, 3000)]; // 古い順
+  const items = await loadHistory(new Counterblock('http://x', server([C, B, A], [], new Set(), search)), ME);
+  const by = (t: string) => items.find((i) => i.txid === t)!;
+  assert.equal(by(A).time, 1000);
+  assert.equal(by(B).time, 2000);
+  assert.equal(by(C).time, 9007); // get_sends の block_index → get_blocks
+  assert.deepEqual(items.map((i) => i.pending), [false, false, false]);
+});
+
+test('履歴: get_blocks が失敗しても、search_raw_transactions の時刻で MP の送金の時刻が出る', async () => {
+  const base = server([C], [], new Set(), [found(C, 3000)]);
+  const failBlocks: FetchLike = async (url, init) => (JSON.parse(init.body).params?.method === 'get_blocks' ? { json: async () => ({ jsonrpc: '2.0', id: 0, error: { code: -32000, message: 'x' } }) } : base(url, init));
+  const items = await loadHistory(new Counterblock('http://x', failBlocks), ME);
+  assert.equal(items[0]!.time, 3000);
+});
+
+test('履歴: search_raw_transactions で blocktime も confirmations も無い取引は未承認。last_txns に無くても先頭に出す（MONA だけでも）', async () => {
+  const search = [found(A, 1000), found(F)]; // F は未承認（blocktime なし）。last_txns には A だけ
+  const items = await loadHistory(new Counterblock('http://x', server([A], [], new Set(), search)), ME);
+  assert.deepEqual(items.map((i) => [i.txid, i.pending, i.time]), [[F, true, null], [A, false, 1000]]);
+});
+
+test('履歴: search_raw_transactions が失敗しても履歴は出す（未承認にはしない）', async () => {
+  const items = await loadHistory(new Counterblock('http://x', server([B, A], [], new Set(), 'error')), ME);
+  assert.deepEqual(items.map((i) => [i.txid, i.pending]), [[B, false], [A, false]]);
 });
