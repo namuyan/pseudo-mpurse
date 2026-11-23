@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import preact from '@preact/preset-vite';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { seoPlugin } from './seo.ts';
 
 // 同じコードを 2 つの URL 階層で配信する。
 //   /app/      … アプリ（PWA）。manifest の scope はこの階層に絞る（インストールして使う、鍵の親）
@@ -15,7 +16,8 @@ const vercel = JSON.parse(readFileSync(page('../../vercel.json'), 'utf8')) as { 
 const siteHeaders = Object.fromEntries(vercel.headers[0]!.headers.map((h) => [h.key, h.value]));
 
 export default defineConfig({
-  plugins: [preact()],
+  // OGP・robots・sitemap は、公開用のビルド（環境変数 PSEUDO_MPURSE_WALLET_ORIGIN。シムと同じ値）で絶対 URL と一緒に入る。seo.ts
+  plugins: [preact(), seoPlugin(process.env['PSEUDO_MPURSE_WALLET_ORIGIN'])],
   preview: { headers: siteHeaders },
   build: {
     target: 'es2022',

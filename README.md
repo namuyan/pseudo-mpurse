@@ -91,6 +91,8 @@ PSEUDO_MPURSE_WALLET_ORIGIN=https://monakeys.org npm run build -w @pseudo-mpurse
 PSEUDO_MPURSE_WALLET_ORIGIN=https://monakeys.org npm run build:site
 ```
 
+検索・SNS 向けのメタ情報（OGP・Twitter Card・canonical・JSON-LD）と `robots.txt`・`sitemap.xml` は、ウォレットのビルドで同じ環境変数から作ります（`packages/wallet/seo.ts`）。**検索に載せるのは、オリジンが `https://monakeys.org` のときだけ**で、それ以外（未設定の開発、`*.vercel.app` での試験）は `noindex`・`Disallow: /` になります。OGP 画像は `packages/wallet/public/app/ogp-1200.png`（1200×630）です。
+
 配信の設定は [`vercel.json`](vercel.json) です（CSP・HSTS など。`/shim/*` だけ、他のサイトから読み込めるよう CORS・CORP を開けます）。公開したウォレットのオリジンには、認証（Basic 認証、Vercel の Deployment Protection）をかけないでください（`manifest.json` が 401 になり、インストールできなくなります）。
 
 `.npmrc` で、依存パッケージのインストールスクリプトを無効にしています（`ignore-scripts=true`）。新しい依存を追加するときは、本当に必要かどうか、推移的な依存の数、保守の状況を確認してください。
