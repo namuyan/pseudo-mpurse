@@ -59,6 +59,7 @@ export { SIGHASH_ALL, sighashAll, signP2pkhInputs } from './tx-sign.ts';
 export type { SignResult } from './tx-sign.ts';
 export { buildSend, checkSendOutputs, MAX_DATA_OUTPUT_SAT, sendAsset } from './send.ts';
 export type { BuiltSend, MemoType, SendParams } from './send.ts';
+export { isCid, monacardCid } from './monacard.ts';
 export { Blockbook, BlockbookError } from './blockbook.ts';
 export type { BlockbookFetch } from './blockbook.ts';
 export { formatUnits, loadHistory } from './history.ts';
