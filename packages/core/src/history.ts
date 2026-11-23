@@ -11,6 +11,8 @@
 // `search_raw_transactions` は件数を絞れず、そのアドレスの全取引を返す（取引の多いアドレスでは重い）。そのため、保存済みの履歴（`known`）に無い
 // MONA だけの取引か、保存済みの未承認があるときだけ呼ぶ。取れなければ使わない（時刻は分からない）。
 // （Counterblock の `get_raw_transactions` は、`start_ts`・`end_ts` で絞れるが MP の取引だけで、MONA だけの取引を含まない。2026-11-23 に実 API で確認）
+// MONA の情報源は 2 通り。`blockbook` を渡すと Blockbook（`blockbook.ts`）の 1 回の取得で、MONA の取引の時刻・未承認・入出力が揃う（アセットは 3 の
+// `get_sends`）。Blockbook を使えないとき（呼び出し側が利用者に確かめたあと）は、上の `last_txns` + `search_raw_transactions` の経路（重い）。
 // 参照実装の拡張機能にはこの画面は無い。表示用の読み取りだけで、署名・検証には使わない（07 章の検証とは別）。
 //
 // 表示の方針:
@@ -18,6 +20,7 @@
 // - MONA だけの取引は、自分の入力があれば「送金」（自分以外への出力の額）、なければ「受取」（自分への出力の額。相手は入力の元の送り主）。
 // - MP・DAM の他の取引（OP_RETURN・マルチシグのデータを持つもの）は、額を出さず `other` にする（意味を取り違えないため）。
 
+import type { Blockbook } from './blockbook.ts';
 import type { Counterblock } from './counterblock.ts';
 
 export interface HistoryLeg {
@@ -59,7 +62,6 @@ export function formatUnits(quantity: bigint): string {
 interface Output {
   readonly addresses: readonly string[];
   readonly sat: bigint;
-  readonly type: string;
 }
 
 interface Tx {
@@ -79,7 +81,7 @@ function parseTx(v: unknown): Tx | null {
     const spk = isObject(o['scriptPubKey']) ? o['scriptPubKey'] : {};
     const type = typeof spk['type'] === 'string' ? spk['type'] : '';
     if (type === 'nulldata' || type === 'multisig') hasData = true;
-    outputs[o['n']] = { addresses: asArray(spk['addresses']).filter((a): a is string => typeof a === 'string'), sat: sat(o['value']), type };
+    outputs[o['n']] = { addresses: asArray(spk['addresses']).filter((a): a is string => typeof a === 'string'), sat: sat(o['value']) };
   }
   const inputs = asArray(v['vin']).flatMap((i) => (isObject(i) && typeof i['txid'] === 'string' && typeof i['vout'] === 'number' ? [{ txid: i['txid'], vout: i['vout'] }] : []));
   const time = typeof v['blocktime'] === 'number' ? v['blocktime'] : null;
@@ -167,13 +169,117 @@ interface Send {
   readonly block: number | null;
 }
 
+const SENDS_FILTER = (address: string) => ({
+  filters: [{ field: 'source', op: '==', value: address }, { field: 'destination', op: '==', value: address }],
+  filterop: 'or',
+  order_by: 'block_index',
+  order_dir: 'desc',
+});
+
+function fetchSends(client: Client, address: string, limit: number): Promise<unknown> {
+  return client.cp('get_sends', { ...SENDS_FILTER(address), limit });
+}
+
+/** `get_sends` の行を、txid ごとにまとめる（無効な送金は除く）。 */
+function parseSends(rows: unknown): Map<string, Send[]> {
+  const sends = new Map<string, Send[]>();
+  for (const r of asArray(rows)) {
+    if (!isObject(r) || typeof r['tx_hash'] !== 'string' || r['status'] !== 'valid') continue;
+    const quantity = typeof r['quantity'] === 'number' && Number.isSafeInteger(r['quantity']) ? BigInt(r['quantity']) : null;
+    if (quantity === null || typeof r['source'] !== 'string' || typeof r['destination'] !== 'string' || typeof r['asset'] !== 'string') continue;
+    const list = sends.get(r['tx_hash']) ?? [];
+    list.push({ source: r['source'], destination: r['destination'], asset: r['asset'], quantity, block: typeof r['block_index'] === 'number' ? r['block_index'] : null });
+    sends.set(r['tx_hash'], list);
+  }
+  return sends;
+}
+
+/** アセットが分割可能か（表示の桁数）。取れなければ、分割可能として扱う。 */
+async function fetchDivisible(client: Client, assetNames: readonly string[]): Promise<Map<string, boolean>> {
+  const divisible = new Map<string, boolean>();
+  const assets = [...new Set(assetNames)];
+  if (assets.length > 0) {
+    const list = await client.cb('get_assets_info', { assetsList: assets });
+    for (const a of asArray(list)) if (isObject(a) && typeof a['asset'] === 'string') divisible.set(a['asset'], a['divisible'] !== false);
+  }
+  return divisible;
+}
+
+/** MP（アセット）の送金の行。 */
+function assetItem(txid: string, time: number | null, pending: boolean, address: string, sent: readonly Send[], divisible: ReadonlyMap<string, boolean>): HistoryItem {
+  const legs: HistoryLeg[] = [];
+  let out = false;
+  let inn = false;
+  for (const s of sent) {
+    const amount = divisible.get(s.asset) === false ? s.quantity.toString() : formatUnits(s.quantity);
+    if (s.source === address) {
+      out = true;
+      legs.push({ counterparty: s.destination, asset: s.asset, amount });
+    } else {
+      inn = true;
+      legs.push({ counterparty: s.source, asset: s.asset, amount });
+    }
+  }
+  return { txid, time, pending, direction: out && !inn && legs.every((l) => l.counterparty === address) ? 'self' : out ? 'out' : 'in', kind: 'asset', legs };
+}
+
+/**
+ * MONA の取引の行（MP の送金でない取引）。`inputs`: 入力ごとの元の出力のアドレス。`outs`: アドレスを持つ出力。`hasData`: データの出力（OP_RETURN・マルチシグ）がある。
+ * 自分に関係する出力が無ければ（インデックスの都合で混ざった）null。
+ */
+function monaItem(txid: string, time: number | null, pending: boolean, address: string, inputs: readonly (readonly string[])[], outputs: readonly Output[], hasData: boolean): HistoryItem | null {
+  const senders: string[] = [];
+  let mine = false;
+  for (const addrs of inputs) {
+    if (addrs.includes(address)) mine = true;
+    for (const a of addrs) if (!senders.includes(a)) senders.push(a);
+  }
+  if (hasData) return { txid, time, pending, direction: mine ? 'out' : 'in', kind: 'other', legs: [] };
+  const outs = outputs.filter((o) => o.sat > 0n && o.addresses.length > 0);
+  if (mine) {
+    const toOthers = outs.filter((o) => o.addresses[0] !== address);
+    if (toOthers.length === 0) {
+      return { txid, time, pending, direction: 'self', kind: 'mona', legs: [{ counterparty: address, asset: 'MONA', amount: formatUnits(outs.reduce((n, o) => n + o.sat, 0n)) }] };
+    }
+    const byAddress = new Map<string, bigint>();
+    for (const o of toOthers) byAddress.set(o.addresses[0]!, (byAddress.get(o.addresses[0]!) ?? 0n) + o.sat);
+    return { txid, time, pending, direction: 'out', kind: 'mona', legs: [...byAddress].map(([counterparty, n]) => ({ counterparty, asset: 'MONA', amount: formatUnits(n) })) };
+  }
+  const received = outs.filter((o) => o.addresses[0] === address).reduce((n, o) => n + o.sat, 0n);
+  if (received === 0n) return null;
+  return { txid, time, pending, direction: 'in', kind: 'mona', legs: [{ counterparty: senders[0] ?? '', asset: 'MONA', amount: formatUnits(received) }] };
+}
+
+/**
+ * Blockbook の経路。取引の一覧（新しい順・時刻・未承認）は Blockbook、アセットの送金は `get_sends`。
+ * MP の送金は、アセットの行だけを出す（MONA の出力は、受取人への少額とおつり）。`known` にある保存済みの未承認は、Blockbook がまだデータの取引
+ * としか見せない（アセットが分からない）ので、そのまま使う。Blockbook が使えなければ `BlockbookError`（Counterblock の失敗はそのまま投げる）。
+ */
+async function loadViaBlockbook(client: Client, blockbook: Blockbook, address: string, limit: number, known: readonly HistoryItem[]): Promise<HistoryItem[]> {
+  const { txs } = await blockbook.addressTxs(address, limit);
+  if (txs.length === 0) return [];
+  const sends = parseSends(await fetchSends(client, address, limit));
+  const divisible = await fetchDivisible(client, txs.flatMap((t) => (sends.get(t.txid) ?? []).map((s) => s.asset)));
+  const local = new Map(known.filter((i) => i.pending).map((i) => [i.txid, i]));
+  return txs.flatMap((t) => {
+    const sent = sends.get(t.txid);
+    if (sent !== undefined) return [assetItem(t.txid, t.time, t.pending, address, sent, divisible)];
+    const saved = t.pending ? local.get(t.txid) : undefined;
+    if (saved !== undefined) return [saved];
+    const item = monaItem(t.txid, t.time, t.pending, address, t.inputs, t.outputs, t.hasData);
+    return item === null ? [] : [item];
+  });
+}
+
 /**
  * 新しい順に、最大 `limit` 件の履歴。`known`（保存済みの履歴）にある承認済みの取引は、取り直さずにそのまま使う。
  * 取引の多いアドレスで重くならないよう、重い `search_raw_transactions`（全取引）は、時刻が要る取引（`known` に無い MONA だけの取引、
  * 保存済みの未承認）があるときだけ呼ぶ。新しい取引が無ければ、`get_chain_address_info` の 1 回で終わる。
+ * `blockbook` があれば Blockbook の経路（`loadViaBlockbook`。`known` は保存済みの未承認の引き継ぎだけに使う）。
  * （`get_raw_transactions` は MP の取引だけで、MONA だけの取引を含まず、内部で多数の問い合わせをするので使わない。12 章 V16）
  */
-export async function loadHistory(client: Client, address: string, limit = 20, known: readonly HistoryItem[] = []): Promise<HistoryItem[]> {
+export async function loadHistory(client: Client, address: string, limit = 20, known: readonly HistoryItem[] = [], blockbook?: Blockbook): Promise<HistoryItem[]> {
+  if (blockbook !== undefined) return loadViaBlockbook(client, blockbook, address, limit, known);
   const info = await client.cb('get_chain_address_info', { addresses: [address], with_uxtos: false, with_last_txn_hashes: limit });
   const last = isObject(asArray(info)[0]) ? (asArray(info)[0] as Json)['last_txns'] : [];
   const confirmedIds = asArray(last).filter((t): t is string => typeof t === 'string' && TXID.test(t)).slice(0, limit);
@@ -185,22 +291,8 @@ export async function loadHistory(client: Client, address: string, limit = 20, k
   const storedPending = known.filter((i) => i.pending);
   if (newIds.length === 0 && storedPending.length === 0) return confirmedIds.flatMap((t) => done.get(t) ?? []);
 
-  const rows = await client.cp('get_sends', {
-    filters: [{ field: 'source', op: '==', value: address }, { field: 'destination', op: '==', value: address }],
-    filterop: 'or',
-    order_by: 'block_index',
-    order_dir: 'desc',
-    limit,
-  });
-  const sends = new Map<string, Send[]>();
-  for (const r of asArray(rows)) {
-    if (!isObject(r) || typeof r['tx_hash'] !== 'string' || r['status'] !== 'valid') continue;
-    const quantity = typeof r['quantity'] === 'number' && Number.isSafeInteger(r['quantity']) ? BigInt(r['quantity']) : null;
-    if (quantity === null || typeof r['source'] !== 'string' || typeof r['destination'] !== 'string' || typeof r['asset'] !== 'string') continue;
-    const list = sends.get(r['tx_hash']) ?? [];
-    list.push({ source: r['source'], destination: r['destination'], asset: r['asset'], quantity, block: typeof r['block_index'] === 'number' ? r['block_index'] : null });
-    sends.set(r['tx_hash'], list);
-  }
+  const rows = await fetchSends(client, address, limit);
+  const sends = parseSends(rows);
 
   // MONA だけの新しい取引、または保存済みの未承認があるときだけ、全取引から時刻と未承認を得る。
   // `last_txns` に無い未承認の取引（送金の直後）は、先頭（新しい方）に足す
@@ -222,12 +314,7 @@ export async function loadHistory(client: Client, address: string, limit = 20, k
     fetchPending(client),
     fetchBlockTimes(client, [...new Set(sentIds.flatMap((t) => (sends.get(t) ?? []).flatMap((s) => (s.block === null ? [] : [s.block]))))]),
   ]);
-  const divisible = new Map<string, boolean>();
-  const assets = [...new Set(sentIds.flatMap((t) => (sends.get(t) ?? []).map((s) => s.asset)))];
-  if (assets.length > 0) {
-    const list = await client.cb('get_assets_info', { assetsList: assets });
-    for (const a of asArray(list)) if (isObject(a) && typeof a['asset'] === 'string') divisible.set(a['asset'], a['divisible'] !== false);
-  }
+  const divisible = await fetchDivisible(client, sentIds.flatMap((t) => (sends.get(t) ?? []).map((s) => s.asset)));
 
   const items = new Map<string, HistoryItem>();
   for (const txid of ids) {
@@ -237,50 +324,13 @@ export async function loadHistory(client: Client, address: string, limit = 20, k
     const block = sent?.find((s) => s.block !== null)?.block ?? null;
     const time = pending ? null : (block !== null ? blockTimes.get(block) : undefined) ?? tx?.time ?? null;
     if (sent !== undefined) {
-      const legs: HistoryLeg[] = [];
-      let out = false;
-      let inn = false;
-      for (const s of sent) {
-        const amount = divisible.get(s.asset) === false ? s.quantity.toString() : formatUnits(s.quantity);
-        if (s.source === address) {
-          out = true;
-          legs.push({ counterparty: s.destination, asset: s.asset, amount });
-        } else {
-          inn = true;
-          legs.push({ counterparty: s.source, asset: s.asset, amount });
-        }
-      }
-      items.set(txid, { txid, time, pending, direction: out && !inn && legs.every((l) => l.counterparty === address) ? 'self' : out ? 'out' : 'in', kind: 'asset', legs });
+      items.set(txid, assetItem(txid, time, pending, address, sent, divisible));
       continue;
     }
     if (tx === null) continue; // 中身が取れない取引は出さない
-    // 自分の入力があるか、入力の元の送り主
-    const senders: string[] = [];
-    let mine = false;
-    for (const i of tx.inputs) {
-      const addrs = (txs.get(i.txid) ?? prev.get(i.txid))?.outputs[i.vout]?.addresses ?? [];
-      if (addrs.includes(address)) mine = true;
-      for (const a of addrs) if (!senders.includes(a)) senders.push(a);
-    }
-    if (tx.hasData) {
-      items.set(txid, { txid, time, pending, direction: mine ? 'out' : 'in', kind: 'other', legs: [] });
-      continue;
-    }
-    const outs = tx.outputs.filter((o): o is Output => o !== undefined && o.sat > 0n && o.addresses.length > 0);
-    if (mine) {
-      const toOthers = outs.filter((o) => o.addresses[0] !== address);
-      if (toOthers.length === 0) {
-        items.set(txid, { txid, time, pending, direction: 'self', kind: 'mona', legs: [{ counterparty: address, asset: 'MONA', amount: formatUnits(outs.reduce((n, o) => n + o.sat, 0n)) }] });
-      } else {
-        const byAddress = new Map<string, bigint>();
-        for (const o of toOthers) byAddress.set(o.addresses[0]!, (byAddress.get(o.addresses[0]!) ?? 0n) + o.sat);
-        items.set(txid, { txid, time, pending, direction: 'out', kind: 'mona', legs: [...byAddress].map(([counterparty, n]) => ({ counterparty, asset: 'MONA', amount: formatUnits(n) })) });
-      }
-    } else {
-      const received = outs.filter((o) => o.addresses[0] === address).reduce((n, o) => n + o.sat, 0n);
-      if (received === 0n) continue; // 自分に関係する出力が無い（インデックスの都合で混ざった）
-      items.set(txid, { txid, time, pending, direction: 'in', kind: 'mona', legs: [{ counterparty: senders[0] ?? '', asset: 'MONA', amount: formatUnits(received) }] });
-    }
+    const inputs = tx.inputs.map((i) => (txs.get(i.txid) ?? prev.get(i.txid))?.outputs[i.vout]?.addresses ?? []);
+    const item = monaItem(txid, time, pending, address, inputs, tx.outputs.filter((o): o is Output => o !== undefined), tx.hasData);
+    if (item !== null) items.set(txid, item);
   }
   // `get_chain_address_info` の順（新しい順）を保つ。未承認は先頭へ。（時刻が分からない取引があるので、時刻では並べ替えない）
   const all = [...freshIds, ...confirmedIds].flatMap((t) => items.get(t) ?? done.get(t) ?? []);
