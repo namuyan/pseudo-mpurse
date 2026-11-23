@@ -177,4 +177,12 @@ monakeys でだけ起きるエラー:
 
 ### Testnet
 
-ウォレットのオリジンは Mainnet と Testnet で共通です（利用者が設定で切り替えます）。開発中のサイトでは、Testnet 用のシムをビルドして使ってください（`PSEUDO_MPURSE_NETWORK=testnet`。[README.md](README.md) の「公開用のビルド」）。Testnet 用のシムの公開の配布は未定です。
+ウォレットとシムは、Mainnet と Testnet の両方を持ちます（ビルドでネットワークは指定しません）。シムは、既定で Mainnet として動きます。Testnet で試すサイトは、意図して `is_testnet` 属性を付けてください。
+
+```html
+<script src="https://monakeys.org/shim/<version>/pseudo-mpurse.js" is_testnet></script>
+```
+
+- 属性が無い（Mainnet 用の）サイトは、**Testnet のウォレットでは使えません**（ウォレットがエラーを表示します）。
+- `is_testnet` を付けたサイトを、Mainnet のウォレットで開くと、Testnet への切り替えを案内します（Testnet のコインに価値はありません）。
+- 利用者がウォレットの設定で Testnet に切り替えるときは、注意の表示のあと、もう一度確認します。

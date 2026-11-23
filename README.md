@@ -82,11 +82,11 @@ npx playwright test -c packages/wallet # 実ブラウザの通し試験（Chrome
 
 ### 公開用のビルド
 
-シムのビルドでは、ウォレットのオリジンとネットワークを固定で埋め込みます。
+シムのビルドでは、ウォレットのオリジンを固定で埋め込みます。ネットワークはビルドで指定しません（シムは Mainnet・Testnet の両方の API を持ち、読み込んだ `<script>` の `is_testnet` 属性で選びます。[HOWTOUSE.md](HOWTOUSE.md) の「Testnet」）。
 
 ```bash
-# シム（ネットワークは mainnet か testnet）
-PSEUDO_MPURSE_WALLET_ORIGIN=https://monakeys.org PSEUDO_MPURSE_NETWORK=mainnet npm run build -w @pseudo-mpurse/shim
+# シム
+PSEUDO_MPURSE_WALLET_ORIGIN=https://monakeys.org npm run build -w @pseudo-mpurse/shim
 # 公開用のサイト一式（ウォレット + dist/shim/<version>/）。オリジンの指定が無ければ止まります
 PSEUDO_MPURSE_WALLET_ORIGIN=https://monakeys.org npm run build:site
 ```

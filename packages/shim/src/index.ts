@@ -3,19 +3,24 @@
 // 本物の window.mpurse（拡張機能）があればそれに委譲し、無ければ PseudoMpurse として振る舞う。
 // 鍵・シード・パスワードは扱わない。承認・署名はウォレットのポップアップへ取り次ぐ。
 // ウォレットのオリジン・API はビルド時に埋め込む（scripts/build.mjs。データ属性などでは差し替えられない）。
+// ネットワークは、読み込んだ <script> タグの `is_testnet` 属性で決める（Q39）。無ければ Mainnet。コンテンツの設置者が意図して付けない限り、
+// Testnet のウォレットでは使えない（ウォレットがエラーを返す）。
 
 import { Counterblock } from '@pseudo-mpurse/core';
-import { CONNECT_PATH, PROTOCOL_VERSION } from '@pseudo-mpurse/protocol';
+import { CONNECT_PATH, PROTOCOL_VERSION, type Network } from '@pseudo-mpurse/protocol';
+import { networkOf } from './network.ts';
 import { AddressCache } from './address-cache.ts';
 import { WalletClient } from './client.ts';
 import { install, type ReadyKind, type WindowLike } from './install.ts';
 import { PseudoMpurse } from './mpurse.ts';
 import { createOverlay } from './overlay.ts';
 
+const network: Network = typeof document === 'undefined' ? 'mainnet' : networkOf(document.currentScript);
+
 export const shimInfo = {
   walletOrigin: __WALLET_ORIGIN__,
-  network: __NETWORK__,
-  apiUrl: __API_URL__,
+  network,
+  apiUrl: __API_URLS__[network],
   version: __SHIM_VERSION__,
   protocol: PROTOCOL_VERSION,
 } as const;

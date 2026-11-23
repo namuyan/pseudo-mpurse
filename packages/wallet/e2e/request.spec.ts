@@ -25,15 +25,15 @@ raw.onclick = () => show(window.mpurse.signRawTransaction(window.RAW));
 rawsend.onclick = () => show(window.mpurse.sendRawTransaction(window.RAW));
 </script>`;
 
-async function setup(browser: Parameters<typeof newContext>[0], shim = SHIM): Promise<{ context: BrowserContext; site: Page; address: string; broadcast: string[] }> {
+async function setup(browser: Parameters<typeof newContext>[0], testnetSite = false): Promise<{ context: BrowserContext; site: Page; address: string; broadcast: string[] }> {
   const broadcast: string[] = [];
   const { context, page } = await newContext(browser, 'app', { broadcast });
   const address = await createWallet(page);
   await context.route(`${SITE}/**`, (route) => {
     const path = new URL(route.request().url()).pathname;
     return path === '/pseudo-mpurse.js'
-      ? route.fulfill({ contentType: 'text/javascript', body: shim })
-      : route.fulfill({ contentType: 'text/html', body: PAGE });
+      ? route.fulfill({ contentType: 'text/javascript', body: SHIM })
+      : route.fulfill({ contentType: 'text/html', body: testnetSite ? PAGE.replace('<script src=', '<script is_testnet src=') : PAGE }); // Testnet は、設置者が <script is_testnet> と書いたとき（Q39）
   });
   const site = await context.newPage();
   await site.goto(`${SITE}/`);
@@ -255,13 +255,8 @@ test('signRawTransaction: enhanced send の送り先（データの中）と数�
 });
 
 // Q39: シムのネットワークとウォレットの選択中のネットワークが違うときは、処理せず、切り替えるか拒否するかを選ばせる
-const TESTNET_SHIM = (() => {
-  expect(SHIM).toContain('network:"mainnet"');
-  return SHIM.replace('network:"mainnet"', 'network:"testnet"');
-})();
-
 test('ネットワークの食い違い: 承認済みでも処理せず、拒否すると Network mismatch。切り替えると読み込み直す', async ({ browser }) => {
-  const { site } = await setup(browser, TESTNET_SHIM);
+  const { site } = await setup(browser, true);
   const popup = await openPopup(site, 'addr');
   await unlock(popup);
   await expect(popup.getByText('このサイトは Testnet 用ですが、ウォレットは Mainnet を選択中です。')).toBeVisible();

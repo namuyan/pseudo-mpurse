@@ -5,7 +5,5 @@
 declare const __WALLET_ORIGIN__: string;
 /** シムのバージョン（package.json の version）。 */
 declare const __SHIM_VERSION__: string;
-/** 読み取り系（counterBlock など）がつなぐ API（ネットワークごとに別のビルド。10 章）。 */
-declare const __API_URL__: string;
-/** このシムのネットワーク（'mainnet' | 'testnet'。ネットワークごとに別のビルド。要求に載せる。Q39）。 */
-declare const __NETWORK__: 'mainnet' | 'testnet';
+/** 読み取り系（counterBlock など）がつなぐ API（ネットワークごと。シムは両方を持ち、`is_testnet` 属性で選ぶ。Q39）。 */
+declare const __API_URLS__: { readonly mainnet: string; readonly testnet: string };
