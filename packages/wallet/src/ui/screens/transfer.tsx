@@ -122,11 +122,13 @@ function BrowserSide() {
         </>
       ) : (
         <>
-          <p>{t('transfer.browserStep1')}</p>
-          <CopyButton text={pending.text} label="transfer.copyRequest" />
           <h2>{t('transfer.codeLabel')}</h2>
           <div class="code">{pending.code}</div>
           <p class="warn">{t('transfer.codeWarn')}</p>
+          {/* コードを覚えてから要求をコピーする順。以降（応答の貼り付け）とは別の操作なので、区切り線で分ける */}
+          <p>{t('transfer.browserStep1')}</p>
+          <CopyButton text={pending.text} label="transfer.copyRequest" />
+          <hr class="divider" />
           <p>{t('transfer.browserStep3')}</p>
           <ErrorLine error={action.error} />
           {notice !== null && <p class="warn" role="alert">{t(`transfer.${notice}` as const)}</p>}

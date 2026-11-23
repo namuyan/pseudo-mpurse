@@ -23,7 +23,13 @@ test('転送の往復: アプリ → ブラウザ（別のストレージ）。�
   const code = (await web.page.locator('.code').innerText()).trim();
   expect(code).toMatch(/^[1-9A-HJ-NP-Za-km-z]{4}-[1-9A-HJ-NP-Za-km-z]{4}$/u);
   await expect(web.page.getByText('この文字列を覚えてください')).toBeVisible();
-  await web.page.getByRole('button', { name: '要求をコピー' }).click();
+  // 「要求をコピー」は、確認コードと注意書きの後ろ。応答の貼り付けとは区切り線で分ける
+  const copy = web.page.getByRole('button', { name: '要求をコピー' });
+  const warnBox = await web.page.getByText('この文字列を覚えてください').boundingBox();
+  const copyBox = await copy.boundingBox();
+  expect(copyBox!.y).toBeGreaterThan(warnBox!.y);
+  await expect(web.page.locator('hr.divider')).toBeVisible();
+  await copy.click();
   const request = await clipboard(web.page);
 
   // アプリ: 残高の画面の「ブラウザへ転送」。アカウントを選び、パスワードを入力して、要求を貼り付ける
