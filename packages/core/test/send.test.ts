@@ -95,7 +95,8 @@ test('サーバーの tx を信用しない: 宛先以外への出力・金額�
     ['MONA の宛先への金額が多い', [out(K1, 150_000_001n), out(K0, 1n)], /unexpected amount/],
     ['MONA の宛先への金額が少ない', [out(K1, 149_999_999n)], /unexpected amount/],
     ['宛先への出力が無い', [out(K0, 150_000_000n)], /unexpected amount/],
-    ['OP_RETURN に金額', [out(K1, 150_000_000n), data(1n)], /unexpected output/],
+    ['MONA だけの送金にデータ出力（OP_RETURN）', [out(K1, 150_000_000n), data(0n), out(K0, 1n)], /unexpected data output in a MONA transfer/],
+    ['OP_RETURN に金額（トークンでも）', [out(K1, 150_000_000n), data(1n)], /unexpected (output|data output)/],
     ['標準でない出力', [out(K1, 150_000_000n), { value: 0n, script: Uint8Array.of(0x51) }], /unexpected output/],
   ];
   for (const [name, outputs, m] of cases) {

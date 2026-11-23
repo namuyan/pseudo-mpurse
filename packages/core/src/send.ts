@@ -2,7 +2,7 @@
 //
 // `create_send` が返す tx は、サーバーが組み立てたもので、信用しない。署名の前に、
 //  - 入力がすべて自分の P2PKH であること（署名できた入力の数で確かめる）
-//  - 出力が、宛先・自分（おつり）・データ運搬（OP_RETURN・multisig）だけで、宛先への金額が依頼どおりであること
+//  - 出力が、宛先・自分（おつり）・データ運搬（OP_RETURN・multisig。MONA だけの送金には無いはず）だけで、宛先への金額が依頼どおりであること
 // を確かめる（`checkSendOutputs`）。手数料は、前の出力の金額が tx に無いので、ここでは確かめない
 // （07 章の検証。Phase 5）。エラーは `sendAsset: <理由>` の Error。counterblock のエラーは `{ error }` のまま通す。
 
@@ -87,10 +87,10 @@ export function checkSendOutputs(
   let toDestination = 0n;
   for (const out of tx.outputs) {
     const info = classifyScript(out.script);
-    if (info.type === 'nulldata') {
-      if (out.value !== 0n) return fail('unexpected output');
-    } else if (info.type === 'multisig') {
-      if (out.value > MAX_DATA_OUTPUT_SAT) return fail('unexpected output');
+    if (info.type === 'nulldata' || info.type === 'multisig') {
+      // MONA だけの送金に、データ（OP_RETURN・multisig）は要らない: 1 入力・宛先とおつりの出力だけ。付いていたら、署名しない
+      if (ctx.asset === 'MONA') return fail('unexpected data output in a MONA transfer');
+      if (info.type === 'nulldata' ? out.value !== 0n : out.value > MAX_DATA_OUTPUT_SAT) return fail('unexpected output');
     } else if ((info.type === 'p2pkh' || info.type === 'p2sh') && same(ctx.source, info.type, info.hash)) {
       // おつり
     } else if ((info.type === 'p2pkh' || info.type === 'p2sh') && same(ctx.destination, info.type, info.hash)) {
