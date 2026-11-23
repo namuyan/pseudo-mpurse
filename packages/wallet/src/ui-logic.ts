@@ -87,6 +87,21 @@ export function phraseState(count: number, version: 'Bip39' | 'Electrum1', isVal
 export const wordMatches = (expected: string, input: string): boolean =>
   expected.normalize('NFKD').toLowerCase() === input.normalize('NFKD').trim().toLowerCase();
 
+/**
+ * シードフレーズの QR（書き出しの QR は、語を半角空白でつないだ文字列）から語を取り出す。選んだ種類・言語の単語表にない語が
+ * 1 つでもあれば、または語数が上限を超えるときは null（別の種類・言語の QR、または別の QR コード）。
+ */
+export function parseSeedQr(list: readonly string[], text: string, max: number): string[] | null {
+  const { words, rest } = takeWords(list, `${text} `, max);
+  return words.length > 0 && rest === '' ? words : null;
+}
+
+/** WIF の QR（書き出しの QR は WIF そのもの）。空白のない 20〜100 文字だけを受け付ける（WIF として正しいかは、復元の処理が確かめる）。 */
+export function parseWifQr(text: string): string | null {
+  const t = text.trim();
+  return /^\S{20,100}$/u.test(t) ? t : null;
+}
+
 // ---- パスワード
 
 export interface PasswordState {

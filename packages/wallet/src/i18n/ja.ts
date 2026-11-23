@@ -92,6 +92,7 @@ export const ja = {
   'restore.path': '導出パス',
   'restore.invalidMnemonic': 'シードフレーズが正しくありません',
   'restore.invalidPath': '導出パスが正しくありません',
+  'restore.qrInvalid': 'この QR コードは使えません。書き出した QR（シードフレーズ、または WIF）を読み取ってください。シードフレーズは、上で選んだ種類・言語のものが必要です。',
   'restore.scanning': 'アカウントを探しています…',
   'restore.restore': '復元する',
   'restore.differsTitle': '注意: 導出の互換性',

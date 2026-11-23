@@ -85,6 +85,7 @@ export const en = {
   'restore.path': 'Derivation path',
   'restore.invalidMnemonic': 'The seed phrase is not valid',
   'restore.invalidPath': 'The derivation path is not valid',
+  'restore.qrInvalid': 'This QR code cannot be used. Scan an exported QR code (seed phrase or WIF). A seed phrase must match the type and language selected above.',
   'restore.scanning': 'Looking for accounts…',
   'restore.restore': 'Restore',
   'restore.differsTitle': 'Notice: derivation compatibility',

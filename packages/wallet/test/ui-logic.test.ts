@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assetList, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, wordCandidates, wordMatches, amountText, escapeInvisible, historyTime, parsePayment, trimAmount } from '../src/ui-logic.ts';
+import { assetList, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, parseSeedQr, parseWifQr, wordCandidates, wordMatches, amountText, escapeInvisible, historyTime, parsePayment, trimAmount } from '../src/ui-logic.ts';
 
 test('控えの確認の位置: 重ならず昇順。乱数に依らず条件を満たす', () => {
   for (let i = 0; i < 200; i++) {
@@ -183,4 +183,21 @@ test('formatBytes: 小数点第 3 桁まで、k・M・G（1024 進。k は小文
   assert.equal(formatBytes(1024 ** 2 * 1.5), '1.500 M');
   assert.equal(formatBytes(1024 ** 3 * 2.25), '2.250 G');
   assert.equal(formatBytes(Number.NaN), '0.000 k');
+});
+
+test('シードフレーズの QR: 単語表の語だけなら語を返す。知らない語・多すぎる語・空は null', () => {
+  assert.deepEqual(parseSeedQr(WORDS, 'abandon able zoo', 24), ['abandon', 'able', 'zoo']);
+  assert.deepEqual(parseSeedQr(WORDS, '  abandon　able\nzoo  ', 24), ['abandon', 'able', 'zoo']); // 全角空白・改行・前後の空白
+  assert.equal(parseSeedQr(WORDS, 'abandon xyz', 24), null); // 表にない語（別の種類・言語）
+  assert.equal(parseSeedQr(WORDS, 'abandon able zoo', 2), null); // 上限を超える
+  assert.equal(parseSeedQr(WORDS, '', 24), null);
+  assert.equal(parseSeedQr(WORDS, 'MKdqxpWJ1ZbtBhwjV7f61BrHFACtSfe4Jn', 24), null); // アドレスなど別の QR
+});
+
+test('WIF の QR: 空白のない 20〜100 文字だけ。前後の空白は除く', () => {
+  const wif = 'T'.repeat(52);
+  assert.equal(parseWifQr(`  ${wif}\n`), wif);
+  assert.equal(parseWifQr('short'), null);
+  assert.equal(parseWifQr('abandon able zoo abandon able zoo'), null); // 空白を含む（シードフレーズの QR）
+  assert.equal(parseWifQr('x'.repeat(101)), null);
 });

@@ -13,7 +13,8 @@ import {
 } from '@pseudo-mpurse/core';
 import { DiffersNotice, ErrorLine, Field, NewPassword, Screen, WordPicker, passwordOk, useAction } from '../components.tsx';
 import { useApp } from '../app.ts';
-import { maxPhraseWords, phraseState, pickPositions, wordMatches } from '../../ui-logic.ts';
+import { maxPhraseWords, parseSeedQr, parseWifQr, phraseState, pickPositions, wordMatches } from '../../ui-logic.ts';
+import { QrScanButton } from '../qr.tsx';
 import type { MessageKey } from '../../i18n.ts';
 
 const random = (max: number): number => crypto.getRandomValues(new Uint32Array(1))[0]! % max;
@@ -271,6 +272,12 @@ export function Restore() {
               </select>
             </Field>
           )}
+          <QrScanButton labeled onResult={(text) => {
+            const words = parseSeedQr(wordList(version, language), text, maxPhraseWords(version));
+            if (words === null) return setProblem('restore.qrInvalid');
+            setProblem(null);
+            setPhrase(words); // 読み取った語で、登録をやり直す
+          }} />
           <p class="muted">{t('seed.pickHint')}</p>
           <p class="muted">{t('seed.registered', { value: String(phrase.length) })}</p>
           <div class="chips">
@@ -298,7 +305,15 @@ export function Restore() {
       )}
       {tab === 'wif' && (
         <Field label={t('restore.wif')}>
-          <input class="mono" type="password" autocomplete="off" value={wif} onInput={(e) => setWif(e.currentTarget.value)} />
+          <div class="with-button">
+            <input class="mono" type="password" autocomplete="off" value={wif} onInput={(e) => setWif(e.currentTarget.value)} />
+            <QrScanButton onResult={(text) => {
+              const v = parseWifQr(text);
+              setProblem(v === null ? 'restore.qrInvalid' : null);
+              if (v !== null) setWif(v);
+            }} />
+          </div>
+          {problem && <p class="warn">{t(problem)}</p>}
         </Field>
       )}
       {tab === 'file' && (

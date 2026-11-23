@@ -3,7 +3,8 @@ import { useState } from 'preact/hooks';
 import { differsFromBip32, mnemonicWords, seedBytes, type SeedSpec } from '@pseudo-mpurse/core';
 import { Addr, CopyButton, DiffersNotice, ErrorLine, Field, Screen, useAction } from '../components.tsx';
 import { useApp } from '../app.ts';
-import { QrCode } from '../qr.tsx';
+import { QrCode, QrScanButton } from '../qr.tsx';
+import { parseWifQr } from '../../ui-logic.ts';
 
 type Dialog =
   | { kind: 'add' }
@@ -49,7 +50,10 @@ export function Accounts() {
         )}
         {dialog.kind === 'import' && (
           <Field label={t('accounts.wif')}>
-            <input class="mono" type="password" autocomplete="off" value={wif} onInput={(e) => setWif(e.currentTarget.value)} />
+            <div class="with-button">
+              <input class="mono" type="password" autocomplete="off" value={wif} onInput={(e) => setWif(e.currentTarget.value)} />
+              <QrScanButton onResult={(text) => setWif(parseWifQr(text) ?? text.trim())} />
+            </div>
           </Field>
         )}
         <p class="muted">{t('accounts.passwordPrompt')}</p>

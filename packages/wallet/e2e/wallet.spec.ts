@@ -180,3 +180,17 @@ test('テストネットへ切り替えたアプリは、メインネットの�
   await expect(page.locator('.addr-block .addr')).toBeVisible();
   expect((await page.locator('.addr').first().innerText()).replace(/\s+/gu, '')).toBe(mainAddress);
 });
+
+test('復元: シードフレーズ・WIF のどちらの画面にも QR リーダーの起動ボタンがある。カメラが使えなければ案内が出る', async ({ browser }) => {
+  const { page } = await newContext(browser, 'browser');
+  await page.goto('/');
+  await acceptTerms(page);
+  await page.getByRole('button', { name: 'シードまたは秘密鍵で復元する' }).click();
+  for (const tab of ['シードフレーズ', '秘密鍵（WIF）']) {
+    await page.getByRole('button', { name: tab, exact: true }).click();
+    await page.getByRole('button', { name: 'QR を読み取る' }).click();
+    await expect(page.getByText('カメラを使えません')).toBeVisible();
+    await page.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    await expect(page.locator('.scanner')).toHaveCount(0);
+  }
+});

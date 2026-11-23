@@ -6,6 +6,7 @@
 import qrcode from 'qrcode-generator';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useApp } from './app.ts';
+import { QrCodeIcon } from './icons.tsx';
 
 /** QR コード（白地に黒。ダークモードでも読み取れるよう、背景は常に白）。入りきらない長さなら何も出さない。 */
 export function QrCode(props: { text: string; label: string }) {
@@ -116,5 +117,27 @@ export function QrScanner(props: { onResult: (text: string) => void; onClose: ()
       {error ? <p class="warn scanner-note">{t('qr.cameraError')}</p> : <p class="scanner-note">{t('qr.scanHint')}</p>}
       <button class="secondary" onClick={props.onClose}>{t('common.cancel')}</button>
     </div>
+  );
+}
+
+/** QR を読み取るボタン（押すとリーダーが開く）。読めた文字列は `onResult` に渡す。`labeled` で、アイコンに文字を添える。 */
+export function QrScanButton(props: { onResult: (text: string) => void; labeled?: boolean }) {
+  const { t } = useApp();
+  const [scanning, setScanning] = useState(false);
+  return (
+    <>
+      {scanning && (
+        <QrScanner
+          onClose={() => setScanning(false)}
+          onResult={(text) => {
+            setScanning(false);
+            props.onResult(text);
+          }}
+        />
+      )}
+      <button class={`secondary${props.labeled ? '' : ' icon-button'}`} type="button" aria-label={t('qr.scan')} title={t('qr.scan')} onClick={() => setScanning(true)}>
+        <QrCodeIcon />{props.labeled ? ` ${t('qr.scan')}` : ''}
+      </button>
+    </>
   );
 }
