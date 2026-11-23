@@ -231,6 +231,7 @@ export const ja = {
   'settings.initialize': '初期化',
   'settings.initializeMessage': 'すべてのアカウントと設定がこの端末から削除されます。続ける前に、元のシードフレーズがあることを確認してください。',
   'settings.network': 'ネットワーク',
+  'settings.apiOffline': 'Counterblock APIがオフラインです。落ち着くまでもうしばらくお待ちください。オフラインが続く場合は管理者へご連絡ください。',
   'settings.networkNote': 'ネットワークごとに、別のウォレットを持ちます。切り替えるとページを読み込み直します。',
   'settings.api': 'API の URL（counterblock）',
   'settings.apiNote': '信頼できるサーバーだけを指定してください。https（手元の開発用に限り http://localhost）のみ使えます。公開版は、セキュリティ設定（CSP）で公式の mainnet・testnet の API にしか通信できないため、それ以外の URL を指定しても動きません（自分でビルドして CSP を変えた場合だけ使えます）。',

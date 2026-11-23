@@ -1,5 +1,5 @@
 // ホーム・受け取り・送金・メッセージ署名の画面。残高は API から取得するので、どちらの文脈でも見られる。
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { SendAssetParams } from '@pseudo-mpurse/protocol';
 import type { AccountInfo } from '../../accounts.ts';
 import { describeError, type ErrorText } from '../../errors.ts';
@@ -9,6 +9,7 @@ import { explorerUrl, txLinks } from '../../routes.ts';
 import { localKeyValue } from '../../settings.ts';
 import {
   amountText, assetList, DEFAULT_FEE_RATE, escapeInvisible, monaToSat, parsePayment, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
+  API_OFFLINE_AFTER_MS,
 } from '../../ui-logic.ts';
 import { useApp } from '../app.ts';
 import { Addr, AddrRow, CopyButton, ErrorLine, ExternalLink, Field, PersistLine, Screen, Spinner, useAction } from '../components.tsx';
@@ -24,20 +25,30 @@ interface Balances {
 
 /** アドレスの残高。アドレスが変わったら前の残高は捨てる（`data` は null に戻り、読み込み中になる）。 */
 function useBalances(address: string | undefined) {
-  const { cb } = useApp();
+  const { cb, go, setApiOffline } = useApp();
   const [state, setState] = useState<{ address: string; balances: Balances } | null>(null);
   const [error, setError] = useState<ErrorText | null>(null);
   const [loading, setLoading] = useState(false);
   const [tick, setTick] = useState(0);
+  const shown = useRef(false); // このアドレスの残高をすでに表示している（読み直しの待ちでは、設定画面へ移さない）
   useEffect(() => {
     if (!address) return;
+    if (state?.address !== address) shown.current = false;
     let live = true;
     setError(null);
     setLoading(true);
+    // 渦巻きが長く終わらないときは、API がオフラインと見なして、設定画面のネットワークの欄で知らせる
+    const giveUp = setTimeout(() => {
+      if (!live || shown.current) return;
+      setApiOffline(true);
+      go('settings');
+    }, API_OFFLINE_AFTER_MS);
     (async () => {
       try {
         const [info, list] = await Promise.all([cb.getAddressInfo(address), cb.getBalances(address, 1, 50)]);
         if (live) {
+          setApiOffline(false);
+          shown.current = true;
           setState({
             address,
             balances: {
@@ -51,11 +62,13 @@ function useBalances(address: string | undefined) {
       } catch (e) {
         if (live) setError(describeError(e));
       } finally {
+        clearTimeout(giveUp); // 応答があれば（エラーでも）、オフラインとは見なさない
         if (live) setLoading(false);
       }
     })();
     return () => {
       live = false;
+      clearTimeout(giveUp);
     };
   }, [address, tick, cb]);
   const data = state !== null && state.address === address ? state.balances : null;

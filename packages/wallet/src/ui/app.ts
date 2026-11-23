@@ -40,6 +40,9 @@ export interface App {
   readonly go: (route: Route) => void;
   /** Vault の状態とアカウントを読み直して、画面を更新する。 */
   readonly refresh: () => Promise<void>;
+  /** Counterblock の API が応答しない（残高の読み込みが長く終わらない）と分かっているか。設定画面のネットワークの欄に赤字で知らせる。 */
+  readonly apiOffline: boolean;
+  readonly setApiOffline: (offline: boolean) => void;
   readonly setLang: (lang: Lang) => void;
   readonly select: (address: string) => void;
   readonly acceptTerms: () => void;

@@ -31,6 +31,8 @@ interface MockOptions {
   readonly used?: ReadonlySet<string>;
   /** 呼ばれたメソッドの記録。 */
   readonly calls?: string[];
+  /** true にすると、残高の問い合わせに答えない（API が死んでいる状態）。 */
+  readonly hang?: boolean;
   /** ブロードキャストされた tx。 */
   readonly broadcast?: string[];
   /** 履歴（最初に問い合わせたアドレスについて、txid の一覧・取引の中身・MP の送金を返す）。 */
@@ -46,6 +48,7 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     const body = JSON.parse(req.postData() ?? '{}') as { method: string; params: any };
     opts.calls?.push(body.method === 'proxy_to_counterpartyd' ? `cp:${body.params.method}` : body.method);
+    if (opts.hang && (body.method === 'get_chain_address_info' || body.method === 'get_normalized_balances')) return; // 応答しない
     let result: unknown = null;
     switch (body.method) {
       case 'get_chain_address_info':

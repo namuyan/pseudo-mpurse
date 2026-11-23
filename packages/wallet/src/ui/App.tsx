@@ -69,6 +69,7 @@ export function App() {
   const [hash, setHash] = useState(location.hash);
   const [termsAccepted, setTermsAccepted] = useState(settings.termsAccepted);
   const [installSkipped, setInstallSkipped] = useState(false);
+  const [apiOffline, setApiOffline] = useState(false);
   const [, setRequestTick] = useState(0);
 
   const refresh = async (): Promise<void> => {
@@ -140,6 +141,8 @@ export function App() {
       location.hash = hashOf(r);
     },
     refresh,
+    apiOffline,
+    setApiOffline,
     setLang: (l) => {
       settings.lang = l;
       setLangState(l);

@@ -203,3 +203,29 @@ test('転送（ブラウザ）: 要求を作ってから 1 時間以上たって
   await expect(web.page.getByText('要求の有効期限が切れました')).toHaveCount(0);
   await expect(web.page.getByText('①「要求を作る」を押す')).toBeVisible();
 });
+
+test('API が応答しない: 残高の読み込みが 2 分以上終わらなければ、設定画面のネットワークの欄に赤字で知らせる。応答があれば知らせない', async ({ browser }) => {
+  const { page } = await newContext(browser, 'app', { hang: true });
+  await page.clock.install();
+  await createWallet(page);
+  await expect(page.getByRole('status')).toBeVisible(); // 渦巻き
+  await page.clock.fastForward(60_000);
+  await expect(page).not.toHaveURL(/settings/u); // 1 分では移らない
+  await expect(page.getByRole('status')).toBeVisible();
+  await page.clock.fastForward(70_000);
+  await expect(page).toHaveURL(/#\/?settings/u);
+  const notice = page.getByRole('alert').filter({ hasText: 'Counterblock APIがオフラインです' });
+  await expect(notice).toBeVisible();
+  await expect(notice).toHaveClass(/warn/u);
+});
+
+test('API が応答する: 残高が出れば、設定画面にオフラインの表示は出ない', async ({ browser }) => {
+  const { page } = await newContext(browser, 'app');
+  await page.clock.install();
+  await createWallet(page);
+  await expect(page.getByText('1.23456789 Mona')).toBeVisible();
+  await page.clock.fastForward(130_000);
+  await expect(page.getByText('1.23456789 Mona')).toBeVisible(); // 移らない
+  await page.getByRole('link', { name: '設定' }).click();
+  await expect(page.getByText('Counterblock APIがオフラインです')).toHaveCount(0);
+});

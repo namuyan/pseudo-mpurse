@@ -38,7 +38,7 @@ function ConnectedSites() {
 
 /** ネットワークと API の URL。ネットワークごとに別のウォレット（Vault）を持つので、切り替えると読み込み直す。 */
 function NetworkSettings() {
-  const { t, settings, network } = useApp();
+  const { t, settings, network, apiOffline } = useApp();
   const [selected, setSelected] = useState<NetworkName>(network);
   const [url, setUrl] = useState(settings.apiUrl(network) ?? '');
   const [invalid, setInvalid] = useState(false);
@@ -67,6 +67,7 @@ function NetworkSettings() {
   return (
     <>
       <h2>{t('settings.network')}</h2>
+      {apiOffline && <p class="warn" role="alert">{t('settings.apiOffline')}</p>}
       <p class="muted">{t('settings.networkNote')}</p>
       <select value={selected} onChange={(e) => choose(e.currentTarget.value as NetworkName)}>
         <option value="mainnet">Mainnet</option>

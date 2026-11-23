@@ -260,3 +260,6 @@ export function formatBytes(bytes: number): string {
 export function trimAmount(amount: string): string {
   return amount.includes('.') ? amount.replace(/\.?0+$/u, '') : amount;
 }
+
+/** 残高の読み込みがこの時間（ミリ秒）たっても終わらなければ、Counterblock の API がオフラインと見なして設定画面で知らせる（1〜3 分の中間）。 */
+export const API_OFFLINE_AFTER_MS = 120_000;
