@@ -128,8 +128,16 @@ test('残高: 「ブラウザへ転送」はここにある。設定にはない
   await page.getByRole('link', { name: '設定' }).click();
   await expect(page.getByRole('button', { name: 'ブラウザへ転送' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '変更はありません' })).toBeDisabled();
+  // オートロックは、選んだ時点で保存される（適用ボタンは要らない）。保存したことが表示される
+  await page.locator('select').nth(1).selectOption('5');
+  await expect(page.getByText('オートロックの時間を保存しました')).toBeVisible();
+  await expect(page.getByRole('button', { name: '変更はありません' })).toBeDisabled(); // これは、ネットワーク・API の変更の有無
+  // Testnet へは、注意を読んで、もう一度押すまで切り替わらない（Q39）
   await page.locator('select').last().selectOption('testnet');
-  await expect(page.getByRole('button', { name: '適用する' })).toBeEnabled();
+  await expect(page.getByText('Testnet は試験用のネットワークです')).toBeVisible();
+  await page.getByRole('button', { name: '適用する' }).click();
+  await expect(page.getByRole('button', { name: '理解した上で Testnet に切り替える' })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('pseudo-mpurse/network'))).toBeNull();
   await page.locator('select').last().selectOption('mainnet');
   await expect(page.getByRole('button', { name: '変更はありません' })).toBeDisabled();
 });

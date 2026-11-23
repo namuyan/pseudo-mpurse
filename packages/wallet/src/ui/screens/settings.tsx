@@ -42,7 +42,9 @@ function NetworkSettings() {
   const [selected, setSelected] = useState<NetworkName>(network);
   const [url, setUrl] = useState(settings.apiUrl(network) ?? '');
   const [invalid, setInvalid] = useState(false);
+  const [confirmTestnet, setConfirmTestnet] = useState(false);
   const choose = (n: NetworkName) => {
+    setConfirmTestnet(false);
     setSelected(n);
     setUrl(settings.apiUrl(n) ?? '');
     setInvalid(false);
@@ -51,6 +53,11 @@ function NetworkSettings() {
   const apply = (value: string) => {
     if (value !== '' && !isApiUrl(value)) {
       setInvalid(true);
+      return;
+    }
+    // Testnet へは、注意を読んでもらってから切り替える（誤って切り替えないように。Q39）
+    if (selected === 'testnet' && network !== 'testnet' && !confirmTestnet) {
+      setConfirmTestnet(true);
       return;
     }
     settings.setApiUrl(selected, value === '' ? null : value);
@@ -69,8 +76,9 @@ function NetworkSettings() {
       <input class="mono" autocomplete="off" spellcheck={false} placeholder={defaultApiUrl(selected)} value={url} onInput={(e) => { setUrl(e.currentTarget.value); setInvalid(false); }} />
       <p class="muted">{t('settings.apiNote')}</p>
       {invalid && <p class="warn" role="alert">{t('settings.apiInvalid')}</p>}
+      {selected === 'testnet' && network !== 'testnet' && <p class="warn" role="alert">{t('network.testnetWarn')}</p>}
       {/* 変更が無いときは押せない（押しても何も変わらず、読み込み直すだけなので） */}
-      <button disabled={!changed} onClick={() => apply(url.trim())}>{changed ? t('settings.apply') : t('settings.noChange')}</button>
+      <button disabled={!changed} onClick={() => apply(url.trim())}>{!changed ? t('settings.noChange') : confirmTestnet ? t('network.testnetConfirm') : t('settings.apply')}</button>
       <button class="secondary" disabled={url === '' && settings.apiUrl(selected) === null} onClick={() => { setUrl(''); apply(''); }}>{t('settings.apiReset')}</button>
     </>
   );
@@ -80,6 +88,7 @@ export function Settings() {
   const { t, lang, setLang, settings, session, service, gate, go, refresh } = useApp();
   const storage = useStorage();
   const [minutes, setMinutes] = useState(() => settings.autoLockMs / 60_000);
+  const [saved, setSaved] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const action = useAction();
   return (
@@ -97,10 +106,12 @@ export function Settings() {
           settings.autoLockMinutes = m;
           setMinutes(m);
           session.setTimeoutMs(m * 60_000);
+          setSaved(true);
         }}
       >
         {AUTO_LOCK_CHOICES.map((m) => <option key={m} value={m}>{t(AUTO_LOCK_KEYS[m])}</option>)}
       </select>
+      {saved && <p class="notice" role="status">{t('settings.autoLockSaved')}</p>}
       <h2>{t('settings.storage')}</h2>
       <PersistLine />
       <p>{t('settings.usage', { value: storage.usage })}</p>

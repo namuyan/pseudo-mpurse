@@ -36,9 +36,12 @@ function Approve(props: { origin: string; onApprove: (address: string) => void; 
 function NetworkMismatch(props: { site: NetworkName; onCancel: () => void }) {
   const { t, settings, network } = useApp();
   const name = (n: NetworkName) => (n === 'mainnet' ? 'Mainnet' : 'Testnet');
+  // サイトが Testnet を明示していない（Mainnet 用の）要求は、Testnet のウォレットでは使えない（Q39）。サイトが Testnet を明示したときだけ、Testnet に切り替えられる。
+  const testnetWallet = network === 'testnet' && props.site === 'mainnet';
   return (
     <Screen title={t('mismatch.title')}>
-      <p>{t('mismatch.message', { site: name(props.site), wallet: name(network) })}</p>
+      <p>{t(testnetWallet ? 'mismatch.testnetUnsupported' : 'mismatch.message', { site: name(props.site), wallet: name(network) })}</p>
+      {props.site === 'testnet' && <p class="warn">{t('network.testnetWarn')}</p>}
       <p class="muted">{t('mismatch.note')}</p>
       <button onClick={() => { settings.network = props.site; location.reload(); }}>{t('mismatch.switch', { site: name(props.site) })}</button>
       <button class="secondary" onClick={props.onCancel}>{t('mismatch.reject')}</button>
