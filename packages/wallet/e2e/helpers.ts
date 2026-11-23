@@ -34,7 +34,7 @@ interface MockOptions {
   /** ブロードキャストされた tx。 */
   readonly broadcast?: string[];
   /** 履歴（最初に問い合わせたアドレスについて、txid の一覧・取引の中身・MP の送金を返す）。 */
-  readonly history?: (me: string) => { txids: string[]; txs: Record<string, unknown>; sends: unknown[]; mempool?: string[] };
+  readonly history?: (me: string) => { txids: string[]; txs: Record<string, unknown>; sends: unknown[]; mempool?: string[]; search?: unknown[] };
 }
 
 /** counterblock の API を、固定の応答でモックする（CORS のプリフライトにも答える）。 */
@@ -71,6 +71,8 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
           result = Object.fromEntries((body.params.params.txhash_list as string[]).filter((id) => id in h.txs).map((id) => [id, h.txs[id]]));
         } else if (body.params.method === 'get_sends' && opts.history) {
           result = opts.history(historyAddress).sends;
+        } else if (body.params.method === 'search_raw_transactions' && opts.history) {
+          result = opts.history(historyAddress).search ?? [];
         } else if (body.params.method === 'get_mempool' && opts.history) {
           result = (opts.history(historyAddress).mempool ?? []).map((tx_hash) => ({ tx_hash }));
         } else if (body.params.method === 'create_send') {

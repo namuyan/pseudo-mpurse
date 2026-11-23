@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { ADDRESS_1, BROWSER_PASSWORD, acceptTerms, createWallet, newContext, pickWord, wallet } from './helpers.ts';
 
 const id = (c: string): string => c.repeat(64);
-const [T_OUT, T_IN, T_MP, P_MINE, P_OTHER] = ['a', 'b', 'c', 'd', 'e'].map(id) as [string, string, string, string, string];
+const [T_OUT, T_IN, T_MP, P_MINE, P_OTHER, T_NEW] = ['a', 'b', 'c', 'd', 'e', 'f'].map(id) as [string, string, string, string, string, string];
 const out = (n: number, value: number, address: string) => ({ n, value, scriptPubKey: { type: 'pubkeyhash', addresses: [address] } });
 const tx = (prev: string, vout: unknown[], blocktime?: number) => ({ vin: [{ txid: prev, vout: 0 }], vout, ...(blocktime === undefined ? {} : { blocktime }) });
 
@@ -79,6 +79,29 @@ test('履歴: 保存する。開き直しても取得しない。「更新する
   expect(fetched()).toBe(first); // 保存したものを出す
   await page.getByRole('button', { name: '更新する' }).click();
   await expect.poll(fetched).toBeGreaterThan(first);
+});
+
+test('履歴: MONA だけの取引の時刻は search_raw_transactions の blocktime から出す。blocktime の無い取引は未承認', async ({ browser }) => {
+  const { page } = await newContext(browser, 'app', {
+    history: (me) => ({
+      txids: [T_IN],
+      txs: { [T_IN]: tx(P_OTHER, [out(0, 0.5, me)]), [T_NEW]: tx(P_OTHER, [out(0, 0.25, me)]), [P_OTHER]: tx(P_OTHER, [out(0, 1, ADDRESS_1)], 1) },
+      sends: [],
+      // 古い順。T_NEW は未承認（blocktime・confirmations なし）で、last_txns には無い
+      search: [
+        { txid: T_IN, ...tx(P_OTHER, [out(0, 0.5, me)]), blocktime: 1795240176, confirmations: 20 },
+        { txid: T_NEW, ...tx(P_OTHER, [out(0, 0.25, me)]) },
+      ],
+    }),
+  });
+  await createWallet(page);
+  await page.getByRole('link', { name: '履歴' }).click();
+  const cards = page.locator('.card.history');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.nth(0)).toContainText('未承認'); // 先頭
+  await expect(cards.nth(1)).not.toContainText('未承認');
+  await expect(cards.nth(1)).not.toContainText('日時不明');
+  await expect(cards.nth(1)).toContainText('2026');
 });
 
 test('履歴（ブラウザ）: 取得せず、アプリへ案内する', async ({ browser }) => {
