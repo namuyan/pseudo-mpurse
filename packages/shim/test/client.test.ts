@@ -13,7 +13,7 @@ test('要求は呼び出しの同期部分でポップアップを開き、ready
   assert.equal(h.popups[0]!.sent.length, 1);
   const sent = h.popups[0]!.sent[0]!;
   assert.equal(sent.targetOrigin, WALLET); // '*' は使わない
-  assert.deepEqual(sent.message, { proto: 'pseudo-mpurse', v: 1, kind: 'request', id: 'id1', method: 'getAddress', params: {}, network: 'mainnet' });
+  assert.deepEqual(sent.message, { proto: 'pseudo-mpurse', v: 1, kind: 'request', id: 'id1', method: 'getAddress', params: {}, network: 'mainnet', shim: '1.2.3' });
   h.reply(ok('id1', 'Maddr', 'Maddr'));
   assert.deepEqual(await p, { result: 'Maddr', address: 'Maddr' });
 });

@@ -45,6 +45,7 @@ function start(): void {
   const client = new WalletClient({
     walletOrigin: shimInfo.walletOrigin,
     network: shimInfo.network,
+    version: shimInfo.version,
     open: () => window.open(`${shimInfo.walletOrigin}${CONNECT_PATH}`, 'pseudo-mpurse', 'width=375,height=636'),
     listen: (handler) => {
       const fn = (e: MessageEvent): void => handler(e);

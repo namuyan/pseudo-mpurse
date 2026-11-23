@@ -38,7 +38,31 @@ export const ERRORS = {
   tooManyRequests: 'Too many requests',
   /** ウォレットが選択中のネットワークと、シムのネットワークが違う（Q39）。 */
   networkMismatch: 'Network mismatch',
+  /** サイトが読み込んでいるシム（SRI で固定された古い版）では、ウォレットが処理できない。ウォレットはポップアップに案内を出す（10 章 3）。 */
+  shimOutdated: 'Shim outdated',
 } as const;
+
+/**
+ * ウォレットが処理できる最も古いシムの版。これより古いシムからの要求は処理せず、`shimOutdated` で返して案内を出す。
+ * 古いシムが動かなくなる変更をウォレットに入れるときだけ上げる（動いている古いシムを拒まない）。
+ */
+export const MIN_SHIM_VERSION = '0.0.0';
+
+const VERSION = /^(\d{1,4})\.(\d{1,4})\.(\d{1,4})$/u;
+
+/** シムの版（`1.2.3` の形）か。 */
+export const isShimVersion = (v: unknown): v is string => typeof v === 'string' && VERSION.test(v);
+
+/** `a` が `b` より古いか（どちらも `isShimVersion`）。 */
+export function isOlderVersion(a: string, b: string): boolean {
+  const x = VERSION.exec(a);
+  const y = VERSION.exec(b);
+  if (x === null || y === null) return false;
+  for (let i = 1; i <= 3; i++) {
+    if (Number(x[i]) !== Number(y[i])) return Number(x[i]) < Number(y[i]);
+  }
+  return false;
+}
 
 export interface Envelope {
   readonly proto: typeof PROTOCOL_NAME;
@@ -51,6 +75,8 @@ export interface Envelope {
   readonly params?: unknown;
   /** request のみ。シムのネットワーク。無ければ mainnet として扱う（Q39）。 */
   readonly network?: Network;
+  /** request のみ。シムの版（`1.2.3`）。`MIN_SHIM_VERSION` より古ければ、ウォレットは処理しない。 */
+  readonly shim?: string;
   /** response（成功）。 */
   readonly result?: unknown;
   /** response（失敗）。文字列とは限らない（JSON-RPC のエラーオブジェクトのこともある）。 */
@@ -93,6 +119,10 @@ export function parseEnvelope(data: unknown): Envelope | null {
     if (!isNetwork(d['network'])) return null;
     out.network = d['network'];
   }
+  if ('shim' in d) {
+    if (!isShimVersion(d['shim'])) return null;
+    out.shim = d['shim'];
+  }
   if ('result' in d) out.result = d['result'];
   if ('error' in d) out.error = d['error'];
   if ('address' in d) {
@@ -100,6 +130,22 @@ export function parseEnvelope(data: unknown): Envelope | null {
     out.address = d['address'];
   }
   return out;
+}
+
+/**
+ * 対応しないプロトコルバージョン（古い `v`）の要求か。ウォレットがプロトコルを上げて古い版を受け付けなくなったとき、
+ * そのシム（SRI で固定されたまま）は、何も返らないと「応答なし」になるので、ウォレットは `shimOutdated` を返して案内を出す。
+ * 該当すれば、応答に使う `v` と `id` を返す（応答は、シムが解釈できるよう、シムの `v` のまま返す）。
+ */
+export function outdatedRequest(data: unknown, current: number = PROTOCOL_VERSION): { readonly v: number; readonly id: string } | null {
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return null;
+  const d = data as Record<string, unknown>;
+  if (d['proto'] !== PROTOCOL_NAME || d['kind'] !== 'request') return null;
+  const v = d['v'];
+  const id = d['id'];
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 1 || v >= current) return null;
+  if (typeof id !== 'string' || id === '' || id.length > MAX_ID_LENGTH) return null;
+  return { v, id };
 }
 
 // ---- 要求の引数（05 章）

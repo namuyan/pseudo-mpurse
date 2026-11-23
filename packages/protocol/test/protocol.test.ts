@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { envelope, isSiteOrigin, normalizeParams, parseEnvelope, PROTOCOL_VERSION } from '../src/index.ts';
+import { envelope, ERRORS, isOlderVersion, isShimVersion, isSiteOrigin, normalizeParams, outdatedRequest, parseEnvelope, PROTOCOL_VERSION } from '../src/index.ts';
 
 test('エンベロープ: 作ったものは読める。proto・v・kind・id・method・address の形が違えば拒否する', () => {
   const e = envelope('request', { id: 'a', method: 'sendAsset', params: { to: 'x' } });
@@ -60,4 +60,25 @@ test('network は mainnet・testnet だけ。それ以外が載ったエンベ�
   assert.equal(parseEnvelope(envelope('request', { id: 'a', method: 'getAddress' }))?.network, undefined);
   assert.equal(parseEnvelope({ ...envelope('request', { id: 'a', method: 'getAddress' }), network: 'regtest' }), null);
   assert.equal(parseEnvelope({ ...envelope('request', { id: 'a', method: 'getAddress' }), network: 1 }), null);
+});
+
+test('シムの版: 要求に載せられ、形が違えば拒否。版の比較は数値で行う', () => {
+  const e = envelope('request', { id: 'a', method: 'getAddress', shim: '1.10.0' });
+  assert.deepEqual(parseEnvelope(JSON.parse(JSON.stringify(e))), e);
+  for (const bad of ['1.0', 'v1.0.0', '1.0.0-beta', '', 5, '1.2.3.4']) assert.equal(parseEnvelope({ ...e, shim: bad }), null, String(bad));
+  assert.equal(isShimVersion('0.0.0'), true);
+  assert.equal(isOlderVersion('1.9.9', '1.10.0'), true);
+  assert.equal(isOlderVersion('1.10.0', '1.9.9'), false);
+  assert.equal(isOlderVersion('1.0.0', '1.0.0'), false);
+  assert.equal(isOlderVersion('0.9.0', '1.0.0'), true);
+  assert.equal(ERRORS.shimOutdated, 'Shim outdated');
+});
+
+test('古いプロトコルの要求の検出: 現在の版より小さい整数の `v` の request だけ', () => {
+  const old = { proto: 'pseudo-mpurse', v: 1, kind: 'request', id: 'a' };
+  assert.deepEqual(outdatedRequest(old, 2), { v: 1, id: 'a' });
+  assert.equal(outdatedRequest(old), null); // 現在の版（1）は対象外
+  for (const bad of [{ ...old, v: 0 }, { ...old, v: 1.5 }, { ...old, v: 2 }, { ...old, id: '' }, { ...old, kind: 'ready' }, { ...old, proto: 'x' }, null, 'x', []]) {
+    assert.equal(outdatedRequest(bad, 2), null, JSON.stringify(bad));
+  }
 });

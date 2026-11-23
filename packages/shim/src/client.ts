@@ -35,6 +35,8 @@ export interface ClientDeps {
   readonly walletOrigin: string;
   /** このシムのネットワーク。要求に載せる（ウォレットが選択中のネットワークと違えば、ウォレットは処理しない。Q39）。 */
   readonly network: Network;
+  /** このシムの版。要求に載せる（ウォレットが、古すぎるシムかを判断する。10 章 3）。 */
+  readonly version: string;
   /** `window.open(<ウォレットの入口>, 'pseudo-mpurse', 'width=375,height=636')`。ブロックされたら null。 */
   readonly open: () => PopupLike | null;
   /** `message` イベントの購読。解除する関数を返す。 */
@@ -148,7 +150,7 @@ export class WalletClient {
     const popup = this.popup;
     if (popup === null) return;
     for (const p of this.pending.values()) {
-      popup.postMessage(envelope('request', { id: p.id, method: p.method, params: p.params, network: this.deps.network }), this.deps.walletOrigin);
+      popup.postMessage(envelope('request', { id: p.id, method: p.method, params: p.params, network: this.deps.network, shim: this.deps.version }), this.deps.walletOrigin);
     }
   }
 
