@@ -3,17 +3,15 @@ import type { Plugin } from 'vite';
 // 検索・SNS 向けのメタ情報（OGP・Twitter Card・canonical・robots・JSON-LD）と、robots.txt・sitemap.xml を、ビルドで作る。
 // 絶対 URL（og:image・canonical など）が要るので、ウォレットのオリジン（環境変数 PSEUDO_MPURSE_WALLET_ORIGIN。シムと同じ値）を使う。
 //   - 本番のオリジン（PRODUCTION_ORIGIN）のときだけ、検索に載せる（index）。
-//   - それ以外（未設定の開発・E2E、vercel.app での試験）は noindex と、`Disallow: /`（検索エンジン向け）。試験用のオリジンが検索に出ないように。
-//     ただし SNS のカード用クローラー（SOCIAL_BOTS）は robots.txt に従うので、`Disallow: /` だと入口の HTML を取れず OGP が出ない。
-//     それらだけ許可する（noindex の meta は残るので、検索エンジンには載らない）。
+//   - それ以外（未設定の開発・E2E、vercel.app での試験）は noindex（meta）。試験用のオリジンが検索に出ないように。
+//     robots.txt は本番と同じく全クローラーを許可する（Sitemap の行だけ無い）。SNS のカード用クローラーは robots.txt に従い、名前の許可リスト
+//     （`Disallow: /` + 一部の UA だけ許可）では、リストに無い SNS（Misskey・Mastodon・Bluesky・Telegram など）で OGP が出ない。
+//     検索に載らないことは、クローラーが取れる HTML の `<meta name="robots" content="noindex">` で担保する。
 //   - /connect/（サイトから開くポップアップ）は、本番でも noindex。
 // OGP 画像は `public/app/ogp-1200.png`（1200×630）。
 
 export const PRODUCTION_ORIGIN = 'https://monakeys.org';
 const OGP_IMAGE_PATH = '/app/ogp-1200.png';
-
-// SNS・チャットがリンクのカード（OGP）を作るときに使うクローラー。robots.txt の User-agent に使う。
-export const SOCIAL_BOTS = ['facebookexternalhit', 'Facebot', 'Twitterbot', 'Slackbot', 'Discordbot', 'LinkedInBot', 'Line', 'WhatsApp'];
 
 const SITE_NAME = 'Monakeys';
 const TITLE = 'Monakeys | Monacoin・Monaparty の Web ウォレット（Mpurse 互換）';
@@ -31,9 +29,8 @@ export const isIndexable = (origin: string | undefined) => origin === PRODUCTION
 
 /** robots.txt の中身。 */
 export function robotsTxt(origin: string | undefined): string {
-  if (isIndexable(origin)) return `User-agent: *\nDisallow: /connect/\n\nSitemap: ${origin}/sitemap.xml\n`;
-  const social = SOCIAL_BOTS.map((b) => `User-agent: ${b}`).join('\n');
-  return `${social}\nAllow: /\nDisallow: /connect/\n\nUser-agent: *\nDisallow: /\n`;
+  const rules = 'User-agent: *\nDisallow: /connect/\n';
+  return isIndexable(origin) ? `${rules}\nSitemap: ${origin}/sitemap.xml\n` : rules;
 }
 
 /** `<head>` に足すタグ。`origin` が無ければ（開発・E2E）絶対 URL の項目は出さない。 */

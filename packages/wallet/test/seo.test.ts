@@ -47,11 +47,10 @@ test('robots.txt: 本番は全許可（/connect/ 以外）と Sitemap', () => {
   assert.doesNotMatch(t, /Disallow: \/\n/);
 });
 
-test('robots.txt: 試験用は検索エンジンを締め出し、SNS のカード用クローラーだけ許可する', () => {
+test('robots.txt: 試験用も全クローラーを許可する（検索に載らないのは meta の noindex）。Sitemap は無い', () => {
   for (const origin of ['https://pseudo-mpurse-wallet.vercel.app', undefined]) {
     const t = robotsTxt(origin);
-    assert.match(t, /User-agent: Twitterbot\nUser-agent: /); // 同じ規則を共有する
-    assert.match(t, /User-agent: facebookexternalhit/);
-    assert.match(t, /Allow: \/\nDisallow: \/connect\/\n\nUser-agent: \*\nDisallow: \/\n$/);
+    assert.equal(t, 'User-agent: *\nDisallow: /connect/\n');
+    assert.match(headTags('app', origin)[0]!, /noindex/);
   }
 });
