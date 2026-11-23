@@ -19,7 +19,7 @@ import { Connect, Gate, Install, Terms } from './screens/intro.tsx';
 import { Info, Settings as SettingsScreen } from './screens/settings.tsx';
 import { Create, Restore, Unlock } from './screens/setup.tsx';
 import { Transfer } from './screens/transfer.tsx';
-import { Request, Wait } from './screens/request.tsx';
+import { Request, ShimOutdated, Wait } from './screens/request.tsx';
 import { History } from './screens/history.tsx';
 import { Home, Receive, Send, Sign } from './screens/wallet.tsx';
 
@@ -110,7 +110,7 @@ export function App() {
   const answered = broker.answered;
   const pendingCount = broker.size;
   useEffect(() => {
-    if (!broker.attached || answered === 0 || pendingCount > 0) return;
+    if (!broker.attached || answered === 0 || pendingCount > 0 || broker.outdated) return; // 古いシムの案内は、自動では閉じない
     const timer = setTimeout(() => window.close(), 600);
     return () => clearTimeout(timer);
   }, [answered, pendingCount]);
@@ -177,7 +177,7 @@ export function App() {
           // 要求元のオリジンを、常に見える位置に出す（スクロールしても消えない。08 章 1）。
           <div class="origin-bar mono">{t('request.origin', { origin: broker.origin })}</div>
         )}
-        {renderRoute(route)}
+        {broker.outdated ? <ShimOutdated /> : renderRoute(route)}
         {vault === 'unlocked' && !gate.request && (
           <nav class="nav">
             {NAV.map((n) => <a key={n.route} class={route === n.route ? 'on' : ''} href={hashOf(n.route)}>{t(n.label)}</a>)}

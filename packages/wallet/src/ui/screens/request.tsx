@@ -49,6 +49,17 @@ function NetworkMismatch(props: { site: NetworkName; onCancel: () => void }) {
   );
 }
 
+/** サイトのシム（SRI で固定された古い版）が古すぎて、要求を処理できない。ウォレットは更新されているので、サイトの設定が更新されるのを待つ（10 章 3）。 */
+export function ShimOutdated() {
+  const { t } = useApp();
+  return (
+    <Screen title={t('shim.outdated.title')}>
+      <p class="warn">{t('shim.outdated.message')}</p>
+      <button onClick={() => window.close()}>{t('common.close')}</button>
+    </Screen>
+  );
+}
+
 /** 要求を 1 件処理する（解錠済みのときだけ表示される）。
  * 処理するアカウントは「承認の記録」ではなく、いま選択中のアカウント（`selected`）。承認はサイト（オリジン）を許すだけで、
  * アカウントは固定しない（拡張機能版と同じ。ウォレットで選び直せば、次の要求から変わる）。要求の画面でも切り替えられる。 */

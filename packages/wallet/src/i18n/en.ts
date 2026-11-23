@@ -271,6 +271,8 @@ export const en = {
   'request.waiting': 'Waiting for a request from the website…',
   'request.done': 'Done. This window will close.',
   'request.closeManually': 'If it does not close, close this window.',
+  'shim.outdated.title': 'Out of date',
+  'shim.outdated.message': 'The mechanism this site uses to connect to Monakeys is out of date. If the site is not updated, or nothing changes after a few days, please contact the site administrator.',
   'request.locked': 'Fields specified by the website cannot be changed.',
   'request.signNote': 'This message will be signed with the selected account. Check it carefully.',
   'request.signEscaped': 'Invisible and control characters are shown as \\u{…}.',

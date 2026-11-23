@@ -136,3 +136,38 @@ test('要求のネットワークは、要求に載った値（無ければ main
   broker.respond('a', { error: 'Network mismatch' });
   assert.equal(broker.current?.network, 'mainnet');
 });
+
+test('古すぎるシム（版が最低版より古い）: 処理せず `Shim outdated` を返し、案内の印を立てる。最低版が既定（0.0.0）の間は拒まない', () => {
+  const { broker, opener } = setup();
+  broker.handle({ origin: SITE, source: opener, data: { ...envelope('request', { id: 'a', method: 'getAddress' }), shim: '0.0.0' } });
+  assert.equal(broker.outdated, false);
+  assert.equal(broker.size, 1);
+
+  const sent2: { message: any; origin: string }[] = [];
+  const opener2 = { postMessage: (message: unknown, origin: string) => sent2.push({ message, origin }) };
+  const old = new RequestBroker(opener2, { minShim: '1.2.0' });
+  const send = (id: string, shim: string, origin = SITE) =>
+    old.handle({ origin, source: opener2, data: { ...envelope('request', { id, method: 'getAddress' }), shim } });
+  send('b', '1.1.9', 'https://x.example'); // オリジンを固定する最初の要求でもよい
+  assert.equal(old.outdated, true);
+  assert.equal(old.size, 0);
+  assert.deepEqual(sent2.at(-1), { message: envelope('response', { id: 'b', error: 'Shim outdated' }), origin: 'https://x.example' });
+  send('c', '1.1.9', SITE); // 固定したオリジン以外は無視
+  assert.equal(sent2.length, 1);
+  send('d', '1.2.0', 'https://x.example'); // 最低版は処理する
+  assert.equal(old.size, 1);
+  assert.equal(old.answered, 1);
+});
+
+test('古いプロトコルバージョンの要求: シムの `v` のまま `Shim outdated` を返す。形の違うものは無視する', () => {
+  const sent: { message: any; origin: string }[] = [];
+  const opener = { postMessage: (message: unknown, origin: string) => sent.push({ message, origin }) };
+  const broker = new RequestBroker(opener, { protocol: 2 });
+  broker.handle({ origin: SITE, source: opener, data: { proto: 'pseudo-mpurse', v: 1, kind: 'request', id: 'a', method: 'getAddress' } });
+  assert.equal(broker.outdated, true);
+  assert.deepEqual(sent, [{ message: { proto: 'pseudo-mpurse', v: 1, kind: 'response', id: 'a', error: 'Shim outdated' }, origin: SITE }]);
+  broker.handle({ origin: SITE, source: opener, data: { proto: 'pseudo-mpurse', v: 1, kind: 'request', id: 'a' } }); // 同じ id は 1 度だけ
+  broker.handle({ origin: SITE, source: opener, data: { proto: 'pseudo-mpurse', v: 0, kind: 'request', id: 'b' } });
+  broker.handle({ origin: SITE, source: opener, data: { proto: 'pseudo-mpurse', v: 3, kind: 'request', id: 'c' } }); // 新しすぎる
+  assert.equal(sent.length, 1);
+});

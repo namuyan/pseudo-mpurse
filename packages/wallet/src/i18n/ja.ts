@@ -289,6 +289,8 @@ export const ja = {
   'request.waiting': 'サイトからの要求を待っています…',
   'request.done': '完了しました。このウィンドウを閉じます。',
   'request.closeManually': '閉じない場合は、このウィンドウを閉じてください。',
+  'shim.outdated.title': '仕組みが古くなっています',
+  'shim.outdated.message': 'monakeysを使用する仕組みが古くなっています。サイト構成が更新されるか、数日お待ちいただいても変わらない場合は、お手数ですが管理者へご連絡をお願いいたします。',
   'request.locked': 'サイトが指定した項目は変更できません。',
   'request.signNote': 'このメッセージに、選択中のアカウントで署名します。内容をよく確認してください。',
   'request.signEscaped': '見えない文字・制御文字は \\u{…} の形で表示しています。',

@@ -6,7 +6,7 @@
 // - `signRawTransaction` / `sendRawTransaction` も同じキューに入れる。検証（07 章）は画面とサービスの側が行い、
 //   署名してよい取引でなければ `Rejected: unverifiable transaction` で返す。
 
-import { envelope, ERRORS, isSiteOrigin, normalizeParams, parseEnvelope, type Method, type Network, type RequestParams } from '@pseudo-mpurse/protocol';
+import { envelope, ERRORS, isOlderVersion, isSiteOrigin, MIN_SHIM_VERSION, normalizeParams, outdatedRequest, parseEnvelope, PROTOCOL_NAME, PROTOCOL_VERSION, type Method, type Network, type RequestParams } from '@pseudo-mpurse/protocol';
 
 export interface Target {
   postMessage(message: unknown, targetOrigin: string): void;
@@ -38,12 +38,18 @@ export class RequestBroker {
   private readonly seen = new Set<string>();
   private pinned: string | null = null;
   private replies = 0;
+  private outdatedShim = false;
   private readonly listeners = new Set<() => void>();
 
   private readonly opener: Target | null;
+  private readonly minShim: string;
+  private readonly protocol: number;
 
-  constructor(opener: Target | null) {
+  /** `minShim`・`protocol` は試験用（既定は、いまの `MIN_SHIM_VERSION`・`PROTOCOL_VERSION`）。 */
+  constructor(opener: Target | null, limits: { minShim?: string; protocol?: number } = {}) {
     this.opener = opener;
+    this.minShim = limits.minShim ?? MIN_SHIM_VERSION;
+    this.protocol = limits.protocol ?? PROTOCOL_VERSION;
   }
 
   /** 開いたサイトがある（シムのポップアップとして開かれた）か。 */
@@ -70,6 +76,11 @@ export class RequestBroker {
     return this.queue.length;
   }
 
+  /** 古すぎるシム（SRI で固定されたまま）からの要求を受けた。画面は案内を出し、ポップアップを自動では閉じない（10 章 3）。 */
+  get outdated(): boolean {
+    return this.outdatedShim;
+  }
+
   /** `ready` を送る（サイトのオリジンはまだ分からないので `'*'`。中身は何も含まない）。 */
   sendReady(): void {
     this.opener?.postMessage(envelope('ready'), '*');
@@ -83,20 +94,45 @@ export class RequestBroker {
   /** `message` イベントを受け取る。対象でないものは、何もせず捨てる。 */
   handle(e: MessageEventLike): void {
     if (this.opener === null || e.source !== this.opener) return;
-    const env = parseEnvelope(e.data);
-    if (env === null || env.kind !== 'request' || env.id === undefined || env.method === undefined) return;
-    if (this.pinned === null) {
-      if (!isSiteOrigin(e.origin)) return;
-      this.pinned = e.origin;
-    } else if (e.origin !== this.pinned) {
+    const old = outdatedRequest(e.data, this.protocol);
+    if (old !== null) {
+      if (this.pin(e.origin) !== null) this.rejectOutdated(old.id, old.v);
       return;
     }
+    const env = parseEnvelope(e.data);
+    if (env === null) return;
+    if (env.kind === 'request' && env.id !== undefined && env.shim !== undefined && isOlderVersion(env.shim, this.minShim)) {
+      if (this.pin(e.origin) === null) return;
+      return this.rejectOutdated(env.id, env.v);
+    }
+    if (env.kind !== 'request' || env.id === undefined || env.method === undefined) return;
+    const origin = this.pin(e.origin);
+    if (origin === null) return;
     if (this.seen.has(env.id)) return; // 再送（ready の再送のあとなど）。同じ id は 1 度だけ処理する
     this.seen.add(env.id);
     const params = normalizeParams(env.method, env.params);
     if (params === null) return this.reply(env.id, { error: ERRORS.invalidArgument });
     if (this.queue.length >= MAX_QUEUE) return this.reply(env.id, { error: ERRORS.tooManyRequests });
-    this.queue.push({ id: env.id, method: env.method, params, origin: this.pinned, network: env.network ?? 'mainnet' });
+    this.queue.push({ id: env.id, method: env.method, params, origin, network: env.network ?? 'mainnet' });
+    this.notify();
+  }
+
+  /** 要求元のオリジンを固定する（最初の 1 回）。固定したオリジンを返す。受け付けないオリジン（固定済みと違う、など）なら null。 */
+  private pin(origin: string): string | null {
+    if (this.pinned === null) {
+      if (!isSiteOrigin(origin)) return null;
+      this.pinned = origin;
+    }
+    return origin === this.pinned ? origin : null;
+  }
+
+  private rejectOutdated(id: string, v: number): void {
+    if (this.seen.has(id)) return;
+    this.seen.add(id);
+    this.outdatedShim = true;
+    this.replies++;
+    // 応答は、要求を送ってきたシムが解釈できるよう、その `v` のまま返す
+    if (this.pinned !== null) this.opener?.postMessage({ proto: PROTOCOL_NAME, v, kind: 'response', id, error: ERRORS.shimOutdated }, this.pinned);
     this.notify();
   }
 
