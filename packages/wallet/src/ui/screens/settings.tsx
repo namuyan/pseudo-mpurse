@@ -89,15 +89,23 @@ export function Settings() {
   const storage = useStorage();
   const [minutes, setMinutes] = useState(() => settings.autoLockMs / 60_000);
   const [saved, setSaved] = useState(false);
+  const [langSaved, setLangSaved] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const action = useAction();
   return (
     <Screen title={t('settings.title')}>
       <label>{t('settings.language')}</label>
-      <select value={lang} onChange={(e) => setLang(e.currentTarget.value as 'ja' | 'en')}>
+      <select
+        value={lang}
+        onChange={(e) => {
+          setLang(e.currentTarget.value as 'ja' | 'en');
+          setLangSaved(true);
+        }}
+      >
         <option value="ja">日本語</option>
         <option value="en">English</option>
       </select>
+      {langSaved && <p class="notice" role="status">{t('settings.languageSaved')}</p>}
       <label>{t('settings.autoLock')}</label>
       <select
         value={minutes}
