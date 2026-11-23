@@ -1,7 +1,7 @@
 // 設定と情報（診断表示）。
 import { useState } from 'preact/hooks';
 import type { NetworkName } from '@pseudo-mpurse/core';
-import { defaultApiUrl } from '../../config.ts';
+import { defaultApiUrl, defaultBlockbookUrl } from '../../config.ts';
 import { AUTO_LOCK_CHOICES, isApiUrl } from '../../settings.ts';
 import { EXTERNAL_LINKS } from '../../routes.ts';
 import type { MessageKey } from '../../i18n.ts';
@@ -41,17 +41,19 @@ function NetworkSettings() {
   const { t, settings, network, apiOffline } = useApp();
   const [selected, setSelected] = useState<NetworkName>(network);
   const [url, setUrl] = useState(settings.apiUrl(network) ?? '');
+  const [bb, setBb] = useState(settings.blockbookUrl(network) ?? '');
   const [invalid, setInvalid] = useState(false);
   const [confirmTestnet, setConfirmTestnet] = useState(false);
   const choose = (n: NetworkName) => {
     setConfirmTestnet(false);
     setSelected(n);
     setUrl(settings.apiUrl(n) ?? '');
+    setBb(settings.blockbookUrl(n) ?? '');
     setInvalid(false);
   };
-  const changed = selected !== network || url.trim() !== (settings.apiUrl(network) ?? '');
-  const apply = (value: string) => {
-    if (value !== '' && !isApiUrl(value)) {
+  const changed = selected !== network || url.trim() !== (settings.apiUrl(network) ?? '') || bb.trim() !== (settings.blockbookUrl(network) ?? '');
+  const apply = (value: string, blockbook: string) => {
+    if ((value !== '' && !isApiUrl(value)) || (blockbook !== '' && !isApiUrl(blockbook))) {
       setInvalid(true);
       return;
     }
@@ -61,6 +63,7 @@ function NetworkSettings() {
       return;
     }
     settings.setApiUrl(selected, value === '' ? null : value);
+    settings.setBlockbookUrl(selected, blockbook === '' ? null : blockbook);
     settings.network = selected;
     location.reload();
   };
@@ -75,12 +78,14 @@ function NetworkSettings() {
       </select>
       <label>{t('settings.api')}</label>
       <input class="mono" autocomplete="off" spellcheck={false} placeholder={defaultApiUrl(selected)} value={url} onInput={(e) => { setUrl(e.currentTarget.value); setInvalid(false); }} />
+      <label>{t('settings.blockbook')}</label>
+      <input class="mono" autocomplete="off" spellcheck={false} placeholder={defaultBlockbookUrl(selected)} value={bb} onInput={(e) => { setBb(e.currentTarget.value); setInvalid(false); }} />
       <p class="muted">{t('settings.apiNote')}</p>
       {invalid && <p class="warn" role="alert">{t('settings.apiInvalid')}</p>}
       {selected === 'testnet' && network !== 'testnet' && <p class="warn" role="alert">{t('network.testnetWarn')}</p>}
       {/* 変更が無いときは押せない（押しても何も変わらず、読み込み直すだけなので） */}
-      <button disabled={!changed} onClick={() => apply(url.trim())}>{!changed ? t('settings.noChange') : confirmTestnet ? t('network.testnetConfirm') : t('settings.apply')}</button>
-      <button class="secondary" disabled={url === '' && settings.apiUrl(selected) === null} onClick={() => { setUrl(''); apply(''); }}>{t('settings.apiReset')}</button>
+      <button disabled={!changed} onClick={() => apply(url.trim(), bb.trim())}>{!changed ? t('settings.noChange') : confirmTestnet ? t('network.testnetConfirm') : t('settings.apply')}</button>
+      <button class="secondary" disabled={url === '' && bb === '' && settings.apiUrl(selected) === null && settings.blockbookUrl(selected) === null} onClick={() => { setUrl(''); setBb(''); apply('', ''); }}>{t('settings.apiReset')}</button>
     </>
   );
 }

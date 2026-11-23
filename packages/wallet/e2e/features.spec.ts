@@ -1,6 +1,6 @@
 // 受け取り（導出パス・QR）、履歴、送金の QR 読み取り、設定の適用ボタン、転送の案内（08 章）。
 import { expect, test } from '@playwright/test';
-import { ADDRESS_1, BROWSER_PASSWORD, acceptTerms, createWallet, fallbackHistory, newContext, pickWord, wallet } from './helpers.ts';
+import { ADDRESS_1, BROWSER_PASSWORD, PASSWORD, acceptTerms, createWallet, fallbackHistory, newContext, pickWord, wallet } from './helpers.ts';
 
 const id = (c: string): string => c.repeat(64);
 const [T_OUT, T_IN, T_MP, P_MINE, P_OTHER, T_NEW] = ['a', 'b', 'c', 'd', 'e', 'f'].map(id) as [string, string, string, string, string, string];
@@ -216,6 +216,25 @@ test('残高: 「ブラウザへ転送」はここにある。設定にはない
   expect(await page.evaluate(() => localStorage.getItem('pseudo-mpurse/network'))).toBeNull();
   await page.locator('select').last().selectOption('mainnet');
   await expect(page.getByRole('button', { name: '変更はありません' })).toBeDisabled();
+});
+
+test('設定: Blockbook の URL を、API の URL と同じように保存・既定に戻せる。不正な URL は保存しない', async ({ browser }) => {
+  const { page } = await newContext(browser, 'app');
+  await createWallet(page);
+  await page.getByRole('link', { name: '設定' }).click();
+  const bb = page.getByPlaceholder('https://blockbook.electrum-mona.org/api/v2');
+  await bb.fill('http://example.com/api'); // http は不可
+  await page.getByRole('button', { name: '適用する' }).click();
+  await expect(page.getByText('API の URL が正しくありません')).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('pseudo-mpurse/blockbook-mainnet'))).toBeNull();
+  await bb.fill('https://bb.example.com/api/v2');
+  await page.getByRole('button', { name: '適用する' }).click();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('pseudo-mpurse/blockbook-mainnet'))).toBe('https://bb.example.com/api/v2');
+  await page.locator('input[type=password]').fill(PASSWORD); // 読み込み直したので、ロックされている
+  await page.getByRole('button', { name: 'ロック解除' }).click();
+  await page.getByRole('link', { name: '設定' }).click();
+  await page.getByRole('button', { name: '既定に戻す' }).click();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('pseudo-mpurse/blockbook-mainnet'))).toBeNull();
 });
 
 test('転送（ブラウザ）: 最初の手順が出る。応答の貼り付けは、クリップボードが空・要求のままなら誘導する', async ({ browser }) => {

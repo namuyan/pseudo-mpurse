@@ -114,6 +114,17 @@ export class Settings {
     else if (isApiUrl(url)) this.kv.set(`${PREFIX}api-${network}`, url);
   }
 
+  /** ネットワークごとに利用者が指定した Blockbook（履歴の MONA の情報源）の URL（無い・不正なときは null）。 */
+  blockbookUrl(network: NetworkName): string | null {
+    const v = this.kv.get(`${PREFIX}blockbook-${network}`);
+    return v !== null && isApiUrl(v) ? v : null;
+  }
+  /** `null` で既定に戻す。不正な URL は保存しない。 */
+  setBlockbookUrl(network: NetworkName, url: string | null): void {
+    if (url === null) this.kv.remove(`${PREFIX}blockbook-${network}`);
+    else if (isApiUrl(url)) this.kv.set(`${PREFIX}blockbook-${network}`, url);
+  }
+
   get selected(): string | null {
     return this.kv.get(`${PREFIX}selected`);
   }

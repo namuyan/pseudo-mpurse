@@ -42,6 +42,11 @@ test('ネットワークと API の URL: ネットワークごとに保存し、
   t.setApiUrl('testnet', 'https://example.com/_t_api');
   t.setApiUrl('testnet', null);
   assert.equal(t.apiUrl('testnet'), null);
+  s.setBlockbookUrl('testnet', 'https://bb.example.com/api/v2');
+  s.setBlockbookUrl('mainnet', 'http://example.com/api'); // 不正なので保存しない
+  assert.deepEqual([new Settings(kv).blockbookUrl('testnet'), new Settings(kv).blockbookUrl('mainnet')], ['https://bb.example.com/api/v2', null]);
+  s.setBlockbookUrl('testnet', null);
+  assert.equal(new Settings(kv).blockbookUrl('testnet'), null);
   s.network = 'testnet';
   s.reset(); // 初期化しても、ネットワークの選択は残す
   assert.equal(new Settings(kv).network, 'testnet');

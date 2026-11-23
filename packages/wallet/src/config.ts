@@ -12,6 +12,11 @@ export function defaultApiUrl(network: NetworkName): string {
   return network === 'testnet' ? 'https://testnet-monapa.electrum-mona.org/_t_api' : 'https://monapa.electrum-mona.org/_api';
 }
 
+/** ネットワークごとの既定の Blockbook（公開サーバー）。 */
+export function defaultBlockbookUrl(network: NetworkName): string {
+  return network === 'testnet' ? 'https://testnet-blockbook.electrum-mona.org/api/v2' : 'https://blockbook.electrum-mona.org/api/v2';
+}
+
 const settings = new Settings(localKeyValue());
 
 export const NETWORK: NetworkName = settings.network ?? 'mainnet';
@@ -28,12 +33,9 @@ export const MONA_TX_URL: string =
     : 'https://testnet-blockbook.electrum-mona.org/tx/{txid}';
 
 /**
- * MONA の履歴の情報源（Blockbook の API）。ネットワークごとに別。CSP の connect-src（vercel.json）にも同じホストを書く。
+ * MONA の履歴の情報源（Blockbook の API）。ネットワークごとに別で、設定画面で変えられる（API の URL と同じ。公開版は CSP の connect-src（vercel.json）が許す公式のホストだけ）。
  * 使えないときは、利用者に確かめてから Counterblock の経路（重い）に切り替える（history.tsx）。
  */
-export const BLOCKBOOK_API: string =
-  NETWORK === 'mainnet'
-    ? 'https://blockbook.electrum-mona.org/api/v2'
-    : 'https://testnet-blockbook.electrum-mona.org/api/v2';
+export const BLOCKBOOK_API: string = settings.blockbookUrl(NETWORK) ?? defaultBlockbookUrl(NETWORK);
 
 export const VERSION: string = (env['VITE_VERSION'] as string | undefined) ?? '0.0.0-dev';
