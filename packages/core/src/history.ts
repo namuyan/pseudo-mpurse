@@ -8,7 +8,9 @@
 // 注意（実 API で確認）: `getrawtransaction_batch` の verbose は `blocktime`・`confirmations` を返さず、`get_chain_txns_status` も
 // 承認済みの取引で `confirmations: 0` を返す。これらで「未承認」を判定してはいけない（全件が未承認に見えた不具合の原因）。
 // 未承認と分かるのは、`get_mempool` にある MP の取引と、`search_raw_transactions` で `blocktime`・`confirmations` が無い取引。
-// `search_raw_transactions` は件数を絞れず、そのアドレスの全取引を返す（取引の多いアドレスでは重い）。取れなければ使わない（時刻は分からない）。
+// `search_raw_transactions` は件数を絞れず、そのアドレスの全取引を返す（取引の多いアドレスでは重い）。そのため、保存済みの履歴（`known`）に無い
+// MONA だけの取引か、保存済みの未承認があるときだけ呼ぶ。取れなければ使わない（時刻は分からない）。
+// （Counterblock の `get_raw_transactions` は、`start_ts`・`end_ts` で絞れるが MP の取引だけで、MONA だけの取引を含まない。2026-11-23 に実 API で確認）
 // 参照実装の拡張機能にはこの画面は無い。表示用の読み取りだけで、署名・検証には使わない（07 章の検証とは別）。
 //
 // 表示の方針:
@@ -112,9 +114,9 @@ async function fetchTxs(client: Client, txids: readonly string[], out = new Map<
 
 /**
  * アドレスの全取引（`search_raw_transactions`）。承認済みの取引は時刻（`blocktime`）を持ち、未承認は持たない。
- * `unconfirmed`: 未承認の txid（古い順）。取れなければ空（履歴の表示を止めない）。
+ * `unconfirmed`: 未承認の txid（古い順）。`ok`: 取れたか。取れなければ空（履歴の表示を止めない）。
  */
-async function fetchAddressTxs(client: Client, address: string): Promise<{ txs: Map<string, Tx>; unconfirmed: string[] }> {
+async function fetchAddressTxs(client: Client, address: string): Promise<{ txs: Map<string, Tx>; unconfirmed: string[]; ok: boolean }> {
   const txs = new Map<string, Tx>();
   const unconfirmed: string[] = [];
   try {
@@ -127,9 +129,9 @@ async function fetchAddressTxs(client: Client, address: string): Promise<{ txs: 
       if (tx.time === null && !(tx.confirmations !== null && tx.confirmations > 0)) unconfirmed.push(txid);
     }
   } catch {
-    // 時刻が無くても履歴は出す
+    return { txs, unconfirmed, ok: false }; // 時刻が無くても履歴は出す
   }
-  return { txs, unconfirmed };
+  return { txs, unconfirmed, ok: true };
 }
 
 /** 未承認の MP の取引の txid。取れなければ空（履歴の表示を止めない）。 */
@@ -165,22 +167,23 @@ interface Send {
   readonly block: number | null;
 }
 
-/** 新しい順に、最大 `limit` 件の履歴。呼び出しは 5〜7 回（counterblock の速度制限があるので、増やさない）。 */
-export async function loadHistory(client: Client, address: string, limit = 20): Promise<HistoryItem[]> {
+/**
+ * 新しい順に、最大 `limit` 件の履歴。`known`（保存済みの履歴）にある承認済みの取引は、取り直さずにそのまま使う。
+ * 取引の多いアドレスで重くならないよう、重い `search_raw_transactions`（全取引）は、時刻が要る取引（`known` に無い MONA だけの取引、
+ * 保存済みの未承認）があるときだけ呼ぶ。新しい取引が無ければ、`get_chain_address_info` の 1 回で終わる。
+ * （`get_raw_transactions` は MP の取引だけで、MONA だけの取引を含まず、内部で多数の問い合わせをするので使わない。12 章 V16）
+ */
+export async function loadHistory(client: Client, address: string, limit = 20, known: readonly HistoryItem[] = []): Promise<HistoryItem[]> {
   const info = await client.cb('get_chain_address_info', { addresses: [address], with_uxtos: false, with_last_txn_hashes: limit });
   const last = isObject(asArray(info)[0]) ? (asArray(info)[0] as Json)['last_txns'] : [];
   const confirmedIds = asArray(last).filter((t): t is string => typeof t === 'string' && TXID.test(t)).slice(0, limit);
   if (confirmedIds.length === 0) return [];
 
-  // 全取引から、時刻と未承認を得る。`last_txns` に無い未承認の取引（送金の直後）は、先頭（新しい方）に足す
-  const found = await fetchAddressTxs(client, address);
-  const unconfirmedIds = new Set(found.unconfirmed);
-  const txids = [...found.unconfirmed.filter((t) => !confirmedIds.includes(t)).reverse(), ...confirmedIds];
-
-  const txs = await fetchTxs(client, txids, new Map(found.txs));
-  const wanted = new Set<string>();
-  for (const txid of txids) for (const i of txs.get(txid)?.inputs ?? []) if (!txs.has(i.txid)) wanted.add(i.txid);
-  const prev = await fetchTxs(client, [...wanted]);
+  // 時刻まで分かっている承認済みの取引は取り直さない
+  const done = new Map(known.filter((i) => !i.pending && i.time !== null).map((i) => [i.txid, i]));
+  const newIds = confirmedIds.filter((t) => !done.has(t));
+  const storedPending = known.filter((i) => i.pending);
+  if (newIds.length === 0 && storedPending.length === 0) return confirmedIds.flatMap((t) => done.get(t) ?? []);
 
   const rows = await client.cp('get_sends', {
     filters: [{ field: 'source', op: '==', value: address }, { field: 'destination', op: '==', value: address }],
@@ -198,19 +201,36 @@ export async function loadHistory(client: Client, address: string, limit = 20): 
     list.push({ source: r['source'], destination: r['destination'], asset: r['asset'], quantity, block: typeof r['block_index'] === 'number' ? r['block_index'] : null });
     sends.set(r['tx_hash'], list);
   }
+
+  // MONA だけの新しい取引、または保存済みの未承認があるときだけ、全取引から時刻と未承認を得る。
+  // `last_txns` に無い未承認の取引（送金の直後）は、先頭（新しい方）に足す
+  const needAll = storedPending.length > 0 || newIds.some((t) => !sends.has(t));
+  const found = needAll ? await fetchAddressTxs(client, address) : { txs: new Map<string, Tx>(), unconfirmed: [] as string[], ok: true };
+  const unconfirmedIds = new Set(found.unconfirmed);
+  const freshIds = found.unconfirmed.filter((t) => !confirmedIds.includes(t)).reverse();
+  const ids = [...freshIds, ...newIds];
+
+  // 取引の中身は、MP の送金（`get_sends` の行で足りる）には要らない
+  const bodies = ids.filter((t) => !sends.has(t));
+  const txs = await fetchTxs(client, bodies, new Map(found.txs));
+  const wanted = new Set<string>();
+  for (const txid of bodies) for (const i of txs.get(txid)?.inputs ?? []) if (!txs.has(i.txid)) wanted.add(i.txid);
+  const prev = await fetchTxs(client, [...wanted]);
+
+  const sentIds = ids.filter((t) => sends.has(t));
   const [pendingIds, blockTimes] = await Promise.all([
     fetchPending(client),
-    fetchBlockTimes(client, [...new Set([...sends.values()].flat().flatMap((s) => (s.block === null ? [] : [s.block])))]),
+    fetchBlockTimes(client, [...new Set(sentIds.flatMap((t) => (sends.get(t) ?? []).flatMap((s) => (s.block === null ? [] : [s.block]))))]),
   ]);
   const divisible = new Map<string, boolean>();
-  const assets = [...new Set([...sends.values()].flat().map((s) => s.asset))];
+  const assets = [...new Set(sentIds.flatMap((t) => (sends.get(t) ?? []).map((s) => s.asset)))];
   if (assets.length > 0) {
     const list = await client.cb('get_assets_info', { assetsList: assets });
     for (const a of asArray(list)) if (isObject(a) && typeof a['asset'] === 'string') divisible.set(a['asset'], a['divisible'] !== false);
   }
 
-  const items: HistoryItem[] = [];
-  for (const txid of txids) {
+  const items = new Map<string, HistoryItem>();
+  for (const txid of ids) {
     const tx = txs.get(txid) ?? null;
     const pending = pendingIds.has(txid) || unconfirmedIds.has(txid);
     const sent = sends.get(txid);
@@ -230,7 +250,7 @@ export async function loadHistory(client: Client, address: string, limit = 20): 
           legs.push({ counterparty: s.source, asset: s.asset, amount });
         }
       }
-      items.push({ txid, time, pending, direction: out && !inn && legs.every((l) => l.counterparty === address) ? 'self' : out ? 'out' : 'in', kind: 'asset', legs });
+      items.set(txid, { txid, time, pending, direction: out && !inn && legs.every((l) => l.counterparty === address) ? 'self' : out ? 'out' : 'in', kind: 'asset', legs });
       continue;
     }
     if (tx === null) continue; // 中身が取れない取引は出さない
@@ -243,25 +263,29 @@ export async function loadHistory(client: Client, address: string, limit = 20): 
       for (const a of addrs) if (!senders.includes(a)) senders.push(a);
     }
     if (tx.hasData) {
-      items.push({ txid, time, pending, direction: mine ? 'out' : 'in', kind: 'other', legs: [] });
+      items.set(txid, { txid, time, pending, direction: mine ? 'out' : 'in', kind: 'other', legs: [] });
       continue;
     }
     const outs = tx.outputs.filter((o): o is Output => o !== undefined && o.sat > 0n && o.addresses.length > 0);
     if (mine) {
       const toOthers = outs.filter((o) => o.addresses[0] !== address);
       if (toOthers.length === 0) {
-        items.push({ txid, time, pending, direction: 'self', kind: 'mona', legs: [{ counterparty: address, asset: 'MONA', amount: formatUnits(outs.reduce((n, o) => n + o.sat, 0n)) }] });
+        items.set(txid, { txid, time, pending, direction: 'self', kind: 'mona', legs: [{ counterparty: address, asset: 'MONA', amount: formatUnits(outs.reduce((n, o) => n + o.sat, 0n)) }] });
       } else {
         const byAddress = new Map<string, bigint>();
         for (const o of toOthers) byAddress.set(o.addresses[0]!, (byAddress.get(o.addresses[0]!) ?? 0n) + o.sat);
-        items.push({ txid, time, pending, direction: 'out', kind: 'mona', legs: [...byAddress].map(([counterparty, n]) => ({ counterparty, asset: 'MONA', amount: formatUnits(n) })) });
+        items.set(txid, { txid, time, pending, direction: 'out', kind: 'mona', legs: [...byAddress].map(([counterparty, n]) => ({ counterparty, asset: 'MONA', amount: formatUnits(n) })) });
       }
     } else {
       const received = outs.filter((o) => o.addresses[0] === address).reduce((n, o) => n + o.sat, 0n);
       if (received === 0n) continue; // 自分に関係する出力が無い（インデックスの都合で混ざった）
-      items.push({ txid, time, pending, direction: 'in', kind: 'mona', legs: [{ counterparty: senders[0] ?? '', asset: 'MONA', amount: formatUnits(received) }] });
+      items.set(txid, { txid, time, pending, direction: 'in', kind: 'mona', legs: [{ counterparty: senders[0] ?? '', asset: 'MONA', amount: formatUnits(received) }] });
     }
   }
   // `get_chain_address_info` の順（新しい順）を保つ。未承認は先頭へ。（時刻が分からない取引があるので、時刻では並べ替えない）
-  return [...items.filter((i) => i.pending), ...items.filter((i) => !i.pending)];
+  const all = [...freshIds, ...confirmedIds].flatMap((t) => items.get(t) ?? done.get(t) ?? []);
+  // 全取引が取れなかったときは、保存済みの未承認を（確かめられないので）残す
+  const kept = found.ok ? [] : storedPending.filter((p) => !all.some((a) => a.txid === p.txid));
+  const result = [...kept, ...all];
+  return [...result.filter((i) => i.pending), ...result.filter((i) => !i.pending)];
 }

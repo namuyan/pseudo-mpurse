@@ -28,10 +28,11 @@ function useHistory(address: string | undefined) {
     const run = ++current.current;
     setError(null);
     setLoading(true);
-    loadHistory(cb, address, count)
+    const stored = store.load(network, address) ?? [];
+    loadHistory(cb, address, count, stored) // 保存済みの承認済みは取り直さない（取引の多いアドレスで重くならないように）
       .then((fresh) => {
         if (run !== current.current) return;
-        const merged = mergeHistory(fresh, store.load(network, address) ?? []);
+        const merged = mergeHistory(fresh, stored);
         store.save(network, address, merged);
         setItems(merged);
         setLimit(count);
