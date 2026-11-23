@@ -177,6 +177,10 @@ test('転送（ブラウザ）: 最初の手順が出る。応答の貼り付け
   await web.page.getByRole('button', { name: 'アプリから取り込む' }).click();
   await expect(web.page.getByText('①「要求を作る」を押す')).toBeVisible();
   await web.page.getByRole('button', { name: '要求を作る' }).click();
+  // 操作を始めたあとも、手順の説明（枠）は残る
+  await expect(web.page.locator('.transfer-steps')).toBeVisible();
+  await expect(web.page.getByText('①「要求を作る」を押す')).toBeVisible();
+  await expect(web.page.getByText('⑤ ここへ戻り、「応答を貼り付け」を押す')).toBeVisible();
   // クリップボードが空
   await web.page.evaluate(() => navigator.clipboard.writeText(''));
   await web.page.getByRole('button', { name: '応答を貼り付け' }).click();

@@ -103,18 +103,20 @@ function BrowserSide() {
     <Screen title={t('transfer.title')} back={() => go(hasVault ? 'settings' : 'gate')}>
       <p>{t('transfer.heading')}</p>
       {unsupported && <p class="warn">{t('transfer.unsupported')}</p>}
+      {/* 手順は、操作を始めたあとも残す（消えると迷う人がいる）。期限切れの案内のときだけ、最初の手順は出さない */}
+      {!(pending === null && expired) && (
+        <div class="transfer-steps">
+          <p>{t('transfer.step1')}</p>
+          <p>{t('transfer.step2')}</p>
+          <p>{t('transfer.step3')}</p>
+          <p>{t('transfer.step4')}</p>
+          <p class="step-warn"><PatchExclamationIcon />{t('transfer.step4warn')}</p>
+          <p>{t('transfer.step5')}</p>
+        </div>
+      )}
       {pending === null ? (
         <>
-          {expired ? <p class="warn">{t('transfer.expired')}</p> : (
-            <div class="transfer-steps">
-              <p>{t('transfer.step1')}</p>
-              <p>{t('transfer.step2')}</p>
-              <p>{t('transfer.step3')}</p>
-              <p>{t('transfer.step4')}</p>
-              <p class="step-warn"><PatchExclamationIcon />{t('transfer.step4warn')}</p>
-              <p>{t('transfer.step5')}</p>
-            </div>
-          )}
+          {expired && <p class="warn">{t('transfer.expired')}</p>}
           <ErrorLine error={action.error} />
           <button disabled={action.busy} onClick={begin}>{expired ? t('transfer.again') : t('transfer.create')}</button>
         </>
