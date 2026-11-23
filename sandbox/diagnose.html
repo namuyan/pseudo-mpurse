@@ -2,9 +2,9 @@
 <html lang="ja">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>monakeys: window.mpurse の取り付けの診断</title>
+<title>Monakeys: window.mpurse の取り付けの診断</title>
 <!--
-  Firefox などで「拡張機能版 Mpurse より先に、シム（monakeys）のポップアップが開く」原因を調べる診断ページ。
+  Firefox などで「拡張機能版 Mpurse より先に、シム（Monakeys）のポップアップが開く」原因を調べる診断ページ。
   `node sandbox/serve.mjs` で配る（/diagnose）。使い方は sandbox/README.md。
   下の最初のスクリプト（プローブ）は、シムより前に動き、`window.mpurse` の変化を時刻つきで記録する。プローブは `window.mpurse` に
   アクセサを付けない（付けると、シムの取り付けの挙動を変えてしまうため）。記録するのは、定義の試み・状態の変化・イベント・呼び出し・`window.open`。

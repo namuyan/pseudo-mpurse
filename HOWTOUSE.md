@@ -3,7 +3,7 @@
 > [!NOTE]
 > **開発中です。** ここに書いた手順は予定で、公開テストまでに変わることがあります。ウォレットの URL は `https://monakeys.org` の予定です（公開の日程は未定。公開時にこのリポジトリでお知らせします）。
 
-monakeys（PseudoMpurse）は、Mpurse の代わりに使える Web ウォレットです。
+Monakeys（PseudoMpurse）は、Mpurse の代わりに使える Web ウォレットです。
 
 - [利用者向け](#利用者向け)
 - [サイト運営者向け](#サイト運営者向け)
@@ -14,7 +14,7 @@ monakeys（PseudoMpurse）は、Mpurse の代わりに使える Web ウォレッ
 
 ### アプリとブラウザ
 
-monakeys は、次の 2 つの形で動きます。
+Monakeys は、次の 2 つの形で動きます。
 
 | | アプリ | ブラウザ |
 |---|---|---|
@@ -85,7 +85,7 @@ iPhone では、アプリとブラウザの保存領域が分かれています�
 
 ### サイトで使う
 
-monakeys（Mpurse 互換の `window.mpurse`）に対応したサイトで、アドレスの公開・送金・署名を求められると、ウォレットがポップアップで開きます。
+Monakeys（Mpurse 互換の `window.mpurse`）に対応したサイトで、アドレスの公開・送金・署名を求められると、ウォレットがポップアップで開きます。
 
 - 画面上部に表示される**要求元のサイト**を必ず確認してください。
 - 初めてのサイトには、アドレスを公開してよいかを聞かれます（サイトごと）。承認したサイトは、設定の「接続済みのサイト」で取り消せます。
@@ -94,7 +94,7 @@ monakeys（Mpurse 互換の `window.mpurse`）に対応したサイトで、ア�
 - ポップアップがブロックされた場合は、サイトに表示される「ウォレットを開いて続ける」ボタンを押してください。
 - ブラウザにウォレットが無いときは、ポップアップの中では取り込みも復元もできません（偽の画面に秘密を入力させないためです）。案内に従って、別のタブでウォレットを開き、アプリから取り込んでください。取り込みが終わると、ポップアップが自動で続きます。
 
-拡張機能版 Mpurse が入っているパソコンのブラウザでは、拡張機能版が優先して使われます。ただし、Firefox では、拡張機能が有効でも、先に monakeys のポップアップが開くことがあります（原因を調査中です。[sandbox/README.md](sandbox/README.md) の診断ページで調べられます）。
+拡張機能版 Mpurse が入っているパソコンのブラウザでは、拡張機能版が優先して使われます。ただし、Firefox では、拡張機能が有効でも、先に Monakeys のポップアップが開くことがあります（原因を調査中です。[sandbox/README.md](sandbox/README.md) の診断ページで調べられます）。
 
 ---
 
@@ -109,7 +109,7 @@ monakeys（Mpurse 互換の `window.mpurse`）に対応したサイトで、ア�
         integrity="sha384-..." crossorigin="anonymous"></script>
 ```
 
-拡張機能版 Mpurse を前提にしたコードは、そのまま動きます。拡張機能があればそちらが使われ、無ければ monakeys が使われます。
+拡張機能版 Mpurse を前提にしたコードは、そのまま動きます。拡張機能があればそちらが使われ、無ければ Monakeys が使われます。
 
 シムはネットワークごとのビルドです（Mainnet 用と Testnet 用。読み取り系の API の既定も、これで決まります）。シムは、自分のネットワークを要求に載せます。ウォレットで選択中のネットワークと違うと、要求は処理されず、利用者に切り替えるか拒否するかを選ばせます（拒否されたときのエラーは `'Network mismatch'`）。サイトは、`getAddress()` で受け取ったアドレスの形式でも、ネットワークを確かめられます。
 
@@ -143,13 +143,13 @@ monakeys（Mpurse 互換の `window.mpurse`）に対応したサイトで、ア�
 
 署名の直前にも、もう一度判定します。`sendRawTransaction` は、同じ検証のあとに署名して送信します。
 
-#### monakeys で追加するもの
+#### Monakeys で追加するもの
 
 拡張機能版には無いので、存在の確認などに使えます。
 
 | 名前 | 内容 |
 |---|---|
-| `window.mpurse.isPseudo` | monakeys なら `true`。拡張機能版では `undefined` |
+| `window.mpurse.isPseudo` | Monakeys なら `true`。拡張機能版では `undefined` |
 | `window.mpurse.pseudoVersion` | シムのバージョン |
 | `window.mpurse.pseudoDisconnect()` | 保存したアドレスを消す（次の `getAddress()` で、もう一度ウォレットの承認を求める） |
 | `window` の `mpurse#ready` イベント | `event.detail.kind` が `'pseudo'` または `'extension'` |
@@ -160,7 +160,7 @@ window.addEventListener('mpurse#ready', (e) => {
 });
 ```
 
-monakeys でだけ起きるエラー:
+Monakeys でだけ起きるエラー:
 
 | 値 | 意味 |
 |---|---|
@@ -173,7 +173,7 @@ monakeys でだけ起きるエラー:
 
 ### 拡張機能との併用（Firefox）
 
-シムは、`window.mpurse` に取り付けるとき、あとから拡張機能が `window.mpurse` を設定しても、拡張機能を優先するようにしています。それでも Firefox では、拡張機能が有効でも、monakeys が先に応答する場合があります（調査中）。`node sandbox/serve.mjs` で配る `/diagnose` が、取り付けの順序と時刻を記録します。使い方は [sandbox/README.md](sandbox/README.md) です。
+シムは、`window.mpurse` に取り付けるとき、あとから拡張機能が `window.mpurse` を設定しても、拡張機能を優先するようにしています。それでも Firefox では、拡張機能が有効でも、Monakeys が先に応答する場合があります（調査中）。`node sandbox/serve.mjs` で配る `/diagnose` が、取り付けの順序と時刻を記録します。使い方は [sandbox/README.md](sandbox/README.md) です。
 
 ### Testnet
 

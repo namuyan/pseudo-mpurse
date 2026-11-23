@@ -1,8 +1,8 @@
-# monakeys（PseudoMpurse）
+# Monakeys（PseudoMpurse）
 
 ![monakey image icon](packages/wallet/public/app/icon-192.png)
 
-Mpurse の代わりに使える Web ウォレットです。Mpurse は Monacoin・Monaparty 用のウォレットで、モバイル版は配信が終了しました。名前は monakeys（ドメインは `monakeys.org`。リポジトリ名と、API の `isPseudo`・`pseudoVersion` には PseudoMpurse の名前が残ります）。
+Mpurse の代わりに使える Web ウォレットです。Mpurse は Monacoin・Monaparty 用のウォレットで、モバイル版は配信が終了しました。名前は Monakeys（ドメインは `monakeys.org`。リポジトリ名と、API の `isPseudo`・`pseudoVersion` には PseudoMpurse の名前が残ります）。
 
 - **ウォレット本体**: ブラウザで動く PWA です。ホーム画面に追加して使います。鍵はウォレットのオリジンの外に出ません。
 - **シム `pseudo-mpurse.js`**: サイトが読み込む 1 つの JavaScript ファイルです。拡張機能版 Mpurse があれば、そちらを使います。無い場合は、同じ `window.mpurse` の API を提供します。サイト側のコードを変更する必要はありません。
@@ -99,4 +99,4 @@ PSEUDO_MPURSE_WALLET_ORIGIN=https://monakeys.org npm run build:site
 
 [MIT License](LICENSE)
 
-PseudoMpurse は [Mpurse](https://github.com/tadajam/mpurse)（作者 tadajam、MIT License）の API と挙動を再現します。画面の構成・文言・テストベクタの一部は、Mpurse とそのモバイル版から移植しています（移植予定のものを含みます）。移植した部分には、元の著作権表示を残します。
+Monakeys は [Mpurse](https://github.com/tadajam/mpurse)（作者 tadajam、MIT License）の API と挙動を再現します。画面の構成・文言・テストベクタの一部は、Mpurse とそのモバイル版から移植しています（移植予定のものを含みます）。移植した部分には、元の著作権表示を残します。

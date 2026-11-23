@@ -1,6 +1,6 @@
 {
-  "name": "PseudoMpurse",
-  "short_name": "Mpurse",
+  "name": "Monakeys",
+  "short_name": "Monakeys",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
