@@ -36,13 +36,28 @@ interface MockOptions {
   /** ブロードキャストされた tx。 */
   readonly broadcast?: string[];
   /** 履歴（最初に問い合わせたアドレスについて、txid の一覧・取引の中身・MP の送金を返す）。 */
+  /** Blockbook（MONA の履歴の情報源）の、アドレスの取引。null を返す（または未指定）と、サーバーが落ちている（503）。 */
+  readonly blockbook?: (me: string) => unknown[] | null;
   readonly history?: (me: string) => { txids: string[]; txs: Record<string, unknown>; sends: unknown[]; mempool?: string[]; search?: unknown[] };
+}
+
+/** 履歴の画面で、Blockbook が落ちているときの警告に答えて、従来の経路（Counterblock）で取得する。 */
+export async function fallbackHistory(page: Page): Promise<void> {
+  await page.getByRole('button', { name: '別の方法で取得する' }).click();
 }
 
 /** counterblock の API を、固定の応答でモックする（CORS のプリフライトにも答える）。 */
 export async function mockApi(context: BrowserContext, opts: MockOptions = {}): Promise<void> {
   let historyAddress = '';
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, OPTIONS' };
+  await context.route(/blockbook\.electrum-mona\.org\/api\/v2\/address\//u, async (route) => {
+    const headers = { 'access-control-allow-origin': '*' };
+    const me = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop() ?? '');
+    opts.calls?.push('blockbook');
+    const list = opts.blockbook?.(me) ?? null;
+    if (list === null) return route.fulfill({ status: 503, headers, body: 'down' });
+    return route.fulfill({ status: 200, headers, contentType: 'application/json', body: JSON.stringify({ page: 1, totalPages: 1, transactions: list }) });
+  });
   await context.route(API, async (route) => {
     const req = route.request();
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });

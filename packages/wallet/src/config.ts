@@ -27,4 +27,13 @@ export const MONA_TX_URL: string =
     ? 'https://blockbook.electrum-mona.org/tx/{txid}'
     : 'https://testnet-blockbook.electrum-mona.org/tx/{txid}';
 
+/**
+ * MONA の履歴の情報源（Blockbook の API）。ネットワークごとに別。CSP の connect-src（vercel.json）にも同じホストを書く。
+ * 使えないときは、利用者に確かめてから Counterblock の経路（重い）に切り替える（history.tsx）。
+ */
+export const BLOCKBOOK_API: string =
+  NETWORK === 'mainnet'
+    ? 'https://blockbook.electrum-mona.org/api/v2'
+    : 'https://testnet-blockbook.electrum-mona.org/api/v2';
+
 export const VERSION: string = (env['VITE_VERSION'] as string | undefined) ?? '0.0.0-dev';

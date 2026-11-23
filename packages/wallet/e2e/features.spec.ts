@@ -1,6 +1,6 @@
 // 受け取り（導出パス・QR）、履歴、送金の QR 読み取り、設定の適用ボタン、転送の案内（08 章）。
 import { expect, test } from '@playwright/test';
-import { ADDRESS_1, BROWSER_PASSWORD, acceptTerms, createWallet, newContext, pickWord, wallet } from './helpers.ts';
+import { ADDRESS_1, BROWSER_PASSWORD, acceptTerms, createWallet, fallbackHistory, newContext, pickWord, wallet } from './helpers.ts';
 
 const id = (c: string): string => c.repeat(64);
 const [T_OUT, T_IN, T_MP, P_MINE, P_OTHER, T_NEW] = ['a', 'b', 'c', 'd', 'e', 'f'].map(id) as [string, string, string, string, string, string];
@@ -38,6 +38,7 @@ test('履歴: 送金・受取・MP の送金（複数）。相手のアドレス
   });
   await createWallet(page);
   await page.getByRole('link', { name: '履歴' }).click();
+  await fallbackHistory(page); // Blockbook が落ちている（モックの既定）
   const cards = page.locator('.card.history');
   await expect(cards).toHaveCount(3);
   // 新しい順: 未承認の MP 送金（2 行）、受取、送金
@@ -68,6 +69,7 @@ test('履歴: 保存する。開き直しても取得しない。「更新する
   await createWallet(page);
   const fetched = () => calls.filter((c) => c === 'cp:getrawtransaction_batch').length;
   await page.getByRole('link', { name: '履歴' }).click();
+  await fallbackHistory(page);
   await expect(page.locator('.card.history')).toHaveCount(1);
   await expect(page.locator('.card.history')).not.toContainText('未承認');
   await expect(page.locator('.card.history')).toContainText('日時不明');
@@ -78,6 +80,7 @@ test('履歴: 保存する。開き直しても取得しない。「更新する
   await expect(page.locator('.card.history')).toHaveCount(1);
   expect(fetched()).toBe(first); // 保存したものを出す
   await page.getByRole('button', { name: '更新する' }).click();
+  await fallbackHistory(page);
   await expect.poll(fetched).toBeGreaterThan(first);
 });
 
@@ -96,12 +99,57 @@ test('履歴: MONA だけの取引の時刻は search_raw_transactions の block
   });
   await createWallet(page);
   await page.getByRole('link', { name: '履歴' }).click();
+  await fallbackHistory(page);
   const cards = page.locator('.card.history');
   await expect(cards).toHaveCount(2);
   await expect(cards.nth(0)).toContainText('未承認'); // 先頭
   await expect(cards.nth(1)).not.toContainText('未承認');
   await expect(cards.nth(1)).not.toContainText('日時不明');
   await expect(cards.nth(1)).toContainText('2026');
+});
+
+const bbVin = (address: string) => ({ n: 0, isAddress: true, addresses: [address] });
+const bbOut = (n: number, sat: number, address: string) => ({ n, value: String(sat), isAddress: true, addresses: [address] });
+const bbTx = (txid: string, vin: unknown[], vout: unknown[], blockTime?: number) =>
+  blockTime === undefined ? { txid, vin, vout, blockHeight: -1, confirmations: 0 } : { txid, vin, vout, blockHeight: 100, confirmations: 3, blockTime };
+
+test('履歴（Blockbook）: MONA は Blockbook、アセットは Counterblock。警告は出ず、重い取得をしない', async ({ browser }) => {
+  const calls: string[] = [];
+  const { page } = await newContext(browser, 'app', {
+    calls,
+    blockbook: (me) => [
+      bbTx(T_NEW, [bbVin(ADDRESS_1)], [bbOut(0, 25_000_000, me)]), // 未承認の受取
+      bbTx(T_MP, [bbVin(me)], [bbOut(0, 546, ADDRESS_1), bbOut(1, 10_000_000, me)], 1795250000), // MP の送金
+      bbTx(T_OUT, [bbVin(me)], [bbOut(0, 10_000_000, ADDRESS_1), bbOut(1, 20_000_000, me)], 1795240176),
+    ],
+    history: () => ({ txids: [], txs: {}, sends: [{ status: 'valid', tx_hash: T_MP, source: ADDRESS_1, destination: ADDRESS_1, asset: 'XMP', quantity: 1_000_000, block_index: 1 }] }),
+  });
+  await createWallet(page);
+  await page.getByRole('link', { name: '履歴' }).click();
+  const cards = page.locator('.card.history');
+  await expect(cards).toHaveCount(3);
+  await expect(cards.nth(0)).toContainText('未承認');
+  await expect(cards.nth(0)).toContainText('+0.25 Mona');
+  await expect(cards.nth(1)).toContainText('XMP');
+  await expect(cards.nth(2)).toContainText('−0.1 Mona');
+  await expect(cards.nth(2)).toContainText('2026');
+  await expect(page.getByRole('button', { name: '別の方法で取得する' })).toHaveCount(0);
+  expect(calls).toContain('blockbook');
+  for (const heavy of ['cp:search_raw_transactions', 'cp:getrawtransaction_batch']) expect(calls).not.toContain(heavy);
+});
+
+test('履歴（Blockbook が落ちている）: 警告を出し、利用者が選ぶまで重い取得をしない。「取得しない」で閉じる', async ({ browser }) => {
+  const calls: string[] = [];
+  const { page } = await newContext(browser, 'app', { calls, history: () => ({ txids: [], txs: {}, sends: [] }) });
+  await createWallet(page);
+  await page.getByRole('link', { name: '履歴' }).click();
+  const warning = page.getByRole('alert').filter({ hasText: 'Blockbook' });
+  await expect(warning).toContainText('サーバーが停止している可能性');
+  await expect(warning).toContainText('大幅に時間がかかる');
+  expect(calls).not.toContain('cp:search_raw_transactions');
+  await page.getByRole('button', { name: '取得しない' }).click();
+  await expect(warning).toHaveCount(0);
+  expect(calls).not.toContain('cp:search_raw_transactions');
 });
 
 test('履歴（ブラウザ）: 取得せず、アプリへ案内する', async ({ browser }) => {
@@ -123,7 +171,7 @@ test('履歴（ブラウザ）: 取得せず、アプリへ案内する', async 
 });
 
 test('履歴: 取引が無ければ、その旨を出す', async ({ browser }) => {
-  const { page } = await newContext(browser, 'app');
+  const { page } = await newContext(browser, 'app', { blockbook: () => [] });
   await createWallet(page);
   await page.getByRole('link', { name: '履歴' }).click();
   await expect(page.getByText('このアドレスの取引はまだありません')).toBeVisible();
