@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { imageSize, loadImage, MAX_IMAGE_BYTES, MemoryThumbnailStore, sizeOk, ThumbnailService, type FetchImage } from '../src/thumbnails.ts';
+import { checkHeader, HEADER_LIMIT, imageSize, loadImage, MAX_IMAGE_BYTES, MemoryThumbnailStore, sizeOk, ThumbnailService, type FetchImage } from '../src/thumbnails.ts';
 
 const V1A = 'bafybmidtnmp3y34aphf6re5nusrvia7j5rzv7kdfy2ke6kobduzguxokla';
 const V1B = 'bafkrmiatgngtzhljgskpswetjylo6f7gpcdylo5njavzsne5q7rgalvhxi';
@@ -129,14 +129,96 @@ test('進み具合を知らせる。保存数と大きさは stats で分かり�
   assert.deepEqual(await store.stats(), { count: 0, bytes: 0 });
 });
 
-test('loadImage: 上限（10MB）を超えるもの・失敗の応答は投げる', async () => {
-  const make = (ok: boolean, length: string | null, size: number): FetchImage => async () => ({
+test('loadImage（本体を一括で読む環境）: 失敗の応答・上限超過・PNG・JPEG でないものは投げる', async () => {
+  const make = (ok: boolean, length: string | null, body: Uint8Array, type: string | null = null): FetchImage => async () => ({
     ok,
-    headers: { get: () => length },
-    arrayBuffer: async () => new ArrayBuffer(size),
+    headers: { get: (name: string) => (name === 'content-length' ? length : name === 'content-type' ? type : null) },
+    arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) as ArrayBuffer,
   });
-  assert.equal((await loadImage('https://x.example', V1A, make(true, '10', 10))).length, 10);
-  await assert.rejects(loadImage('https://x.example', V1A, make(false, null, 0)));
-  await assert.rejects(loadImage('https://x.example', V1A, make(true, String(MAX_IMAGE_BYTES + 1), 10))); // 宣言が大きい
-  await assert.rejects(loadImage('https://x.example', V1A, make(true, null, MAX_IMAGE_BYTES + 1))); // 宣言が無く、実際が大きい
+  assert.equal((await loadImage('https://x.example', V1A, make(true, '33', png(560, 800)))).length, 33);
+  await assert.rejects(loadImage('https://x.example', V1A, make(false, null, new Uint8Array(0))));
+  await assert.rejects(loadImage('https://x.example', V1A, make(true, String(MAX_IMAGE_BYTES + 1), png(1, 1)))); // 宣言が大きい
+  const big = new Uint8Array(MAX_IMAGE_BYTES + 1);
+  big.set(png(1, 1));
+  await assert.rejects(loadImage('https://x.example', V1A, make(true, null, big))); // 宣言が無く、実際が大きい
+  await assert.rejects(loadImage('https://x.example', V1A, make(true, '10', new Uint8Array(10)))); // PNG・JPEG の印でない
+  await assert.rejects(loadImage('https://x.example', V1A, make(true, null, png(20000, 20000)))); // 寸法が大きすぎる
+});
+
+/** 少しずつ読める本体。`reads`: 読んだ回数、`cancelled`: 読むのをやめたか。 */
+function streamed(chunks: Uint8Array[], type: string | null = null, length: string | null = null) {
+  const state = { reads: 0, cancelled: false, opened: false };
+  const fetchImage: FetchImage = async () => ({
+    ok: true,
+    headers: { get: (name: string) => (name === 'content-type' ? type : name === 'content-length' ? length : null) },
+    body: {
+      getReader: () => {
+        state.opened = true;
+        return {
+          read: async () => (state.reads < chunks.length ? { done: false, value: chunks[state.reads++]! } : { done: true, value: undefined }),
+          cancel: async () => {
+            state.cancelled = true;
+          },
+        };
+      },
+    } as unknown as ReadableStream<Uint8Array>,
+    arrayBuffer: async () => {
+      throw new Error('must not read all');
+    },
+  });
+  return { state, fetchImage };
+}
+
+test('loadImage（少しずつ読む）: 正しい PNG・JPEG は、小さな塊でも受け取れる。Content-Type は画像か octet-stream か無し', async () => {
+  const header = png(560, 800);
+  const split = [header.slice(0, 5), header.slice(5, 20), header.slice(20)];
+  assert.deepEqual([...(await loadImage('https://x.example', V1A, streamed(split, 'image/png').fetchImage))], [...header]);
+  assert.equal((await loadImage('https://x.example', V1A, streamed([jpeg(840, 1200)], 'image/jpeg; charset=binary').fetchImage)).length, jpeg(840, 1200).length);
+  assert.equal((await loadImage('https://x.example', V1A, streamed([header], 'application/octet-stream').fetchImage)).length, 33);
+});
+
+test('loadImage（少しずつ読む）: PNG・JPEG の印でなければ、最初の塊で読むのをやめる（HTML・SVG・GIF）', async () => {
+  const html = new TextEncoder().encode('<!doctype html><html>'.padEnd(5000, 'x'));
+  const more = [html, html, html, html];
+  const { state, fetchImage } = streamed(more);
+  await assert.rejects(loadImage('https://x.example', V1A, fetchImage));
+  assert.deepEqual([state.reads, state.cancelled], [1, true]);
+  for (const body of ['<svg xmlns="http://www.w3.org/2000/svg"/>', 'GIF89a\u0001\u0000\u0001\u0000']) {
+    const s = streamed([new TextEncoder().encode(body), new Uint8Array(100)]);
+    await assert.rejects(loadImage('https://x.example', V1A, s.fetchImage));
+    assert.equal(s.state.reads, 1);
+  }
+});
+
+test('loadImage（少しずつ読む）: 寸法が大きすぎる画像は、ヘッダーが読めた時点でやめる。Content-Type が画像でないものは、本体を開かない', async () => {
+  const huge = streamed([png(30000, 30000), new Uint8Array(1000), new Uint8Array(1000)]);
+  await assert.rejects(loadImage('https://x.example', V1A, huge.fetchImage));
+  assert.deepEqual([huge.state.reads, huge.state.cancelled], [1, true]);
+  for (const type of ['text/html', 'image/svg+xml', 'image/gif', 'application/json']) {
+    const s = streamed([png(10, 10)], type);
+    await assert.rejects(loadImage('https://x.example', V1A, s.fetchImage), /content type/u);
+    assert.equal(s.state.opened, false);
+  }
+});
+
+test('loadImage（少しずつ読む）: 宣言が無い・偽りでも、読んだ量が上限（10MB）を超えたらやめる。寸法が見つからない長いヘッダーも捨てる', async () => {
+  const chunk = new Uint8Array(1024 * 1024);
+  chunk.set(png(10, 10));
+  const endless = streamed(Array.from({ length: 50 }, () => chunk), null, '100'); // 100 バイトと偽る
+  await assert.rejects(loadImage('https://x.example', V1A, endless.fetchImage), /too large/u);
+  assert.ok(endless.state.reads <= 11 && endless.state.cancelled, `reads=${endless.state.reads}`); // 11 回目で超える。50 回は読まない
+  const jpegNoSize = new Uint8Array(HEADER_LIMIT + 10);
+  jpegNoSize.set([0xff, 0xd8, 0xff, 0xe1, 0xff, 0xff]); // 長い APP1 のまま、寸法に届かない
+  const s = streamed([jpegNoSize.slice(0, 1000), jpegNoSize.slice(1000)]);
+  await assert.rejects(loadImage('https://x.example', V1A, s.fetchImage), /unsupported/u);
+});
+
+test('checkHeader: 印・寸法・先頭の上限', () => {
+  assert.equal(checkHeader(png(560, 800)), 'ok');
+  assert.equal(checkHeader(png(560, 800).slice(0, 10)), 'more'); // 寸法まで届いていない
+  assert.equal(checkHeader(png(560, 800).slice(0, 10), true), 'bad'); // もう読めない
+  assert.equal(checkHeader(Uint8Array.from([0x89, 0x50])), 'more'); // 印の途中
+  assert.equal(checkHeader(Uint8Array.from([0x47, 0x49, 0x46])), 'bad');
+  assert.equal(checkHeader(new Uint8Array(0)), 'more');
+  assert.equal(checkHeader(png(9000, 9000)), 'bad');
 });

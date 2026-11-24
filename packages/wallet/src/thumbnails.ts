@@ -3,6 +3,8 @@
 //
 // - 取るのは、アセットの説明（`monacard.cid`）が示す画像。保存済みの CID と同じなら取り直さない（変わったら取り直す）。
 // - 画像は信用しない: サイズの上限（10MB）、PNG・JPEG だけ、ヘッダーの寸法が大きすぎるものは、デコードする前に捨てる。
+//   確かめは、本体を全部読む前に行う: 応答の Content-Type・Content-Length を見て、本体は少しずつ読み、先頭のバイト（PNG・JPEG の印）と
+//   ヘッダーの寸法が条件に合わなければ、その時点で読むのをやめる。Content-Length が無い・偽りでも、読んだ量が上限（10MB）を超えたら、やめる。
 // - 失敗した画像は、このページを開いている間は取り直さない（サーバーが落ちているときに、画面を開くたびに呼ばない）。
 
 import { monacardCid } from '@pseudo-mpurse/core';
@@ -89,21 +91,91 @@ export const sizeOk = (s: { width: number; height: number }): boolean =>
 export type FetchImage = (url: string, init: { credentials: 'omit'; referrerPolicy: 'no-referrer'; signal?: AbortSignal }) => Promise<{
   ok: boolean;
   headers: { get(name: string): string | null };
+  /** あれば、少しずつ読んで確かめる。無ければ（古い環境）、`arrayBuffer()` で読み、読んだあとに確かめる。 */
+  body?: ReadableStream<Uint8Array> | null;
   arrayBuffer(): Promise<ArrayBuffer>;
 }>;
 
-/** 画像サーバー（`<base>/<CID>`）から画像のバイト列を取る。上限（10MB）を超えるもの、応答が失敗のものは投げる。 */
+/** 受け付ける Content-Type（無い場合も受け付ける）。IPFS のサーバーは `application/octet-stream` を返すことがある。中身は、印と寸法で確かめる。 */
+const ALLOWED_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'application/octet-stream']);
+/** 寸法が見つかるまで待つ先頭の大きさ（バイト）。JPEG は、寸法の前に EXIF・ICC などが入ることがある。これを超えても寸法が分からなければ、捨てる。 */
+export const HEADER_LIMIT = 1024 * 1024;
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const JPEG_SIGNATURE = [0xff, 0xd8, 0xff];
+const startsWith = (bytes: Uint8Array, signature: readonly number[]): boolean => signature.every((b, i) => i >= bytes.length || bytes[i] === b);
+
+/**
+ * 先頭のバイトから、画像として受け付けてよいかを確かめる（デコードしない）。`ok`: PNG・JPEG で、寸法が上限以内。`bad`: 受け付けない
+ * （PNG・JPEG の印でない、寸法が上限を超える、`final`（これ以上読めない）か先頭の上限を超えても寸法が分からない）。`more`: まだ分からない（続きを読む）。
+ */
+export function checkHeader(bytes: Uint8Array, final = false): 'ok' | 'more' | 'bad' {
+  const png = startsWith(bytes, PNG_SIGNATURE);
+  if (!png && !startsWith(bytes, JPEG_SIGNATURE)) return 'bad'; // 印が合わない（HTML・SVG・GIF・壊れたものなど）
+  const size = imageSize(bytes);
+  if (size !== null) return sizeOk(size) ? 'ok' : 'bad';
+  return final || bytes.length > HEADER_LIMIT ? 'bad' : 'more';
+}
+
+function concat(chunks: readonly Uint8Array[], total: number): Uint8Array {
+  if (chunks.length === 1) return chunks[0]!;
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.length;
+  }
+  return out;
+}
+
+/**
+ * 画像サーバー（`<base>/<CID>`）から画像のバイト列を取る。次のものは、本体を全部読まずに投げる:
+ * 応答が失敗、Content-Type が画像（PNG・JPEG）でない、宣言の大きさが上限（10MB）を超える、先頭が PNG・JPEG の印でない、
+ * 寸法が上限を超える、読んだ量が上限を超える（宣言が無い・偽りのとき）。
+ */
 export async function loadImage(base: string, cid: string, fetchImage: FetchImage, timeoutMs = 20_000): Promise<Uint8Array> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetchImage(`${base.replace(/\/+$/u, '')}/${cid}`, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal });
     if (!res.ok) throw new Error('image: bad status');
+    const type = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+    if (type !== '' && !ALLOWED_TYPES.has(type)) throw new Error('image: bad content type');
     const length = Number(res.headers.get('content-length'));
     if (Number.isFinite(length) && length > MAX_IMAGE_BYTES) throw new Error('image: too large');
-    const buffer = await res.arrayBuffer();
-    if (buffer.byteLength > MAX_IMAGE_BYTES) throw new Error('image: too large');
-    return new Uint8Array(buffer);
+    if (!res.body) {
+      const buffer = await res.arrayBuffer();
+      if (buffer.byteLength > MAX_IMAGE_BYTES) throw new Error('image: too large');
+      const bytes = new Uint8Array(buffer);
+      if (checkHeader(bytes, true) !== 'ok') throw new Error('image: unsupported');
+      return bytes;
+    }
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    let verified = false;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value === undefined || value.length === 0) continue;
+        chunks.push(value);
+        total += value.length;
+        if (total > MAX_IMAGE_BYTES) throw new Error('image: too large');
+        if (!verified) {
+          const verdict = checkHeader(concat(chunks, total));
+          if (verdict === 'bad') throw new Error('image: unsupported');
+          verified = verdict === 'ok';
+        }
+      }
+    } catch (e) {
+      void reader.cancel().catch(() => undefined); // 残りは読まない
+      controller.abort();
+      throw e;
+    }
+    const bytes = concat(chunks, total);
+    if (!verified && checkHeader(bytes, true) !== 'ok') throw new Error('image: unsupported');
+    return bytes;
   } finally {
     clearTimeout(timer);
   }
