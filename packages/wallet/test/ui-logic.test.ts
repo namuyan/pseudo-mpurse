@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assetList, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, parseSeedQr, parseWifQr, wordCandidates, wordMatches, amountText, escapeInvisible, historyTime, parsePayment, trimAmount } from '../src/ui-logic.ts';
+import { assetLabel, assetList, assetNote, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, parseSeedQr, parseWifQr, wordCandidates, wordMatches, amountText, escapeInvisible, historyTime, parsePayment, trimAmount } from '../src/ui-logic.ts';
 
 test('控えの確認の位置: 重ならず昇順。乱数に依らず条件を満たす', () => {
   for (let i = 0; i < 200; i++) {
@@ -200,4 +200,24 @@ test('WIF の QR: 空白のない 20〜100 文字だけ。前後の空白は除�
   assert.equal(parseWifQr('short'), null);
   assert.equal(parseWifQr('abandon able zoo abandon able zoo'), null); // 空白を含む（シードフレーズの QR）
   assert.equal(parseWifQr('x'.repeat(101)), null);
+});
+
+test('assetLabel: サブアセットは表示名、通常のアセットはそのまま', () => {
+  assert.equal(assetLabel('A14505735517963521282', 'MAGIC.POINT'), 'MAGIC.POINT');
+  assert.equal(assetLabel('XMP'), 'XMP');
+  assert.equal(assetLabel('XMP', ''), 'XMP');
+});
+
+test('assetNote: 説明を短い 1 行にする（モナカードは名前、ほかの JSON は出さない、15 文字で切る）', () => {
+  assert.equal(assetNote('MP'), 'MP');
+  assert.equal(assetNote(''), '');
+  assert.equal(assetNote(undefined), '');
+  assert.equal(assetNote('  いち  に\tさん\n二行目'), 'いち に さん');
+  assert.equal(assetNote('0123456789abcdefghij'), '0123456789abcde…');
+  assert.equal(assetNote('0123456789abcde'), '0123456789abcde'); // ちょうど 15 文字は切らない
+  assert.equal(assetNote('😀'.repeat(16)), `${'😀'.repeat(15)}…`); // コードポイントで数える
+  assert.equal(assetNote('a\u202Eb\u0007c'), 'abc'); // 方向制御・制御文字は除く
+  assert.equal(assetNote(JSON.stringify({ monacard: { name: '金木犀', cid: 'x' } })), '金木犀');
+  assert.equal(assetNote('{"foo":1}'), ''); // モナカード以外の JSON
+  assert.equal(assetNote('[1,2]'), '');
 });

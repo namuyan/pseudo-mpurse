@@ -40,6 +40,8 @@ interface MockOptions {
   readonly blockbook?: (me: string) => unknown[] | null;
   /** モナカード 1 枚を持っている（画像の CID を説明に持つ）。`image` は画像サーバーが返す画像（null なら 404）。 */
   readonly card?: { readonly asset: string; readonly cid: string; readonly image: Buffer | null };
+  /** サブアセット 1 つを持っている（API ではアセット ID `A` + 数字。表示名 `longname`・説明 `description`）。 */
+  readonly sub?: { readonly asset: string; readonly longname: string; readonly description: string };
   readonly history?: (me: string) => { txids: string[]; txs: Record<string, unknown>; sends: unknown[]; mempool?: string[]; search?: unknown[] };
 }
 
@@ -88,13 +90,15 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
           { asset: 'XMP', quantity: 250_000_000, owner: false },
           { asset: 'FOO', quantity: 5, owner: false },
           ...(opts.card ? [{ asset: opts.card.asset, quantity: 1, owner: false }] : []),
+          ...(opts.sub ? [{ asset: opts.sub.asset, asset_longname: opts.sub.longname, quantity: 300_000_000, owner: false }] : []),
         ];
         break;
       case 'get_assets_info':
         result = (body.params.assetsList as string[]).map((asset) => ({
           asset,
           divisible: asset !== 'FOO' && asset !== opts.card?.asset,
-          description: asset === opts.card?.asset ? JSON.stringify({ monacard: { name: 'テスト', owner: 'x', cid: opts.card.cid, ver: '2' } }) : '',
+          asset_longname: asset === opts.sub?.asset ? opts.sub.longname : null,
+          description: asset === opts.card?.asset ? JSON.stringify({ monacard: { name: 'テスト', owner: 'x', cid: opts.card.cid, ver: '2' } }) : asset === opts.sub?.asset ? opts.sub.description : '',
         }));
         break;
       case 'proxy_to_counterpartyd':

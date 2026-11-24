@@ -11,6 +11,8 @@ import { translator, type Lang } from '../i18n.ts';
 import { hashOf, parseHash, resolveRoute, type Boot, type Route, type VaultState } from '../routes.ts';
 import { localKeyValue, Settings } from '../settings.ts';
 import { shrinkImage } from '../thumbnail-shrink.ts';
+import { AssetInfoDb } from '../asset-info.ts';
+import { IdbAssetInfoStore } from '../asset-info-store-idb.ts';
 import { IdbThumbnailStore } from '../thumbnail-store-idb.ts';
 import { ThumbnailService } from '../thumbnails.ts';
 import { UnlockSession } from '../unlock.ts';
@@ -65,7 +67,9 @@ function createServices() {
     gateStateOf(readEnvironment()).context === 'app'
       ? { store, service: new ThumbnailService({ store, baseUrl: () => IPFS_IMAGE_URL, fetchImage: (url, init) => fetch(url, init), shrink: shrinkImage }) }
       : null;
-  return { settings, session, cb, thumbs, service, broker, approved };
+  // アセットの情報（公開情報）は、両方の文脈で保存する。API の呼び出しを減らすため
+  const assetInfo = new AssetInfoDb(new IdbAssetInfoStore(NETWORK));
+  return { settings, session, cb, thumbs, assetInfo, service, broker, approved };
 }
 
 export function App() {

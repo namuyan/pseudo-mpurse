@@ -367,3 +367,37 @@ test('サムネイル: 画像が取れなくても残高は出る（失敗と数
   await expect(page.getByText('IPFS 画像サーバー')).toHaveCount(0);
   expect(browserCalls).not.toContain('ipfs');
 });
+
+// ---- サブアセットの表示名（NAME.SPACE）と説明の 1 行。アセットの情報は IndexedDB に保存して、API を呼び直さない。
+const SUB = { asset: 'A14505735517963521282', longname: 'MAGIC.POINT', description: 'マジックポイントのテスト用アセットです' };
+
+test('サブアセット: アセット ID ではなく表示名で出し、アプリでは説明を短く（15 文字＋…）灰色で添える。残高の読み直しでアセットの情報は取り直さない', async ({ browser }) => {
+  const calls: string[] = [];
+  const { page } = await newContext(browser, 'app', { calls, sub: SUB });
+  await createWallet(page);
+  await expect(page.locator('.balance', { hasText: 'MAGIC.POINT' })).toBeVisible();
+  await expect(page.getByText(SUB.asset)).toHaveCount(0);
+  await expect(page.locator('.asset-note')).toHaveText('マジックポイントのテスト用アセ…');
+  expect(calls.filter((c) => c === 'get_assets_info')).toHaveLength(1);
+  await page.getByRole('button', { name: '残高を更新する' }).click();
+  await expect(page.locator('.balance', { hasText: 'MAGIC.POINT' })).toBeVisible();
+  expect(calls.filter((c) => c === 'get_assets_info')).toHaveLength(1);
+  // 送金の選択肢にも表示名で出る
+  await page.getByRole('button', { name: '送る' }).click();
+  await page.getByRole('button', { name: 'アセット送信' }).click();
+  await expect(page.locator('select option', { hasText: 'MAGIC.POINT' })).toHaveCount(1);
+});
+
+test('サブアセット: ブラウザの文脈でも表示名で出す（説明の行は出さない）', async ({ browser }) => {
+  const { page } = await newContext(browser, 'browser', { sub: SUB });
+  await page.goto('/');
+  await acceptTerms(page);
+  await page.getByRole('button', { name: 'シードまたは秘密鍵で復元する' }).click();
+  await page.locator('select').first().selectOption('Electrum1');
+  for (const w of wallet.mnemonic.split(' ')) await pickWord(page, w);
+  await page.locator('input[type=password]').nth(0).fill(BROWSER_PASSWORD);
+  await page.locator('input[type=password]').nth(1).fill(BROWSER_PASSWORD);
+  await page.getByRole('button', { name: '復元する' }).click();
+  await expect(page.locator('.balance', { hasText: 'MAGIC.POINT' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('.asset-note')).toHaveCount(0);
+});

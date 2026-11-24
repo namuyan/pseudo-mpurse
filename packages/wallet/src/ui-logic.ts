@@ -1,6 +1,6 @@
 // 画面の判断ロジック（純関数）。描画から切り離して、Node の `node --test` で試験する。
 
-import { checkPassword, decodeAddress, SATOSHI, toBigInt, toDecimal, type NetworkName, type PasswordProblem } from '@pseudo-mpurse/core';
+import { checkPassword, decodeAddress, monacardName, SATOSHI, toBigInt, toDecimal, type NetworkName, type PasswordProblem } from '@pseudo-mpurse/core';
 import type { MessageKey } from './i18n.ts';
 
 // ---- シードフレーズの控えの確認（08 章 1「バックアップ確認」）
@@ -179,6 +179,24 @@ export function sendFormProblem(form: SendForm, network: NetworkName): MessageKe
 export interface AssetBalance {
   readonly asset: string;
   readonly quantity: string;
+  /** サブアセットの表示名（`NAME.SPACE`。通常のアセットは省く）。 */
+  readonly longname?: string;
+  /** アセットの説明から作った短い 1 行（アプリだけで表示。`assetNote`）。 */
+  readonly note?: string;
+}
+
+/** 画面に出すアセットの名前。サブアセットは表示名（`NAME.SPACE`）、それ以外はアセット名のまま。 */
+export const assetLabel = (asset: string, longname?: string): string => (longname !== undefined && longname !== '' ? longname : asset);
+
+/**
+ * アセットの説明から、表示名の下に出す短い 1 行を作る。モナカードは `monacard.name`、ほかの JSON は出さない、普通の文は先頭の 1 行。
+ * 説明は発行者が自由に書けるので、制御文字・書式文字を除き、空白を詰め、`max` 文字（コードポイント）で切る。
+ */
+export function assetNote(description: unknown, max = 15): string {
+  const text = monacardName(description) ?? (typeof description === 'string' && !/^\s*[{[]/u.test(description) ? description : '');
+  const clean = (text.split(/\r?\n/u)[0] ?? '').replace(/\s+/gu, ' ').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').trim();
+  const chars = [...clean];
+  return chars.length > max ? `${chars.slice(0, max).join('')}…` : clean;
 }
 
 const isZeroQuantity = (q: string): boolean => /^0*\.?0*$/u.test(q.trim());

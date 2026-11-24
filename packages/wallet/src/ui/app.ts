@@ -12,6 +12,7 @@ import type { Lang, Translate } from '../i18n.ts';
 import type { Route, VaultState } from '../routes.ts';
 import type { Settings } from '../settings.ts';
 import type { UnlockSession } from '../unlock.ts';
+import type { AssetInfoDb } from '../asset-info.ts';
 import type { ThumbnailService, ThumbnailStore } from '../thumbnails.ts';
 import type { WalletService } from '../wallet-service.ts';
 
@@ -22,6 +23,8 @@ export interface App {
   readonly cb: Counterblock;
   /** モナカードのサムネイル（アプリの文脈だけ。ブラウザの文脈・要求の処理では null）。 */
   readonly thumbs: { readonly service: ThumbnailService; readonly store: ThumbnailStore } | null;
+  /** アセットの情報（サブアセットの表示名・説明・分割可否）の保存。ブラウザ・アプリの両方で使う（API の呼び出しを減らす）。 */
+  readonly assetInfo: AssetInfoDb;
   /** サイトからの要求の受け口（シムが開いたポップアップでだけ、opener がある）。 */
   readonly broker: RequestBroker;
   /** 承認済みのサイト。 */

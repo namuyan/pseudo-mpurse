@@ -104,7 +104,7 @@ function NetworkSettings() {
 
 /** モナカードのサムネイル（アプリだけ）。所有するすべてのアカウントのモナカードについて、画像の CID を確かめ、変わったもの・取り逃したものを取り込む。 */
 function ThumbnailSettings() {
-  const { t, thumbs, cb, accounts } = useApp();
+  const { t, thumbs, cb, accounts, assetInfo } = useApp();
   const [stats, setStats] = useState<{ count: number; bytes: number } | null>(null);
   const [progress, setProgress] = useState<[number, number] | null>(null);
   const [result, setResult] = useState<{ fetched: number; current: number; failed: number } | null>(null);
@@ -121,7 +121,8 @@ function ThumbnailSettings() {
         const owned: CardAsset[] = [];
         for (const account of accounts) {
           for (let page = 1; page <= 20; page++) {
-            const r = await cb.getBalances(account.address, page, 50);
+            await assetInfo.ready;
+            const r = await cb.getBalances(account.address, page, 50, assetInfo);
             for (const a of r.data as { asset: unknown; description?: unknown }[]) owned.push({ asset: String(a.asset), description: a.description });
             if (page * 50 >= Number(r.total)) break;
           }

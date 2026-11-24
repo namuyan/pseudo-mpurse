@@ -10,7 +10,8 @@ import { describeError, type ErrorText } from '../../errors.ts';
 import { HistoryStore, mergeHistory, HISTORY_MAX } from '../../history-store.ts';
 import { txLinks } from '../../routes.ts';
 import { localKeyValue } from '../../settings.ts';
-import { historyTime, trimAmount } from '../../ui-logic.ts';
+import { assetLabel, historyTime, trimAmount } from '../../ui-logic.ts';
+import { isNumericAsset } from '../../asset-info.ts';
 import { useApp } from '../app.ts';
 import { Addr, ErrorLine, ExternalLink, Screen, Spinner } from '../components.tsx';
 
@@ -19,6 +20,27 @@ const appUrl = `${import.meta.env.BASE_URL}app/`;
 const store = new HistoryStore(localKeyValue());
 const BLOCKBOOK_TIMEOUT_MS = 20_000;
 const blockbook = new Blockbook(BLOCKBOOK_API, (url) => fetch(url, { signal: AbortSignal.timeout(BLOCKBOOK_TIMEOUT_MS) }));
+
+/** 履歴のサブアセット（`A` + 数字）の表示名。保存済みならすぐ、無いものは API から取って保存する。取れなければ、アセット ID のまま。 */
+function useAssetNames(items: readonly HistoryItem[] | null): (asset: string) => string {
+  const { cb, assetInfo } = useApp();
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (items === null) return;
+    let live = true;
+    const assets = [...new Set(items.flatMap((i) => i.legs.map((l) => l.asset)))].filter(isNumericAsset);
+    void (async () => {
+      await assetInfo.ready;
+      const missing = assets.filter((a) => assetInfo.longname(a) === undefined);
+      if (missing.length > 0) await cb.getAssetInfos(missing, assetInfo);
+      if (live) setTick((n) => n + 1);
+    })().catch(() => undefined); // 表示名は飾り。取れなくても、アセット ID のまま出す
+    return () => {
+      live = false;
+    };
+  }, [items]);
+  return (asset) => assetLabel(asset, assetInfo.longname(asset));
+}
 
 function useHistory(address: string | undefined) {
   const { cb, network } = useApp();
@@ -79,6 +101,7 @@ function HistoryApp() {
   const { t, selected, lang } = useApp();
   const { monaTxUrl, explorer } = useApp();
   const { items, error, loading, limit, askFallback, refresh, more, useFallback, cancelFallback } = useHistory(selected?.address);
+  const nameOf = useAssetNames(items);
   if (!selected) return null;
   const label = { in: t('history.in'), out: t('history.out'), self: t('history.self') } as const;
   // 未承認でも、送金の時刻（端末で足した分）が分かれば並べる。承認済みで時刻が無いものは「時刻不明」
@@ -111,7 +134,7 @@ function HistoryApp() {
             <div class="history-leg" key={i}>
               {leg.counterparty === '' ? <span class="muted">{t('history.unknownAddress')}</span> : <Addr address={leg.counterparty} />}
               <span class={`amount mono ${item.direction}`}>
-                {item.direction === 'in' ? '+' : item.direction === 'out' ? '−' : ''}{trimAmount(leg.amount)} {leg.asset === 'MONA' ? 'Mona' : leg.asset}
+                {item.direction === 'in' ? '+' : item.direction === 'out' ? '−' : ''}{trimAmount(leg.amount)} {leg.asset === 'MONA' ? 'Mona' : nameOf(leg.asset)}
               </span>
             </div>
           ))}

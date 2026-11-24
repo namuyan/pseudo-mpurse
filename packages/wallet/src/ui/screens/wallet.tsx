@@ -11,7 +11,7 @@ import { localKeyValue } from '../../settings.ts';
 import { toDataUrl } from '../../thumbnail-shrink.ts';
 import type { CardAsset } from '../../thumbnails.ts';
 import {
-  amountText, assetList, DEFAULT_FEE_RATE, escapeInvisible, monaToSat, parsePayment, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
+  amountText, assetLabel, assetList, assetNote, DEFAULT_FEE_RATE, escapeInvisible, monaToSat, parsePayment, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
   API_OFFLINE_AFTER_MS,
 } from '../../ui-logic.ts';
 import { useApp } from '../app.ts';
@@ -30,7 +30,7 @@ interface Balances {
 
 /** アドレスの残高。アドレスが変わったら前の残高は捨てる（`data` は null に戻り、読み込み中になる）。 */
 function useBalances(address: string | undefined) {
-  const { cb, go, setApiOffline } = useApp();
+  const { cb, go, setApiOffline, assetInfo } = useApp();
   const [state, setState] = useState<{ address: string; balances: Balances } | null>(null);
   const [error, setError] = useState<ErrorText | null>(null);
   const [loading, setLoading] = useState(false);
@@ -50,7 +50,8 @@ function useBalances(address: string | undefined) {
     }, API_OFFLINE_AFTER_MS);
     (async () => {
       try {
-        const [info, list] = await Promise.all([cb.getAddressInfo(address), cb.getBalances(address, 1, 50)]);
+        await assetInfo.ready; // 保存済みのアセットの情報を読んでから（読めていれば、アセットの情報の API は呼ばない）
+        const [info, list] = await Promise.all([cb.getAddressInfo(address), cb.getBalances(address, 1, 50, assetInfo)]);
         if (live) {
           setApiOffline(false);
           shown.current = true;
@@ -60,7 +61,12 @@ function useBalances(address: string | undefined) {
               mona: String(info.mona_balance),
               unconfirmed: String(info.unconfirmed_mona_balance),
               xmp: String(info.xmp_balance),
-              assets: (list.data as AssetBalance[]).map((a) => ({ asset: String(a.asset), quantity: String(a.quantity) })),
+              assets: (list.data as { asset: unknown; asset_longname?: unknown; description?: unknown; quantity: unknown }[]).map((a) => ({
+                asset: String(a.asset),
+                quantity: String(a.quantity),
+                longname: typeof a.asset_longname === 'string' ? a.asset_longname : '',
+                note: assetNote(a.description),
+              })),
               cards: (list.data as { asset: unknown; description?: unknown }[]).flatMap((a) =>
                 monacardCid(a.description) === null ? [] : [{ asset: String(a.asset), description: a.description }]),
             },
@@ -147,7 +153,10 @@ export function Home() {
             <div class="balance" key={a.asset}>
               <span class="asset-name">
                 {thumbUrls.has(a.asset) && <img class="thumb" src={thumbUrls.get(a.asset)} alt="" width="42" height="60" />}
-                <span>{a.asset}</span>
+                <span class="asset-text">
+                  <span>{assetLabel(a.asset, a.longname)}</span>
+                  {gate.context === 'app' && a.note !== undefined && a.note !== '' && <span class="asset-note">{a.note}</span>}
+                </span>
               </span>
               <span class="mono">{a.quantity}</span>
             </div>
@@ -344,12 +353,12 @@ export function Send(props: { request?: SendRequest } = {}) {
         <Field label={t('send.asset')}>
           <div class="with-button">
             {lockAsset ? (
-              <input class="mono" readOnly value={asset} />
+              <input class="mono" readOnly value={assetLabel(asset, assets.find((a) => a.asset === asset)?.longname)} />
             ) : assets.length === 0 ? (
               <p class="muted">{data ? t('send.noAssets') : t('common.loading')}</p>
             ) : (
               <select value={asset} onChange={(e) => set('asset', e.currentTarget.value)}>
-                {assets.map((a) => <option key={a.asset} value={a.asset}>{a.asset}</option>)}
+                {assets.map((a) => <option key={a.asset} value={a.asset}>{assetLabel(a.asset, a.longname)}</option>)}
               </select>
             )}
             {scanButton}
