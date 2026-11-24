@@ -39,6 +39,30 @@ interface AssetInfo {
   description?: unknown;
 }
 
+/** アセットの情報のうち、画面で使う項目（保存してよいもの）。`longname` はサブアセットの `NAME.SPACE` 形式（無ければ空）。 */
+export interface CachedAssetInfo {
+  readonly asset: string;
+  readonly longname: string;
+  readonly description: string;
+  readonly divisible: boolean;
+}
+
+/**
+ * アセットの情報の保存先（呼び出す側が持つ。API の呼び出しを減らす）。`get` は、期限が切れたものを返さない
+ * （説明は発行者が変えられるので、呼び出す側が期限を決める）。`put` は、取ってきた情報を渡す。
+ */
+export interface AssetInfoCache {
+  get(asset: string): CachedAssetInfo | undefined;
+  put(info: CachedAssetInfo): void;
+}
+
+const cachedInfo = (info: AssetInfo, asset: string): CachedAssetInfo => ({
+  asset,
+  longname: typeof info.asset_longname === 'string' ? info.asset_longname : '',
+  description: typeof info.description === 'string' ? info.description : '',
+  divisible: info.divisible !== false,
+});
+
 const fail = (error: string): never => {
   // 参照実装と同じく、文字列ではなく `{ error }` のオブジェクトで reject する。
   throw { error } satisfies CounterblockError;
@@ -143,25 +167,47 @@ export class Counterblock {
     return infos[0];
   }
 
-  /** そのアドレスが持つアセット（MONA と XMP は別に表示するので除く）。 */
-  async getBalances(address: string, page: number, limit: number): Promise<any> {
+  /**
+   * アセットの情報（表示名・説明・分割可否）。`cache` にあるものは API を呼ばず、無いものだけ `get_assets_info` で取って `cache` に入れる。
+   * 見つからないアセットは、結果に含めない。
+   */
+  async getAssetInfos(assets: readonly string[], cache?: AssetInfoCache): Promise<CachedAssetInfo[]> {
+    const found = new Map<string, CachedAssetInfo>();
+    const missing: string[] = [];
+    for (const asset of new Set(assets)) {
+      const hit = cache?.get(asset);
+      if (hit) found.set(asset, hit);
+      else missing.push(asset);
+    }
+    for (let i = 0; i < missing.length; i += 50) {
+      for (const info of await this.getAssetsInfo(missing.slice(i, i + 50))) {
+        if (typeof info.asset !== 'string') continue;
+        const record = cachedInfo(info, info.asset);
+        found.set(record.asset, record);
+        cache?.put(record);
+      }
+    }
+    return assets.flatMap((a) => found.get(a) ?? []);
+  }
+
+  /** そのアドレスが持つアセット（MONA と XMP は別に表示するので除く）。`cache` を渡すと、保存済みのアセットの情報は API から取らない。 */
+  async getBalances(address: string, page: number, limit: number, cache?: AssetInfoCache): Promise<any> {
     const all = (await this.getNormalizedBalances(address))
       .filter((b) => b.asset !== 'MONA' && b.asset !== 'XMP' && hasBalance(b))
       .sort((a, b) => (String(a.asset) < String(b.asset) ? -1 : String(a.asset) > String(b.asset) ? 1 : 0));
     const start = (Math.max(page, 1) - 1) * limit;
     const slice = all.slice(start, start + limit);
-    const infos = slice.length ? await this.getAssetsInfo(slice.map((b) => String(b.asset))) : [];
+    const infos = slice.length ? await this.getAssetInfos(slice.map((b) => String(b.asset)), cache) : [];
     return {
       address,
       total: all.length,
       data: slice.map((b) => {
         const info = infos.find((i) => i.asset === b.asset);
-        const divisible = info ? info.divisible !== false : true;
         return {
           asset: b.asset,
-          asset_longname: info?.asset_longname ? info.asset_longname : '',
-          description: info?.description ? info.description : '',
-          quantity: formatAmount(b, divisible),
+          asset_longname: info ? info.longname : '',
+          description: info ? info.description : '',
+          quantity: formatAmount(b, info ? info.divisible : true),
           unconfirmed_quantity: ZERO,
         };
       }),

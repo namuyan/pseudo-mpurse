@@ -136,3 +136,22 @@ test('要求は POST・JSON（Content-Type と URL）', async () => {
   assert.equal(seen.init.method, 'POST');
   assert.deepEqual(seen.init.headers, { 'Content-Type': 'application/json' });
 });
+
+test('getAssetInfos・getBalances: キャッシュにあるアセットは get_assets_info を呼ばず、取ったものはキャッシュに入れる', async () => {
+  const log: any[] = [];
+  const cb = new Counterblock('http://x', server(results, log));
+  const store = new Map<string, any>([['AAA', { asset: 'AAA', longname: '', description: 'cached', divisible: true }]]);
+  const cache = { get: (a: string) => store.get(a), put: (i: any) => void store.set(i.asset, i) };
+  const infos = await cb.getAssetInfos(['AAA', 'ZZZ', 'NOPE'], cache);
+  assert.deepEqual(infos.map((i) => i.asset), ['AAA', 'ZZZ']); // 見つからないものは含めない
+  assert.equal(infos[0]!.description, 'cached');
+  assert.deepEqual(infos[1], { asset: 'ZZZ', longname: 'PARENT.ZZZ', description: 'z', divisible: false });
+  assert.deepEqual(log.filter((b) => b.method === 'get_assets_info').map((b) => b.params.assetsList), [['ZZZ', 'NOPE']]);
+  assert.equal(store.get('ZZZ').longname, 'PARENT.ZZZ');
+
+  // 全部保存済みなら、API は残高の 1 回だけ
+  log.length = 0;
+  const page = await cb.getBalances(ADDR, 1, 10, cache);
+  assert.deepEqual(page.data.map((d: any) => [d.asset, d.asset_longname, d.description, d.quantity]), [['AAA', '', 'cached', '2.50000000'], ['ZZZ', 'PARENT.ZZZ', 'z', '7']]);
+  assert.deepEqual(log.map((b) => b.method), ['get_normalized_balances']);
+});
