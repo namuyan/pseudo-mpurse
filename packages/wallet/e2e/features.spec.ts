@@ -426,3 +426,40 @@ test('残高: アセットは 50 件ずつ。「さらに表示」で足し、�
   await expect(page.getByRole('button', { name: /^さらに表示/u })).toHaveCount(0);
   expect(calls.filter((c) => c === 'get_normalized_balances').length).toBe(before); // ページを進めても、残高は取り直さない
 });
+
+test('アセット送信: 50 件以下は選択式（検索欄なし）。50 件より多いときは検索方式（2 文字未満・候補が多いうちは候補欄が空で選べず、途中の一致でも候補に出る）', async ({ browser }) => {
+  // 少ない（FOO + XMP）: いまの方式
+  const few = await newContext(browser, 'app');
+  await createWallet(few.page);
+  await few.page.getByRole('button', { name: '送る' }).click();
+  await few.page.getByRole('button', { name: 'アセット送信' }).click();
+  await expect(few.page.getByPlaceholder('アセット名の一部を入力')).toHaveCount(0);
+  await expect(few.page.locator('select option[value=FOO]')).toHaveCount(1);
+
+  // 多い（AST000〜AST119 + FOO + XMP）: 検索方式
+  const { page } = await newContext(browser, 'app', { many: 120 });
+  await createWallet(page);
+  await page.getByRole('button', { name: '送る' }).click();
+  await page.getByRole('button', { name: 'アセット送信' }).click();
+  const search = page.getByPlaceholder('アセット名の一部を入力');
+  const pick = page.locator('select').first();
+  await expect(search).toBeEnabled(); // 全件の取得が終わるまでは、入力できない
+  await expect(pick).toBeDisabled();
+  await expect(pick.locator('option')).toHaveCount(1); // 空
+  await search.fill('a'); // 1 文字
+  await expect(pick).toBeDisabled();
+  await expect(page.getByText('2 文字以上入力すると')).toBeVisible();
+  await search.fill('st'); // 途中の一致（AST000〜AST119 の 120 件）。多すぎる
+  await expect(pick).toBeDisabled();
+  await expect(page.getByText('候補が 120 件あります')).toBeVisible();
+  await search.fill('t01'); // 小文字・途中: AST010〜AST019 の 10 件
+  await expect(pick).toBeEnabled();
+  await expect(pick.locator('option')).toHaveCount(1 + 10);
+  await search.fill('zzz');
+  await expect(pick).toBeDisabled();
+  await expect(page.getByText('一致するアセットがありません')).toBeVisible();
+  await search.fill('ST07'); // AST070〜AST079
+  await pick.selectOption('AST073');
+  await expect(page.getByText('選択中のアセット')).toContainText('AST073');
+  await expect(page.locator('p.muted', { hasText: /^残高/u })).toContainText('1');
+});

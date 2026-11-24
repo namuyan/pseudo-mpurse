@@ -244,6 +244,13 @@ export const en = {
   'send.tab.mona': 'Send Mona',
   'send.tab.asset': 'Send Asset',
   'send.noAssets': 'No assets to send',
+  'send.assetSearch': 'Type part of the asset name',
+  'send.searchShort': 'Type at least {{min}} characters to see matches (any part of the name matches)',
+  'send.searchMany': '{{count}} matches. Keep typing until there are {{max}} or fewer',
+  'send.searchNone': 'No matching asset',
+  'send.searchPick': 'Choose a match ({{count}})',
+  'send.selectedAsset': 'Selected asset',
+  'error.noAsset': 'Choose the asset to send',
 
   'info.title': 'Information',
   'info.version': 'Version',

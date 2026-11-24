@@ -259,6 +259,13 @@ export const ja = {
   'send.tab.mona': 'Mona送金',
   'send.tab.asset': 'アセット送信',
   'send.noAssets': '送れるアセットがありません',
+  'send.assetSearch': 'アセット名の一部を入力',
+  'send.searchShort': '{{min}} 文字以上入力すると、候補が出ます（名前の途中でも一致します）',
+  'send.searchMany': '候補が {{count}} 件あります。{{max}} 件以下になるまで、さらに入力してください',
+  'send.searchNone': '一致するアセットがありません',
+  'send.searchPick': '候補から選択（{{count}} 件）',
+  'send.selectedAsset': '選択中のアセット',
+  'error.noAsset': '送るアセットを選んでください',
 
   // 情報
   'info.title': '情報',

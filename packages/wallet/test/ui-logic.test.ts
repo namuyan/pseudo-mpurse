@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assetLabel, assetList, assetNote, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, parseSeedQr, parseWifQr, wordCandidates, wordMatches, amountText, escapeInvisible, historyTime, parsePayment, trimAmount } from '../src/ui-logic.ts';
+import { ASSET_SELECT_MAX, assetLabel, searchAssets, assetList, assetNote, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, parseSeedQr, parseWifQr, wordCandidates, wordMatches, amountText, escapeInvisible, historyTime, parsePayment, trimAmount } from '../src/ui-logic.ts';
 
 test('控えの確認の位置: 重ならず昇順。乱数に依らず条件を満たす', () => {
   for (let i = 0; i < 200; i++) {
@@ -54,6 +54,7 @@ test('送金フォームの検査', () => {
   assert.equal(sendFormProblem({ ...ok, to: 'nope' }, 'mainnet'), 'error.invalidAddress');
   assert.equal(sendFormProblem({ ...ok, amount: '0' }, 'mainnet'), 'error.invalidAmount');
   assert.equal(sendFormProblem({ ...ok, amount: '' }, 'mainnet'), 'error.invalidAmount');
+  assert.equal(sendFormProblem({ ...ok, asset: '' }, 'mainnet'), 'error.noAsset');
   assert.equal(sendFormProblem({ ...ok, memoType: 'hex', memoValue: 'abc' }, 'mainnet'), 'error.invalidMemo');
   assert.equal(sendFormProblem({ ...ok, memoType: 'hex', memoValue: 'deadbeef' }, 'mainnet'), null);
   assert.equal(sendFormProblem({ ...ok, feeRate: '0' }, 'mainnet'), 'error.invalidFee');
@@ -220,4 +221,24 @@ test('assetNote: 説明を短い 1 行にする（モナカードは名前、ほ
   assert.equal(assetNote(JSON.stringify({ monacard: { name: '金木犀', cid: 'x' } })), '金木犀');
   assert.equal(assetNote('{"foo":1}'), ''); // モナカード以外の JSON
   assert.equal(assetNote('[1,2]'), '');
+});
+
+test('searchAssets: 2 文字未満は空。先頭一致ではなく、途中でも一致する。大文字小文字・全角半角を区別しない。表示名・アセット名の両方', () => {
+  const assets = [
+    { asset: 'XMP', quantity: '1' },
+    { asset: 'MONACARD', quantity: '1' },
+    { asset: 'SAKURA', quantity: '1' },
+    { asset: 'A12345678901234567', quantity: '1', longname: 'PARENT.CHILDNAME' },
+  ];
+  const names = (q: string) => searchAssets(assets, q).map((a) => a.asset);
+  assert.deepEqual(names(''), []);
+  assert.deepEqual(names('M'), []); // 1 文字
+  assert.deepEqual(names(' M '), []); // 前後の空白は数えない
+  assert.deepEqual(names('MO'), ['MONACARD']); // 先頭
+  assert.deepEqual(names('ard'), ['MONACARD']); // 途中・小文字
+  assert.deepEqual(names('ＫＵ'), ['SAKURA']); // 全角
+  assert.deepEqual(names('child'), ['A12345678901234567']); // サブアセットは表示名で探せる
+  assert.deepEqual(names('A123'), ['A12345678901234567']); // アセット名（ID）でも探せる
+  assert.deepEqual(names('zz'), []);
+  assert.equal(ASSET_SELECT_MAX, 50);
 });

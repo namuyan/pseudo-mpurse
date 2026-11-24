@@ -11,7 +11,7 @@ import { localKeyValue } from '../../settings.ts';
 import { toDataUrl } from '../../thumbnail-shrink.ts';
 import type { CardAsset } from '../../thumbnails.ts';
 import {
-  amountText, assetLabel, assetList, assetNote, DEFAULT_FEE_RATE, escapeInvisible, monaToSat, parsePayment, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
+  amountText, ASSET_SEARCH_MIN, ASSET_SELECT_MAX, assetLabel, assetList, assetNote, searchAssets, DEFAULT_FEE_RATE, escapeInvisible, monaToSat, parsePayment, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
   API_OFFLINE_AFTER_MS,
 } from '../../ui-logic.ts';
 import { counterblockLimiter } from '../../limiters.ts';
@@ -320,6 +320,7 @@ export function Send(props: { request?: SendRequest } = {}) {
   const [scanError, setScanError] = useState(false);
   const [kind, setKind] = useState<'mona' | 'asset'>(preset && preset.asset !== '' && preset.asset !== 'MONA' ? 'asset' : 'mona');
   const [formError, setFormError] = useState<MessageKey | null>(null);
+  const [query, setQuery] = useState(''); // アセットが多いときの検索の入力
   const { data, complete, progress: balanceProgress } = useBalances(selected?.address, { all: true }); // アセットは全件（50 件ずつ続けて取る）
   const action = useAction();
   if (!selected) return null;
@@ -329,10 +330,14 @@ export function Send(props: { request?: SendRequest } = {}) {
     setFee(null); // 内容を変えたら、見積もりをやり直す
   };
   const assets = data ? assetList(data.xmp, data.assets) : [];
-  const asset = kind === 'mona' ? 'MONA' : form.asset || assets[0]?.asset || '';
+  // アセットが多いとき（50 件より多い）は、一覧から選ばせず、検索で絞り込ませる。サイトがアセットを指定したときは、どちらも使わない
+  const searchMode = !lockAsset && assets.length > ASSET_SELECT_MAX;
+  const matches = searchMode ? searchAssets(assets, query) : [];
+  const canPick = matches.length > 0 && matches.length <= ASSET_SELECT_MAX;
+  const asset = kind === 'mona' ? 'MONA' : searchMode ? form.asset : form.asset || assets[0]?.asset || '';
   const chooseKind = (k: 'mona' | 'asset') => {
     setKind(k);
-    setForm({ ...form, asset: k === 'mona' ? 'MONA' : assets[0]?.asset ?? '', amount: lockAmount ? form.amount : '', memoType: 'no', memoValue: '' }); // Mona 送金のメモは使わない（誰でも見られるため）
+    setForm({ ...form, asset: k === 'mona' ? 'MONA' : searchMode ? '' : assets[0]?.asset ?? '', amount: lockAmount ? form.amount : '', memoType: 'no', memoValue: '' }); // Mona 送金のメモは使わない（誰でも見られるため）
     setFee(null);
   };
   const params = {
@@ -436,6 +441,8 @@ export function Send(props: { request?: SendRequest } = {}) {
               <input class="mono" readOnly value={assetLabel(asset, assets.find((a) => a.asset === asset)?.longname)} />
             ) : assets.length === 0 ? (
               <p class="muted">{data ? t('send.noAssets') : t('common.loading')}</p>
+            ) : searchMode ? (
+              <input type="search" class="mono" disabled={!complete} autocomplete="off" spellcheck={false} placeholder={t('send.assetSearch')} value={query} onInput={(e) => setQuery(e.currentTarget.value)} />
             ) : (
               <select disabled={!complete} value={asset} onChange={(e) => set('asset', e.currentTarget.value)}>
                 {assets.map((a) => <option key={a.asset} value={a.asset}>{assetLabel(a.asset, a.longname)}</option>)}
@@ -444,6 +451,25 @@ export function Send(props: { request?: SendRequest } = {}) {
             {scanButton}
           </div>
         </Field>
+      )}
+      {kind === 'asset' && searchMode && !lockAsset && assets.length > 0 && (
+        <>
+          {/* 下の段: 候補（入力が 2 文字以上で、候補が 50 件以下になるまでは、空で選べない） */}
+          <select disabled={!canPick} value={canPick && matches.some((a) => a.asset === form.asset) ? form.asset : ''} onChange={(e) => set('asset', e.currentTarget.value)}>
+            <option value="">{canPick ? t('send.searchPick', { count: String(matches.length) }) : ''}</option>
+            {canPick && matches.map((a) => <option key={a.asset} value={a.asset}>{assetLabel(a.asset, a.longname)}</option>)}
+          </select>
+          <p class="muted">
+            {[...query.trim()].length < ASSET_SEARCH_MIN
+              ? t('send.searchShort', { min: String(ASSET_SEARCH_MIN) })
+              : matches.length === 0
+                ? t('send.searchNone')
+                : matches.length > ASSET_SELECT_MAX
+                  ? t('send.searchMany', { count: String(matches.length), max: String(ASSET_SELECT_MAX) })
+                  : ''}
+          </p>
+          {form.asset !== '' && <p class="muted">{t('send.selectedAsset')}: <strong>{assetLabel(form.asset, assets.find((a) => a.asset === form.asset)?.longname)}</strong></p>}
+        </>
       )}
       <Field label={t('send.amount')}>
         <div class="with-button">

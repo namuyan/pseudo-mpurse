@@ -167,7 +167,7 @@ export interface SendForm {
 export function sendFormProblem(form: SendForm, network: NetworkName): MessageKey | null {
   const to = decodeAddress(form.to.trim());
   if (!to || to.network !== network) return 'error.invalidAddress';
-  if (form.asset.trim() === '') return 'error.invalidAmount';
+  if (form.asset.trim() === '') return 'error.noAsset';
   const amount = toDecimal(form.amount);
   if (amount === null || amount.n <= 0n) return 'error.invalidAmount';
   if (form.memoType === 'hex' && !/^(?:[0-9a-fA-F]{2})*$/u.test(form.memoValue)) return 'error.invalidMemo';
@@ -214,6 +214,24 @@ export function assetList(xmp: string, assets: readonly AssetBalance[]): AssetBa
   add(listed ?? { asset: 'XMP', quantity: xmp });
   for (const a of assets) add(a);
   return out;
+}
+
+/** 送金のアセットを、一覧（select）から選ばせる上限。これより多いときは、検索で絞り込ませる。 */
+export const ASSET_SELECT_MAX = 50;
+/** 検索で候補を出し始める文字数。 */
+export const ASSET_SEARCH_MIN = 2;
+
+/** 検索のための正規化（全角・半角の違いを揃え、大文字小文字を区別しない）。 */
+const searchKey = (text: string): string => text.normalize('NFKC').toLowerCase();
+
+/**
+ * アセットの検索。表示名（サブアセットは `NAME.SPACE`）かアセット名の、**どこか一部**に入力が含まれるものを返す（先頭一致ではない。うろ覚えでも探せるように）。
+ * 入力が `ASSET_SEARCH_MIN` 文字（前後の空白を除く）に満たなければ、空。
+ */
+export function searchAssets(assets: readonly AssetBalance[], query: string): AssetBalance[] {
+  const q = searchKey(query.trim());
+  if ([...q].length < ASSET_SEARCH_MIN) return [];
+  return assets.filter((a) => searchKey(assetLabel(a.asset, a.longname)).includes(q) || searchKey(a.asset).includes(q));
 }
 
 /** 手数料率の既定（watoshi/byte。05 章）。 */
