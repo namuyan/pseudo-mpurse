@@ -38,7 +38,7 @@ test('履歴: 送金・受取・MP の送金（複数）。相手のアドレス
   });
   await createWallet(page);
   await page.getByRole('link', { name: '履歴' }).click();
-  await fallbackHistory(page); // Blockbook が落ちている（モックの既定）
+  await fallbackHistory(page); // esplora が落ちている（モックの既定）
   const cards = page.locator('.card.history');
   await expect(cards).toHaveCount(3);
   // 新しい順: 未承認の MP 送金（2 行）、受取、送金
@@ -53,7 +53,7 @@ test('履歴: 送金・受取・MP の送金（複数）。相手のアドレス
   await expect(cards.nth(2).locator('.dot')).toBeVisible(); // 相手の色の丸
   // エクスプローラーは 2 件（MP 用・MONA 用）
   await expect(cards.nth(2).getByRole('link', { name: 'mpchain.info' })).toHaveAttribute('href', /^https:\/\/mpchain\.info\/tx\//u);
-  await expect(cards.nth(2).getByRole('link', { name: 'blockbook.electrum-mona.org' })).toHaveAttribute('href', /^https:\/\/blockbook\.electrum-mona\.org\/tx\//u);
+  await expect(cards.nth(2).getByRole('link', { name: 'esplora.electrum-mona.org' })).toHaveAttribute('href', /^https:\/\/esplora\.electrum-mona\.org\/tx\//u);
 });
 
 test('履歴: 保存する。開き直しても取得しない。「更新する」を押したときだけ取得する。承認済みを「未承認」と表示しない', async ({ browser }) => {
@@ -108,19 +108,23 @@ test('履歴: MONA だけの取引の時刻は search_raw_transactions の block
   await expect(cards.nth(1)).toContainText('2026');
 });
 
-const bbVin = (address: string) => ({ n: 0, isAddress: true, addresses: [address] });
-const bbOut = (n: number, sat: number, address: string) => ({ n, value: String(sat), isAddress: true, addresses: [address] });
-const bbTx = (txid: string, vin: unknown[], vout: unknown[], blockTime?: number) =>
-  blockTime === undefined ? { txid, vin, vout, blockHeight: -1, confirmations: 0 } : { txid, vin, vout, blockHeight: 100, confirmations: 3, blockTime };
+const esVin = (address: string) => ({ is_coinbase: false, prevout: { scriptpubkey_address: address, value: 1 } });
+const esOut = (sat: number, address: string) => ({ scriptpubkey_type: 'p2pkh', scriptpubkey_address: address, value: sat });
+const esTx = (txid: string, vin: unknown[], vout: unknown[], blockTime?: number) => ({
+  txid,
+  vin,
+  vout,
+  status: blockTime === undefined ? { confirmed: false } : { confirmed: true, block_height: 100, block_time: blockTime },
+});
 
-test('履歴（Blockbook）: MONA は Blockbook、アセットは Counterblock。警告は出ず、重い取得をしない', async ({ browser }) => {
+test('履歴（esplora）: MONA は esplora、アセットは Counterblock。警告は出ず、重い取得をしない', async ({ browser }) => {
   const calls: string[] = [];
   const { page } = await newContext(browser, 'app', {
     calls,
-    blockbook: (me) => [
-      bbTx(T_NEW, [bbVin(ADDRESS_1)], [bbOut(0, 25_000_000, me)]), // 未承認の受取
-      bbTx(T_MP, [bbVin(me)], [bbOut(0, 546, ADDRESS_1), bbOut(1, 10_000_000, me)], 1795250000), // MP の送金
-      bbTx(T_OUT, [bbVin(me)], [bbOut(0, 10_000_000, ADDRESS_1), bbOut(1, 20_000_000, me)], 1795240176),
+    esplora: (me) => [
+      esTx(T_NEW, [esVin(ADDRESS_1)], [esOut(25_000_000, me)]), // 未承認の受取
+      esTx(T_MP, [esVin(me)], [esOut(546, ADDRESS_1), esOut(10_000_000, me)], 1795250000), // MP の送金
+      esTx(T_OUT, [esVin(me)], [esOut(10_000_000, ADDRESS_1), esOut(20_000_000, me)], 1795240176),
     ],
     history: () => ({ txids: [], txs: {}, sends: [{ status: 'valid', tx_hash: T_MP, source: ADDRESS_1, destination: ADDRESS_1, asset: 'XMP', quantity: 1_000_000, block_index: 1 }] }),
   });
@@ -134,16 +138,16 @@ test('履歴（Blockbook）: MONA は Blockbook、アセットは Counterblock�
   await expect(cards.nth(2)).toContainText('−0.1 Mona');
   await expect(cards.nth(2)).toContainText('2026');
   await expect(page.getByRole('button', { name: '別の方法で取得する' })).toHaveCount(0);
-  expect(calls).toContain('blockbook');
+  expect(calls).toContain('esplora');
   for (const heavy of ['cp:search_raw_transactions', 'cp:getrawtransaction_batch']) expect(calls).not.toContain(heavy);
 });
 
-test('履歴（Blockbook が落ちている）: 警告を出し、利用者が選ぶまで重い取得をしない。「取得しない」で閉じる', async ({ browser }) => {
+test('履歴（esplora が落ちている）: 警告を出し、利用者が選ぶまで重い取得をしない。「取得しない」で閉じる', async ({ browser }) => {
   const calls: string[] = [];
   const { page } = await newContext(browser, 'app', { calls, history: () => ({ txids: [], txs: {}, sends: [] }) });
   await createWallet(page);
   await page.getByRole('link', { name: '履歴' }).click();
-  const warning = page.getByRole('alert').filter({ hasText: 'Blockbook' });
+  const warning = page.getByRole('alert').filter({ hasText: 'esplora' });
   await expect(warning).toContainText('サーバーが停止している可能性');
   await expect(warning).toContainText('大幅に時間がかかる');
   expect(calls).not.toContain('cp:search_raw_transactions');
@@ -171,7 +175,7 @@ test('履歴（ブラウザ）: 取得せず、アプリへ案内する', async 
 });
 
 test('履歴: 取引が無ければ、その旨を出す', async ({ browser }) => {
-  const { page } = await newContext(browser, 'app', { blockbook: () => [] });
+  const { page } = await newContext(browser, 'app', { esplora: () => [] });
   await createWallet(page);
   await page.getByRole('link', { name: '履歴' }).click();
   await expect(page.getByText('このアドレスの取引はまだありません')).toBeVisible();
@@ -218,23 +222,23 @@ test('残高: 「ブラウザへ転送」はここにある。設定にはない
   await expect(page.getByRole('button', { name: '変更はありません' })).toBeDisabled();
 });
 
-test('設定: Blockbook の URL を、API の URL と同じように保存・既定に戻せる。不正な URL は保存しない', async ({ browser }) => {
+test('設定: esplora の URL を、API の URL と同じように保存・既定に戻せる。不正な URL は保存しない', async ({ browser }) => {
   const { page } = await newContext(browser, 'app');
   await createWallet(page);
   await page.getByRole('link', { name: '設定' }).click();
-  const bb = page.getByPlaceholder('https://blockbook.electrum-mona.org/api/v2');
+  const bb = page.getByPlaceholder('https://esplora.electrum-mona.org/api');
   await bb.fill('http://example.com/api'); // http は不可
   await page.getByRole('button', { name: '適用する' }).click();
   await expect(page.getByText('API の URL が正しくありません')).toBeVisible();
-  expect(await page.evaluate(() => localStorage.getItem('pseudo-mpurse/blockbook-mainnet'))).toBeNull();
-  await bb.fill('https://bb.example.com/api/v2');
+  expect(await page.evaluate(() => localStorage.getItem('pseudo-mpurse/esplora-mainnet'))).toBeNull();
+  await bb.fill('https://es.example.com/api');
   await page.getByRole('button', { name: '適用する' }).click();
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('pseudo-mpurse/blockbook-mainnet'))).toBe('https://bb.example.com/api/v2');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('pseudo-mpurse/esplora-mainnet'))).toBe('https://es.example.com/api');
   await page.locator('input[type=password]').fill(PASSWORD); // 読み込み直したので、ロックされている
   await page.getByRole('button', { name: 'ロック解除' }).click();
   await page.getByRole('link', { name: '設定' }).click();
   await page.getByRole('button', { name: '既定に戻す' }).click();
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('pseudo-mpurse/blockbook-mainnet'))).toBeNull();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('pseudo-mpurse/esplora-mainnet'))).toBeNull();
 });
 
 test('転送（ブラウザ）: 最初の手順が出る。応答の貼り付けは、クリップボードが空・要求のままなら誘導する', async ({ browser }) => {

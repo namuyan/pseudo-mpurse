@@ -42,11 +42,11 @@ test('ネットワークと API の URL: ネットワークごとに保存し、
   t.setApiUrl('testnet', 'https://example.com/_t_api');
   t.setApiUrl('testnet', null);
   assert.equal(t.apiUrl('testnet'), null);
-  s.setBlockbookUrl('testnet', 'https://bb.example.com/api/v2');
-  s.setBlockbookUrl('mainnet', 'http://example.com/api'); // 不正なので保存しない
-  assert.deepEqual([new Settings(kv).blockbookUrl('testnet'), new Settings(kv).blockbookUrl('mainnet')], ['https://bb.example.com/api/v2', null]);
-  s.setBlockbookUrl('testnet', null);
-  assert.equal(new Settings(kv).blockbookUrl('testnet'), null);
+  s.setEsploraUrl('testnet', 'https://es.example.com/api');
+  s.setEsploraUrl('mainnet', 'http://example.com/api'); // 不正なので保存しない
+  assert.deepEqual([new Settings(kv).esploraUrl('testnet'), new Settings(kv).esploraUrl('mainnet')], ['https://es.example.com/api', null]);
+  s.setEsploraUrl('testnet', null);
+  assert.equal(new Settings(kv).esploraUrl('testnet'), null);
   s.setIpfsUrl('mainnet', 'https://ipfs.example.com/img');
   s.setIpfsUrl('testnet', 'ftp://example.com/img'); // 不正なので保存しない
   assert.deepEqual([new Settings(kv).ipfsUrl('mainnet'), new Settings(kv).ipfsUrl('testnet')], ['https://ipfs.example.com/img', null]);

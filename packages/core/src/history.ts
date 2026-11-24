@@ -11,8 +11,8 @@
 // `search_raw_transactions` は件数を絞れず、そのアドレスの全取引を返す（取引の多いアドレスでは重い）。そのため、保存済みの履歴（`known`）に無い
 // MONA だけの取引か、保存済みの未承認があるときだけ呼ぶ。取れなければ使わない（時刻は分からない）。
 // （Counterblock の `get_raw_transactions` は、`start_ts`・`end_ts` で絞れるが MP の取引だけで、MONA だけの取引を含まない。2026-11-23 に実 API で確認）
-// MONA の情報源は 2 通り。`blockbook` を渡すと Blockbook（`blockbook.ts`）の 1 回の取得で、MONA の取引の時刻・未承認・入出力が揃う（アセットは 3 の
-// `get_sends`）。Blockbook を使えないとき（呼び出し側が利用者に確かめたあと）は、上の `last_txns` + `search_raw_transactions` の経路（重い）。
+// MONA の情報源は 2 通り。`esplora` を渡すと esplora（`esplora.ts`）の 1 回の取得で、MONA の取引の時刻・未承認・入出力が揃う（アセットは 3 の
+// `get_sends`）。esplora を使えないとき（呼び出し側が利用者に確かめたあと）は、上の `last_txns` + `search_raw_transactions` の経路（重い）。
 // 参照実装の拡張機能にはこの画面は無い。表示用の読み取りだけで、署名・検証には使わない（07 章の検証とは別）。
 //
 // 表示の方針:
@@ -20,7 +20,7 @@
 // - MONA だけの取引は、自分の入力があれば「送金」（自分以外への出力の額）、なければ「受取」（自分への出力の額。相手は入力の元の送り主）。
 // - MP・DAM の他の取引（OP_RETURN・マルチシグのデータを持つもの）は、額を出さず `other` にする（意味を取り違えないため）。
 
-import type { Blockbook } from './blockbook.ts';
+import type { Esplora } from './esplora.ts';
 import type { Counterblock } from './counterblock.ts';
 
 export interface HistoryLeg {
@@ -251,18 +251,18 @@ function monaItem(txid: string, time: number | null, pending: boolean, address: 
 }
 
 /**
- * Blockbook の経路。取引の一覧（新しい順・時刻・未承認）は Blockbook、アセットの送金は `get_sends`。
- * MP の送金は、アセットの行だけを出す（MONA の出力は、受取人への少額とおつり）。`known` にある保存済みの未承認は、Blockbook がまだデータの取引
- * としか見せない（アセットが分からない）ので、そのまま使う。Blockbook が使えなければ `BlockbookError`（Counterblock の失敗はそのまま投げる）。
- * 注意: `enhanced_send`・MPMA で受け取ったアセットは、取引に自分宛ての出力が無い（宛先はデータの中）ので、Blockbook のアドレスの履歴に出ない。
- * そのため `get_sends` にあって Blockbook の一覧に無い取引も足し、ブロックの高さの新しい順（未承認が先頭）に並べて、`limit` 件に切る。
+ * esplora の経路。取引の一覧（新しい順・時刻・未承認）は esplora、アセットの送金は `get_sends`。
+ * MP の送金は、アセットの行だけを出す（MONA の出力は、受取人への少額とおつり）。`known` にある保存済みの未承認は、esplora がまだデータの取引
+ * としか見せない（アセットが分からない）ので、そのまま使う。esplora が使えなければ `EsploraError`（Counterblock の失敗はそのまま投げる）。
+ * 注意: `enhanced_send`・MPMA で受け取ったアセットは、取引に自分宛ての出力が無い（宛先はデータの中）ので、esplora のアドレスの履歴に出ない。
+ * そのため `get_sends` にあって esplora の一覧に無い取引も足し、ブロックの高さの新しい順（未承認が先頭）に並べて、`limit` 件に切る。
  */
-async function loadViaBlockbook(client: Client, blockbook: Blockbook, address: string, limit: number, known: readonly HistoryItem[]): Promise<HistoryItem[]> {
-  const { txs } = await blockbook.addressTxs(address, limit);
+async function loadViaEsplora(client: Client, esplora: Esplora, address: string, limit: number, known: readonly HistoryItem[]): Promise<HistoryItem[]> {
+  const txs = await esplora.addressTxs(address, limit);
   const sends = parseSends(await fetchSends(client, address, limit));
   if (txs.length === 0 && sends.size === 0) return [];
-  const inBlockbook = new Set(txs.map((t) => t.txid));
-  const extra = [...sends].filter(([txid]) => !inBlockbook.has(txid));
+  const inEsplora = new Set(txs.map((t) => t.txid));
+  const extra = [...sends].filter(([txid]) => !inEsplora.has(txid));
   const divisible = await fetchDivisible(client, [...sends.values()].flat().map((s) => s.asset));
   const blockTimes = await fetchBlockTimes(client, [...new Set(extra.flatMap(([, list]) => list.flatMap((s) => (s.block === null ? [] : [s.block]))))]);
   const local = new Map(known.filter((i) => i.pending).map((i) => [i.txid, i]));
@@ -280,18 +280,18 @@ async function loadViaBlockbook(client: Client, blockbook: Blockbook, address: s
     if (block === null) continue;
     entries.push({ height: block, item: assetItem(txid, blockTimes.get(block) ?? null, false, address, list, divisible) });
   }
-  return entries.sort((a, b) => b.height - a.height).slice(0, limit).map((e) => e.item); // sort は安定（同じ高さは Blockbook の順）
+  return entries.sort((a, b) => b.height - a.height).slice(0, limit).map((e) => e.item); // sort は安定（同じ高さは esplora の順）
 }
 
 /**
  * 新しい順に、最大 `limit` 件の履歴。`known`（保存済みの履歴）にある承認済みの取引は、取り直さずにそのまま使う。
  * 取引の多いアドレスで重くならないよう、重い `search_raw_transactions`（全取引）は、時刻が要る取引（`known` に無い MONA だけの取引、
  * 保存済みの未承認）があるときだけ呼ぶ。新しい取引が無ければ、`get_chain_address_info` の 1 回で終わる。
- * `blockbook` があれば Blockbook の経路（`loadViaBlockbook`。`known` は保存済みの未承認の引き継ぎだけに使う）。
+ * `esplora` があれば esplora の経路（`loadViaEsplora`。`known` は保存済みの未承認の引き継ぎだけに使う）。
  * （`get_raw_transactions` は MP の取引だけで、MONA だけの取引を含まず、内部で多数の問い合わせをするので使わない。12 章 V16）
  */
-export async function loadHistory(client: Client, address: string, limit = 20, known: readonly HistoryItem[] = [], blockbook?: Blockbook): Promise<HistoryItem[]> {
-  if (blockbook !== undefined) return loadViaBlockbook(client, blockbook, address, limit, known);
+export async function loadHistory(client: Client, address: string, limit = 20, known: readonly HistoryItem[] = [], esplora?: Esplora): Promise<HistoryItem[]> {
+  if (esplora !== undefined) return loadViaEsplora(client, esplora, address, limit, known);
   const info = await client.cb('get_chain_address_info', { addresses: [address], with_uxtos: false, with_last_txn_hashes: limit });
   const last = isObject(asArray(info)[0]) ? (asArray(info)[0] as Json)['last_txns'] : [];
   const confirmedIds = asArray(last).filter((t): t is string => typeof t === 'string' && TXID.test(t)).slice(0, limit);

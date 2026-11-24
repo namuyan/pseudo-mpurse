@@ -12,9 +12,9 @@ export function defaultApiUrl(network: NetworkName): string {
   return network === 'testnet' ? 'https://testnet-monapa.electrum-mona.org/_t_api' : 'https://monapa.electrum-mona.org/_api';
 }
 
-/** ネットワークごとの既定の Blockbook（公開サーバー）。 */
-export function defaultBlockbookUrl(network: NetworkName): string {
-  return network === 'testnet' ? 'https://testnet-blockbook.electrum-mona.org/api/v2' : 'https://blockbook.electrum-mona.org/api/v2';
+/** ネットワークごとの既定の esplora（公開サーバー。Mainnet と Testnet は同じホストで、パスが違う）。 */
+export function defaultEsploraUrl(network: NetworkName): string {
+  return network === 'testnet' ? 'https://esplora.electrum-mona.org/testnet/api' : 'https://esplora.electrum-mona.org/api';
 }
 
 /** 既定の IPFS 画像サーバー（モナカードのサムネイル。`<URL>/<CID>` で画像が返る）。ネットワークによらず同じ。 */
@@ -31,17 +31,17 @@ export const API_URL: string = settings.apiUrl(NETWORK) ?? defaultApiUrl(NETWORK
 /** MP（アセット）を表示できるエクスプローラー。Mainnet と Testnet で別（外部リンクの許可リスト）。 */
 export const EXPLORER: string = NETWORK === 'mainnet' ? 'https://mpchain.info' : 'https://testnet.mpchain.info';
 
-/** MONA の取引のエクスプローラー（Blockbook。以前の blockexplorer.com は「存在しない取引」と答えるようになったので使わない）。`{txid}` を置き換える。 */
+/** MONA の取引のエクスプローラー（esplora。以前の blockexplorer.com は「存在しない取引」と答えるようになったので使わない）。`{txid}` を置き換える。 */
 export const MONA_TX_URL: string =
   NETWORK === 'mainnet'
-    ? 'https://blockbook.electrum-mona.org/tx/{txid}'
-    : 'https://testnet-blockbook.electrum-mona.org/tx/{txid}';
+    ? 'https://esplora.electrum-mona.org/tx/{txid}'
+    : 'https://esplora.electrum-mona.org/testnet/tx/{txid}';
 
 /**
- * MONA の履歴の情報源（Blockbook の API）。ネットワークごとに別で、設定画面で変えられる（API の URL と同じ。公開版は CSP の connect-src（vercel.json）が許す公式のホストだけ）。
+ * MONA の履歴の情報源（esplora の API）。ネットワークごとに別で、設定画面で変えられる（API の URL と同じ。公開版は CSP の connect-src（vercel.json）が許す公式のホストだけ）。
  * 使えないときは、利用者に確かめてから Counterblock の経路（重い）に切り替える（history.tsx）。
  */
-export const BLOCKBOOK_API: string = settings.blockbookUrl(NETWORK) ?? defaultBlockbookUrl(NETWORK);
+export const ESPLORA_API: string = settings.esploraUrl(NETWORK) ?? defaultEsploraUrl(NETWORK);
 
 /** モナカードのサムネイルの取得先（アプリの文脈だけで使う）。設定画面で変えられる（公開版は CSP の connect-src が許すホストだけ）。 */
 export const IPFS_IMAGE_URL: string = settings.ipfsUrl(NETWORK) ?? defaultIpfsUrl(NETWORK);

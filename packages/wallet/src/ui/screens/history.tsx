@@ -1,11 +1,11 @@
 // 送受金の履歴（読み取りだけ。鍵は使わない）。取得は core の `loadHistory`（counterblock・counterparty の呼び出しの組み合わせ）。
 // 履歴はアプリの文脈でだけ取得・保存する（API の負荷と、ブラウザの記憶容量を増やさないため）。ブラウザではアプリへ案内する。
 // 取得は、保存が無いときの 1 回と、利用者が押す「更新する」「さらに表示」だけ。
-// MONA の情報源は Blockbook（軽い）。使えないときは、サーバーが落ちていることと、遅くなることを知らせ、利用者が選んだときだけ、
+// MONA の情報源は esplora（軽い）。使えないときは、サーバーが落ちていることと、遅くなることを知らせ、利用者が選んだときだけ、
 // 従来の経路（Counterblock の全取引。取引の多いアドレスでは大幅に遅い）で取得する。
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { Blockbook, BlockbookError, loadHistory, rateLimited, type HistoryItem } from '@pseudo-mpurse/core';
-import { BLOCKBOOK_API } from '../../config.ts';
+import { Esplora, EsploraError, loadHistory, rateLimited, type HistoryItem } from '@pseudo-mpurse/core';
+import { ESPLORA_API } from '../../config.ts';
 import { describeError, type ErrorText } from '../../errors.ts';
 import { historyLimiter } from '../../limiters.ts';
 import { HistoryStore, mergeHistory, HISTORY_MAX } from '../../history-store.ts';
@@ -19,8 +19,8 @@ import { Addr, ErrorLine, ExternalLink, Screen, Spinner } from '../components.ts
 const PAGE = 20;
 const appUrl = `${import.meta.env.BASE_URL}app/`;
 const store = new HistoryStore(localKeyValue());
-const BLOCKBOOK_TIMEOUT_MS = 20_000;
-const blockbook = new Blockbook(BLOCKBOOK_API, rateLimited(historyLimiter, (url: string) => fetch(url, { signal: AbortSignal.timeout(BLOCKBOOK_TIMEOUT_MS) })));
+const ESPLORA_TIMEOUT_MS = 20_000;
+const esplora = new Esplora(ESPLORA_API, rateLimited(historyLimiter, (url: string) => fetch(url, { signal: AbortSignal.timeout(ESPLORA_TIMEOUT_MS) })));
 
 /** 履歴のサブアセット（`A` + 数字）の表示名。保存済みならすぐ、無いものは API から取って保存する。取れなければ、アセット ID のまま。 */
 function useAssetNames(items: readonly HistoryItem[] | null): (asset: string) => string {
@@ -49,18 +49,18 @@ function useHistory(address: string | undefined) {
   const [error, setError] = useState<ErrorText | null>(null);
   const [loading, setLoading] = useState(false);
   const [limit, setLimit] = useState(PAGE);
-  const [askFallback, setAskFallback] = useState<number | null>(null); // Blockbook が使えない。従来の経路で取得するか、利用者に確かめている件数
+  const [askFallback, setAskFallback] = useState<number | null>(null); // esplora が使えない。従来の経路で取得するか、利用者に確かめている件数
   const current = useRef(0); // 古い取得の結果を捨てる（アドレスを変えたとき）
 
-  /** `viaBlockbook`: false は従来の経路（利用者が確かめたあとだけ）。保存済みの承認済みは、その経路でだけ取り直さない。 */
-  const fetchLatest = (count: number, viaBlockbook = true) => {
+  /** `viaEsplora`: false は従来の経路（利用者が確かめたあとだけ）。保存済みの承認済みは、その経路でだけ取り直さない。 */
+  const fetchLatest = (count: number, viaEsplora = true) => {
     if (!address) return;
     const run = ++current.current;
     setError(null);
     setAskFallback(null);
     setLoading(true);
     const stored = store.load(network, address) ?? [];
-    loadHistory(cb, address, count, stored, viaBlockbook ? blockbook : undefined)
+    loadHistory(cb, address, count, stored, viaEsplora ? esplora : undefined)
       .then((fresh) => {
         if (run !== current.current) return;
         const merged = mergeHistory(fresh, stored);
@@ -70,7 +70,7 @@ function useHistory(address: string | undefined) {
       })
       .catch((e: unknown) => {
         if (run !== current.current) return;
-        if (e instanceof BlockbookError) setAskFallback(count);
+        if (e instanceof EsploraError) setAskFallback(count);
         else setError(describeError(e));
       })
       .finally(() => run === current.current && setLoading(false));
@@ -118,9 +118,9 @@ function HistoryApp() {
       <ErrorLine error={error} />
       {askFallback !== null && (
         <div class="notice" role="alert">
-          <p>{t('history.bbDown')}</p>
-          <button disabled={loading} onClick={useFallback}>{t('history.bbFallback')}</button>{' '}
-          <button class="secondary" onClick={cancelFallback}>{t('history.bbCancel')}</button>
+          <p>{t('history.esploraDown')}</p>
+          <button disabled={loading} onClick={useFallback}>{t('history.esploraFallback')}</button>{' '}
+          <button class="secondary" onClick={cancelFallback}>{t('history.esploraCancel')}</button>
         </div>
       )}
       {items !== null && items.length === 0 && <p class="muted">{t('history.empty')}</p>}

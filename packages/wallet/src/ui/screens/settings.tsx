@@ -1,7 +1,7 @@
 // 設定と情報（診断表示）。
 import { useEffect, useState } from 'preact/hooks';
 import type { NetworkName } from '@pseudo-mpurse/core';
-import { defaultApiUrl, defaultBlockbookUrl, defaultIpfsUrl } from '../../config.ts';
+import { defaultApiUrl, defaultEsploraUrl, defaultIpfsUrl } from '../../config.ts';
 import { AUTO_LOCK_CHOICES, isApiUrl } from '../../settings.ts';
 import { EXTERNAL_LINKS } from '../../routes.ts';
 import type { MessageKey } from '../../i18n.ts';
@@ -43,7 +43,7 @@ function NetworkSettings() {
   const { t, settings, network, apiOffline, gate } = useApp();
   const [selected, setSelected] = useState<NetworkName>(network);
   const [url, setUrl] = useState(settings.apiUrl(network) ?? '');
-  const [bb, setBb] = useState(settings.blockbookUrl(network) ?? '');
+  const [bb, setBb] = useState(settings.esploraUrl(network) ?? '');
   const [ipfs, setIpfs] = useState(settings.ipfsUrl(network) ?? '');
   const showIpfs = gate.context === 'app'; // サムネイルはアプリだけ
   const [invalid, setInvalid] = useState(false);
@@ -52,13 +52,13 @@ function NetworkSettings() {
     setConfirmTestnet(false);
     setSelected(n);
     setUrl(settings.apiUrl(n) ?? '');
-    setBb(settings.blockbookUrl(n) ?? '');
+    setBb(settings.esploraUrl(n) ?? '');
     setIpfs(settings.ipfsUrl(n) ?? '');
     setInvalid(false);
   };
-  const changed = selected !== network || url.trim() !== (settings.apiUrl(network) ?? '') || bb.trim() !== (settings.blockbookUrl(network) ?? '') || ipfs.trim() !== (settings.ipfsUrl(network) ?? '');
-  const apply = (value: string, blockbook: string, ipfsUrl: string) => {
-    if ([value, blockbook, ipfsUrl].some((u) => u !== '' && !isApiUrl(u))) {
+  const changed = selected !== network || url.trim() !== (settings.apiUrl(network) ?? '') || bb.trim() !== (settings.esploraUrl(network) ?? '') || ipfs.trim() !== (settings.ipfsUrl(network) ?? '');
+  const apply = (value: string, esplora: string, ipfsUrl: string) => {
+    if ([value, esplora, ipfsUrl].some((u) => u !== '' && !isApiUrl(u))) {
       setInvalid(true);
       return;
     }
@@ -68,7 +68,7 @@ function NetworkSettings() {
       return;
     }
     settings.setApiUrl(selected, value === '' ? null : value);
-    settings.setBlockbookUrl(selected, blockbook === '' ? null : blockbook);
+    settings.setEsploraUrl(selected, esplora === '' ? null : esplora);
     settings.setIpfsUrl(selected, ipfsUrl === '' ? null : ipfsUrl);
     settings.network = selected;
     location.reload();
@@ -84,8 +84,8 @@ function NetworkSettings() {
       </select>
       <label>{t('settings.api')}</label>
       <input class="mono" autocomplete="off" spellcheck={false} placeholder={defaultApiUrl(selected)} value={url} onInput={(e) => { setUrl(e.currentTarget.value); setInvalid(false); }} />
-      <label>{t('settings.blockbook')}</label>
-      <input class="mono" autocomplete="off" spellcheck={false} placeholder={defaultBlockbookUrl(selected)} value={bb} onInput={(e) => { setBb(e.currentTarget.value); setInvalid(false); }} />
+      <label>{t('settings.esplora')}</label>
+      <input class="mono" autocomplete="off" spellcheck={false} placeholder={defaultEsploraUrl(selected)} value={bb} onInput={(e) => { setBb(e.currentTarget.value); setInvalid(false); }} />
       {showIpfs && (
         <>
           <label>{t('settings.ipfs')}</label>
@@ -97,7 +97,7 @@ function NetworkSettings() {
       {selected === 'testnet' && network !== 'testnet' && <p class="warn" role="alert">{t('network.testnetWarn')}</p>}
       {/* 変更が無いときは押せない（押しても何も変わらず、読み込み直すだけなので） */}
       <button disabled={!changed} onClick={() => apply(url.trim(), bb.trim(), ipfs.trim())}>{!changed ? t('settings.noChange') : confirmTestnet ? t('network.testnetConfirm') : t('settings.apply')}</button>
-      <button class="secondary" disabled={url === '' && bb === '' && ipfs === '' && settings.apiUrl(selected) === null && settings.blockbookUrl(selected) === null && settings.ipfsUrl(selected) === null} onClick={() => { setUrl(''); setBb(''); setIpfs(''); apply('', '', ''); }}>{t('settings.apiReset')}</button>
+      <button class="secondary" disabled={url === '' && bb === '' && ipfs === '' && settings.apiUrl(selected) === null && settings.esploraUrl(selected) === null && settings.ipfsUrl(selected) === null} onClick={() => { setUrl(''); setBb(''); setIpfs(''); apply('', '', ''); }}>{t('settings.apiReset')}</button>
     </>
   );
 }

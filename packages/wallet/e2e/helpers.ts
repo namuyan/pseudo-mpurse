@@ -36,8 +36,8 @@ interface MockOptions {
   /** ブロードキャストされた tx。 */
   readonly broadcast?: string[];
   /** 履歴（最初に問い合わせたアドレスについて、txid の一覧・取引の中身・MP の送金を返す）。 */
-  /** Blockbook（MONA の履歴の情報源）の、アドレスの取引。null を返す（または未指定）と、サーバーが落ちている（503）。 */
-  readonly blockbook?: (me: string) => unknown[] | null;
+  /** esplora（MONA の履歴の情報源）の、アドレスの取引。null を返す（または未指定）と、サーバーが落ちている（503）。 */
+  readonly esplora?: (me: string) => unknown[] | null;
   /** モナカード 1 枚を持っている（画像の CID を説明に持つ）。`image` は画像サーバーが返す画像（null なら 404）。 */
   readonly card?: { readonly asset: string; readonly cid: string; readonly image: Buffer | null };
   /** サブアセット 1 つを持っている（API ではアセット ID `A` + 数字。表示名 `longname`・説明 `description`）。 */
@@ -45,7 +45,7 @@ interface MockOptions {
   readonly history?: (me: string) => { txids: string[]; txs: Record<string, unknown>; sends: unknown[]; mempool?: string[]; search?: unknown[] };
 }
 
-/** 履歴の画面で、Blockbook が落ちているときの警告に答えて、従来の経路（Counterblock）で取得する。 */
+/** 履歴の画面で、esplora が落ちているときの警告に答えて、従来の経路（Counterblock）で取得する。 */
 export async function fallbackHistory(page: Page): Promise<void> {
   await page.getByRole('button', { name: '別の方法で取得する' }).click();
 }
@@ -54,13 +54,14 @@ export async function fallbackHistory(page: Page): Promise<void> {
 export async function mockApi(context: BrowserContext, opts: MockOptions = {}): Promise<void> {
   let historyAddress = '';
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, OPTIONS' };
-  await context.route(/blockbook\.electrum-mona\.org\/api\/v2\/address\//u, async (route) => {
+  await context.route(/esplora\.electrum-mona\.org\/(testnet\/)?api\/address\//u, async (route) => {
     const headers = { 'access-control-allow-origin': '*' };
-    const me = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop() ?? '');
-    opts.calls?.push('blockbook');
-    const list = opts.blockbook?.(me) ?? null;
+    const parts = new URL(route.request().url()).pathname.split('/');
+    const me = decodeURIComponent(parts[parts.indexOf('address') + 1] ?? '');
+    opts.calls?.push('esplora');
+    const list = opts.esplora?.(me) ?? null;
     if (list === null) return route.fulfill({ status: 503, headers, body: 'down' });
-    return route.fulfill({ status: 200, headers, contentType: 'application/json', body: JSON.stringify({ page: 1, totalPages: 1, transactions: list }) });
+    return route.fulfill({ status: 200, headers, contentType: 'application/json', body: JSON.stringify(list) });
   });
   await context.route(/ipfs\.namuyan\.f5\.si\/ipfs\//u, async (route) => {
     const headers = { 'access-control-allow-origin': '*' };

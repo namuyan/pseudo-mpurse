@@ -3,5 +3,5 @@
 import { RateLimiter } from '@pseudo-mpurse/core';
 
 export const counterblockLimiter = new RateLimiter();
-export const historyLimiter = new RateLimiter(); // MONA の履歴の情報源（Blockbook → esplora）
+export const historyLimiter = new RateLimiter(); // MONA の履歴の情報源（esplora）
 export const ipfsLimiter = new RateLimiter();

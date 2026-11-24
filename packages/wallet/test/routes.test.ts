@@ -96,10 +96,10 @@ test('opener の無い /connect/（直接開いた）は案内だけ。request�
 test('txExplorerUrl: MONA だけの取引は軽いエクスプローラー、アセットを含む取引は MP のエクスプローラー（Mainnet・Testnet）', () => {
   const tx = '9b9ca6c8ba5a1ea7058f35fa0efee50429c5bd1f644f4a587591f971831b4875';
   const main = 'https://www.blockexplorer.com/monacoin/tx/{txid}#overview';
-  const test = 'https://testnet-blockbook.electrum-mona.org/tx/{txid}';
+  const test = 'https://esplora.electrum-mona.org/testnet/tx/{txid}';
   assert.equal(txExplorerUrl(main, 'https://mpchain.info', true, tx), `https://www.blockexplorer.com/monacoin/tx/${tx}#overview`);
   assert.equal(txExplorerUrl(main, 'https://mpchain.info', false, tx), `https://mpchain.info/tx/${tx}`);
-  assert.equal(txExplorerUrl(test, 'https://testnet.mpchain.info', true, tx), `https://testnet-blockbook.electrum-mona.org/tx/${tx}`);
+  assert.equal(txExplorerUrl(test, 'https://testnet.mpchain.info', true, tx), `https://esplora.electrum-mona.org/testnet/tx/${tx}`);
   assert.equal(txExplorerUrl(test, 'https://testnet.mpchain.info/', false, tx), `https://testnet.mpchain.info/tx/${tx}`);
   assert.equal(txExplorerUrl(main, 'https://mpchain.info', true, 'javascript:alert(1)'), null);
 });
@@ -107,9 +107,9 @@ test('txExplorerUrl: MONA だけの取引は軽いエクスプローラー、ア
 test('txLinks: MP 用と MONA 用の 2 件（ホスト名がラベル）。txid の形でなければ空', async () => {
   const { txLinks } = await import('../src/routes.ts');
   const txid = 'a'.repeat(64);
-  assert.deepEqual(txLinks('https://blockbook.electrum-mona.org/tx/{txid}', 'https://mpchain.info', txid), [
+  assert.deepEqual(txLinks('https://esplora.electrum-mona.org/tx/{txid}', 'https://mpchain.info', txid), [
     { label: 'mpchain.info', url: `https://mpchain.info/tx/${txid}` },
-    { label: 'blockbook.electrum-mona.org', url: `https://blockbook.electrum-mona.org/tx/${txid}` },
+    { label: 'esplora.electrum-mona.org', url: `https://esplora.electrum-mona.org/tx/${txid}` },
   ]);
   assert.deepEqual(txLinks('https://b.example/tx/{txid}', 'https://mpchain.info', 'zz'), []);
 });
