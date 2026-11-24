@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { Esplora, EsploraError, loadHistory, rateLimited, type HistoryItem } from '@pseudo-mpurse/core';
 import { ESPLORA_API } from '../../config.ts';
 import { describeError, type ErrorText } from '../../errors.ts';
-import { historyLimiter } from '../../limiters.ts';
+import { counterblockLimiter, historyLimiter } from '../../limiters.ts';
 import { HistoryStore, mergeHistory, HISTORY_MAX } from '../../history-store.ts';
 import { txLinks } from '../../routes.ts';
 import { localKeyValue } from '../../settings.ts';
@@ -15,8 +15,12 @@ import { assetLabel, historyTime, trimAmount } from '../../ui-logic.ts';
 import { isNumericAsset } from '../../asset-info.ts';
 import { useApp } from '../app.ts';
 import { Addr, ErrorLine, ExternalLink, Screen, Spinner } from '../components.tsx';
+import { Progress, type ProgressInfo } from '../progress.tsx';
 
 const PAGE = 20;
+/** 履歴は、通信の回数が前もって分からないので、段階は出さず、経過・通信の完了数・待機中を出す（progress.tsx）。 */
+const HISTORY_PROGRESS: ProgressInfo = { label: 'progress.history', done: 0, total: 0 };
+const LIMITERS = [counterblockLimiter, historyLimiter];
 const appUrl = `${import.meta.env.BASE_URL}app/`;
 const store = new HistoryStore(localKeyValue());
 const ESPLORA_TIMEOUT_MS = 20_000;
@@ -113,7 +117,7 @@ function HistoryApp() {
   };
   return (
     <Screen title={t('history.title')}>
-      {loading && items === null && <Spinner />}
+      {loading && items === null && <Spinner progress={HISTORY_PROGRESS} limiters={LIMITERS} />}
       <p class="muted">{selected.name}</p>
       <ErrorLine error={error} />
       {askFallback !== null && (
@@ -150,6 +154,7 @@ function HistoryApp() {
       {items !== null && items.length >= limit && limit < HISTORY_MAX && (
         <button class="secondary" disabled={loading} onClick={more}>{loading ? t('common.loading') : t('history.more')}</button>
       )}
+      {loading && items !== null && <Progress info={HISTORY_PROGRESS} limiters={LIMITERS} />}
       <p class="muted">{t('history.note')}</p>
       <button class="secondary" disabled={loading} onClick={refresh}>{loading && items !== null ? t('history.refreshing') : t('history.refresh')}</button>
     </Screen>

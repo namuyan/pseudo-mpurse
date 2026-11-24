@@ -83,6 +83,9 @@ input.word-input { width: 13ch; max-width: 100%; }
 dl { display: grid; grid-template-columns: auto 1fr; gap: .25rem .75rem; font-size: .85rem; } dt { color: var(--muted); } dd { margin: 0; word-break: break-all; }
 
 .overlay { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .35); }
+.overlay-box { display: flex; flex-direction: column; align-items: center; gap: .75rem; max-width: 90%; }
+.overlay-box .progress { padding: .75rem 1rem; border-radius: 8px; background: var(--bg); text-align: center; }
+.progress p { margin: .15rem 0; } .progress progress { width: 100%; max-width: 18rem; }
 .spinner { width: 3.5rem; height: 3.5rem; border: .45rem solid rgba(255, 255, 255, .4); border-top-color: var(--primary); border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

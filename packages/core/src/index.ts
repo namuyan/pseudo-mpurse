@@ -50,7 +50,7 @@ export type { Decimal } from './decimal.ts';
 export { isAmountWithin, isFeeCovered, SATOSHI, toDecimal, toFeePerKb, toQuantity } from './amount.ts';
 export { findMaxSendAmount } from './max-send.ts';
 export { Counterblock } from './counterblock.ts';
-export type { AssetInfoCache, CachedAssetInfo, CounterblockError, FetchLike, MpchainParams } from './counterblock.ts';
+export type { AssetInfoCache, CachedAssetInfo, CounterblockError, FetchLike, MpchainParams, RawBalance } from './counterblock.ts';
 export { MAX_TX_BYTES, parseTx, serializeTx, serializeTxHex, txid } from './tx.ts';
 export type { Tx, TxInput, TxOutput } from './tx.ts';
 export { classifyScript, MAX_NULLDATA_BYTES, p2pkhScript } from './script.ts';

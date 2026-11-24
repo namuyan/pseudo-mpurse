@@ -66,3 +66,16 @@ test('rateLimited: 引数と戻り値をそのまま通す', async () => {
   const add = rateLimited(new RateLimiter(options), async (a: number, b: number) => a + b);
   assert.equal(await add(1, 2), 3);
 });
+
+test('stats: 始めた数・終わった数（失敗も数える）と、待っている数', async () => {
+  const { options } = clock();
+  const limiter = new RateLimiter(options);
+  let release!: () => void;
+  const slow = limiter.run(() => new Promise<void>((resolve) => { release = resolve; }));
+  const failed = limiter.run(async () => { throw new Error('x'); }).catch(() => undefined);
+  await failed;
+  assert.deepEqual(limiter.stats, { started: 2, completed: 1 });
+  release();
+  await slow;
+  assert.deepEqual(limiter.stats, { started: 2, completed: 2 });
+});

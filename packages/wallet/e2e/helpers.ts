@@ -38,6 +38,8 @@ interface MockOptions {
   /** 履歴（最初に問い合わせたアドレスについて、txid の一覧・取引の中身・MP の送金を返す）。 */
   /** esplora（MONA の履歴の情報源）の、アドレスの取引。null を返す（または未指定）と、サーバーが落ちている（503）。 */
   readonly esplora?: (me: string) => unknown[] | null;
+  /** XMP・FOO のほかに、`AST000` から順に、このアセット数を持っている（残高の「さらに表示」・送金の検索の確認）。 */
+  readonly many?: number;
   /** モナカード 1 枚を持っている（画像の CID を説明に持つ）。`image` は画像サーバーが返す画像（null なら 404）。 */
   readonly card?: { readonly asset: string; readonly cid: string; readonly image: Buffer | null };
   /** サブアセット 1 つを持っている（API ではアセット ID `A` + 数字。表示名 `longname`・説明 `description`）。 */
@@ -92,6 +94,7 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
           { asset: 'FOO', quantity: 5, owner: false },
           ...(opts.card ? [{ asset: opts.card.asset, quantity: 1, owner: false }] : []),
           ...(opts.sub ? [{ asset: opts.sub.asset, asset_longname: opts.sub.longname, quantity: 300_000_000, owner: false }] : []),
+          ...Array.from({ length: opts.many ?? 0 }, (_, i) => ({ asset: `AST${String(i).padStart(3, '0')}`, quantity: 1, owner: false })),
         ];
         break;
       case 'get_assets_info':

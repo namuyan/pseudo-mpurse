@@ -26,6 +26,8 @@ export class RateLimiter {
   private times: number[] = []; // 窓の中の呼び出しの時刻（古い順）
   private tail: Promise<void> = Promise.resolve(); // 順番を守るための鎖
   private queued = 0;
+  private startedCount = 0;
+  private completedCount = 0;
 
   constructor(options: RateLimiterOptions = {}) {
     this.limit = options.limit ?? 20;
@@ -40,6 +42,11 @@ export class RateLimiter {
     return this.queued;
   }
 
+  /** 始めた呼び出しの数と、終わった（成功・失敗とも）数。進み具合の表示用（止まっていないことが分かる）。 */
+  get stats(): { readonly started: number; readonly completed: number } {
+    return { started: this.startedCount, completed: this.completedCount };
+  }
+
   /** 順番が来たら `fn` を呼ぶ。待つのは開始の順番だけで、`fn` の実行どうしは重なってよい。`fn` の失敗は、そのまま投げる。 */
   async run<T>(fn: () => Promise<T>): Promise<T> {
     const turn = this.tail.then(() => this.acquire());
@@ -50,7 +57,12 @@ export class RateLimiter {
     } finally {
       this.queued--;
     }
-    return fn();
+    this.startedCount++;
+    try {
+      return await fn();
+    } finally {
+      this.completedCount++;
+    }
   }
 
   private async acquire(): Promise<void> {

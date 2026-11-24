@@ -284,7 +284,10 @@ test('API が応答しない: 残高の読み込みが 2 分以上終わらな�
   await page.clock.install();
   await createWallet(page);
   await expect(page.getByRole('status')).toBeVisible(); // 渦巻き
-  await page.clock.fastForward(60_000);
+  await expect(page.getByText('残高を取得しています')).toBeVisible(); // 進み具合（止まっているか分かるように）
+  await page.clock.fastForward(5_000);
+  await expect(page.getByText(/経過 [1-9]\d* 秒 · 通信 0 回完了/u)).toBeVisible(); // 応答が無いので、完了した通信は 0 回のまま
+  await page.clock.fastForward(55_000);
   await expect(page).not.toHaveURL(/settings/u); // 1 分では移らない
   await expect(page.getByRole('status')).toBeVisible();
   await page.clock.fastForward(70_000);
@@ -404,4 +407,22 @@ test('サブアセット: ブラウザの文脈でも表示名で出す（説明
   await page.getByRole('button', { name: '復元する' }).click();
   await expect(page.locator('.balance', { hasText: 'MAGIC.POINT' })).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('.asset-note')).toHaveCount(0);
+});
+
+test('残高: アセットは 50 件ずつ。「さらに表示」で足し、全部出たらボタンは消える。進み具合が出る', async ({ browser }) => {
+  const calls: string[] = [];
+  const { page } = await newContext(browser, 'app', { many: 120, calls });
+  await createWallet(page);
+  const rows = page.locator('.balance');
+  await expect(rows).toHaveCount(1 + 50); // XMP + FOO・AST000… の先頭 50 件（名前順）
+  await expect(page.getByText('アセット 121 件')).toBeVisible(); // FOO + AST の 120 件（XMP は別に表示する）
+  const more = page.getByRole('button', { name: /^さらに表示/u });
+  await expect(more).toContainText('50 / 121');
+  const before = calls.filter((c) => c === 'get_normalized_balances').length;
+  await more.click();
+  await expect(rows).toHaveCount(1 + 100);
+  await page.getByRole('button', { name: /^さらに表示/u }).click();
+  await expect(rows).toHaveCount(1 + 121); // XMP + 全 121 件
+  await expect(page.getByRole('button', { name: /^さらに表示/u })).toHaveCount(0);
+  expect(calls.filter((c) => c === 'get_normalized_balances').length).toBe(before); // ページを進めても、残高は取り直さない
 });

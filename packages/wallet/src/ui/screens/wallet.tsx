@@ -1,6 +1,6 @@
 // ホーム・受け取り・送金・メッセージ署名の画面。残高は API から取得するので、どちらの文脈でも見られる。
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { monacardCid } from '@pseudo-mpurse/core';
+import { monacardCid, type RawBalance } from '@pseudo-mpurse/core';
 import type { SendAssetParams } from '@pseudo-mpurse/protocol';
 import type { AccountInfo } from '../../accounts.ts';
 import { describeError, type ErrorText } from '../../errors.ts';
@@ -14,7 +14,9 @@ import {
   amountText, assetLabel, assetList, assetNote, DEFAULT_FEE_RATE, escapeInvisible, monaToSat, parsePayment, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
   API_OFFLINE_AFTER_MS,
 } from '../../ui-logic.ts';
+import { counterblockLimiter } from '../../limiters.ts';
 import { useApp } from '../app.ts';
+import { Progress, type ProgressInfo } from '../progress.tsx';
 import { Addr, AddrRow, CopyButton, ErrorLine, ExternalLink, Field, PersistLine, Screen, Spinner, useAction } from '../components.tsx';
 import { QrCodeIcon } from '../icons.tsx';
 import { QrCode, QrScanner } from '../qr.tsx';
@@ -26,66 +28,139 @@ interface Balances {
   assets: AssetBalance[];
   /** モナカードのアセット（サムネイルの取得に使う。説明に画像の CID があるものだけ）。 */
   cards: CardAsset[];
+  /** XMP・MONA を除く、持っているアセットの全件数（`assets` は、そのうち取得済みの分）。 */
+  total: number;
 }
 
-/** アドレスの残高。アドレスが変わったら前の残高は捨てる（`data` は null に戻り、読み込み中になる）。 */
-function useBalances(address: string | undefined) {
+/** 残高画面で、1 回に取るアセットの数（`get_assets_info` の 1 回分）。 */
+const BALANCE_PAGE = 50;
+
+type BalanceRow = { asset: unknown; asset_longname?: unknown; description?: unknown; quantity: unknown };
+
+const rowsOf = (data: readonly BalanceRow[]): AssetBalance[] =>
+  data.map((a) => ({
+    asset: String(a.asset),
+    quantity: String(a.quantity),
+    longname: typeof a.asset_longname === 'string' ? a.asset_longname : '',
+    note: assetNote(a.description),
+  }));
+
+const cardsOf = (data: readonly BalanceRow[]): CardAsset[] =>
+  data.flatMap((a) => (monacardCid(a.description) === null ? [] : [{ asset: String(a.asset), description: a.description }]));
+
+/**
+ * アドレスの残高。アドレスが変わったら前の残高は捨てる（`data` は null に戻り、読み込み中になる）。
+ * アセットは `BALANCE_PAGE` 件ずつ取る（`more`）。`all: true` は、残りを続けて全部取る（送金の画面。`complete` が true になるまで、一覧は途中）。
+ */
+function useBalances(address: string | undefined, options: { all?: boolean } = {}) {
   const { cb, go, setApiOffline, assetInfo } = useApp();
-  const [state, setState] = useState<{ address: string; balances: Balances } | null>(null);
+  const [state, setState] = useState<{ address: string; balances: Balances; complete: boolean } | null>(null);
   const [error, setError] = useState<ErrorText | null>(null);
   const [loading, setLoading] = useState(false);
+  const [progress, setProgress] = useState<ProgressInfo | null>(null);
   const [tick, setTick] = useState(0);
   const shown = useRef(false); // このアドレスの残高をすでに表示している（読み直しの待ちでは、設定画面へ移さない）
+  const held = useRef<{ address: string; list: RawBalance[]; pages: number } | null>(null); // 取得済みの残高（ページを進めるとき、取り直さない）
+  const run = useRef(0); // 古い取得の結果を捨てる
+
+  /** 次のページ（1 回に `BALANCE_PAGE` 件）を取る。 */
+  const fetchPage = async (addr: string, list: RawBalance[], page: number, label: MessageKey): Promise<{ total: number; data: BalanceRow[] }> => {
+    const result = await cb.getBalances(addr, page, BALANCE_PAGE, assetInfo, {
+      all: list,
+      onProgress: (done, total) => setProgress({ label, done, total }),
+    });
+    return { total: Number(result.total), data: result.data as BalanceRow[] };
+  };
+
   useEffect(() => {
     if (!address) return;
     if (state?.address !== address) shown.current = false;
-    let live = true;
+    const id = ++run.current;
+    const live = () => id === run.current;
     setError(null);
     setLoading(true);
+    setProgress({ label: 'progress.balances', done: 0, total: 0 });
     // 渦巻きが長く終わらないときは、API がオフラインと見なして、設定画面のネットワークの欄で知らせる
     const giveUp = setTimeout(() => {
-      if (!live || shown.current) return;
+      if (!live() || shown.current) return;
       setApiOffline(true);
       go('settings');
     }, API_OFFLINE_AFTER_MS);
     (async () => {
       try {
         await assetInfo.ready; // 保存済みのアセットの情報を読んでから（読めていれば、アセットの情報の API は呼ばない）
-        const [info, list] = await Promise.all([cb.getAddressInfo(address), cb.getBalances(address, 1, 50, assetInfo)]);
-        if (live) {
+        const list = await cb.getAllBalances(address);
+        const info = await cb.getAddressInfo(address, list);
+        held.current = { address, list, pages: 0 };
+        let page = await fetchPage(address, list, 1, 'progress.assets');
+        let assets = rowsOf(page.data);
+        let cards = cardsOf(page.data);
+        held.current.pages = 1;
+        const publish = (complete: boolean) => {
+          if (!live()) return;
           setApiOffline(false);
           shown.current = true;
           setState({
             address,
-            balances: {
-              mona: String(info.mona_balance),
-              unconfirmed: String(info.unconfirmed_mona_balance),
-              xmp: String(info.xmp_balance),
-              assets: (list.data as { asset: unknown; asset_longname?: unknown; description?: unknown; quantity: unknown }[]).map((a) => ({
-                asset: String(a.asset),
-                quantity: String(a.quantity),
-                longname: typeof a.asset_longname === 'string' ? a.asset_longname : '',
-                note: assetNote(a.description),
-              })),
-              cards: (list.data as { asset: unknown; description?: unknown }[]).flatMap((a) =>
-                monacardCid(a.description) === null ? [] : [{ asset: String(a.asset), description: a.description }]),
-            },
+            complete,
+            balances: { mona: String(info.mona_balance), unconfirmed: String(info.unconfirmed_mona_balance), xmp: String(info.xmp_balance), assets, cards, total: page.total },
           });
+        };
+        publish(assets.length >= page.total);
+        while (options.all === true && live() && assets.length < page.total) {
+          page = await fetchPage(address, list, held.current.pages + 1, 'progress.moreAssets');
+          held.current.pages++;
+          assets = [...assets, ...rowsOf(page.data)];
+          cards = [...cards, ...cardsOf(page.data)];
+          publish(assets.length >= page.total);
         }
       } catch (e) {
-        if (live) setError(describeError(e));
+        if (live()) setError(describeError(e));
       } finally {
         clearTimeout(giveUp); // 応答があれば（エラーでも）、オフラインとは見なさない
-        if (live) setLoading(false);
+        if (live()) {
+          setLoading(false);
+          setProgress(null);
+        }
       }
     })();
     return () => {
-      live = false;
+      run.current++;
       clearTimeout(giveUp);
     };
   }, [address, tick, cb]);
-  const data = state !== null && state.address === address ? state.balances : null;
-  return { data, error, loading, reload: () => setTick((n) => n + 1) };
+
+  /** 「さらに表示」: 次の 50 件を足す。 */
+  const more = () => {
+    const h = held.current;
+    if (!address || !state || state.address !== address || !h || h.address !== address || loading) return;
+    const id = ++run.current;
+    setError(null);
+    setLoading(true);
+    setProgress({ label: 'progress.moreAssets', done: 0, total: 0 });
+    void (async () => {
+      try {
+        const page = await fetchPage(address, h.list, h.pages + 1, 'progress.moreAssets');
+        if (id !== run.current) return;
+        h.pages++;
+        setState((cur) => {
+          if (cur === null || cur.address !== address) return cur;
+          const assets = [...cur.balances.assets, ...rowsOf(page.data)];
+          return { ...cur, complete: assets.length >= page.total, balances: { ...cur.balances, assets, cards: [...cur.balances.cards, ...cardsOf(page.data)], total: page.total } };
+        });
+      } catch (e) {
+        if (id === run.current) setError(describeError(e));
+      } finally {
+        if (id === run.current) {
+          setLoading(false);
+          setProgress(null);
+        }
+      }
+    })();
+  };
+
+  const current = state !== null && state.address === address ? state : null;
+  return { data: current?.balances ?? null, complete: current?.complete ?? false, error, loading, progress, reload: () => setTick((n) => n + 1), more };
 }
 
 /**
@@ -120,14 +195,14 @@ function useThumbnails(cards: readonly CardAsset[] | undefined): ReadonlyMap<str
 
 export function Home() {
   const { t, selected, accounts, select, go, explorer, gate } = useApp();
-  const { data, error, loading, reload } = useBalances(selected?.address);
+  const { data, error, loading, progress, reload, more } = useBalances(selected?.address);
   const thumbUrls = useThumbnails(data?.cards);
   if (!selected) return null;
   const link = explorerUrl(explorer, 'address', selected.address);
   const assets = data ? assetList(data.xmp, data.assets) : [];
   return (
     <Screen title={t('nav.balance')}>
-      {!data && !error && <Spinner />}
+      {!data && !error && <Spinner progress={progress ?? { label: 'progress.balances', done: 0, total: 0 }} />}
       {gate.context === 'browser' && <p class="notice">{t('storage.browserNotice')}</p>}
       <PersistLine />
       {accounts.length > 1 && (
@@ -148,6 +223,7 @@ export function Home() {
         <>
           <p class="mona-balance mono">{data.mona} Mona</p>
           <h2>{t('home.assets')}</h2>
+          {data.total > BALANCE_PAGE && <p class="muted">{t('home.assetCount', { total: String(data.total) })}</p>}
           {assets.length === 0 && <p class="muted">{t('home.noAssets')}</p>}
           {assets.map((a) => (
             <div class="balance" key={a.asset}>
@@ -161,8 +237,12 @@ export function Home() {
               <span class="mono">{a.quantity}</span>
             </div>
           ))}
+          {data.assets.length < data.total && (
+            <button class="secondary" disabled={loading} onClick={more}>{loading ? t('common.loading') : t('home.moreAssets', { loaded: String(data.assets.length), total: String(data.total) })}</button>
+          )}
         </>
       )}
+      {loading && data && progress && <Progress info={progress} limiters={[counterblockLimiter]} />}
       <button class="secondary" disabled={loading} onClick={reload}>{loading && data ? t('home.refreshing') : t('home.refresh')}</button>
       <button class="secondary" onClick={() => go('sign')}>{t('home.sign')}</button>
       {/* ブラウザへの転送・アプリからの取り込みは、特殊で重要な操作なので、ここに置く（アプリ → ブラウザの順で使う） */}
@@ -240,7 +320,7 @@ export function Send(props: { request?: SendRequest } = {}) {
   const [scanError, setScanError] = useState(false);
   const [kind, setKind] = useState<'mona' | 'asset'>(preset && preset.asset !== '' && preset.asset !== 'MONA' ? 'asset' : 'mona');
   const [formError, setFormError] = useState<MessageKey | null>(null);
-  const { data } = useBalances(selected?.address);
+  const { data, complete, progress: balanceProgress } = useBalances(selected?.address, { all: true }); // アセットは全件（50 件ずつ続けて取る）
   const action = useAction();
   if (!selected) return null;
 
@@ -357,7 +437,7 @@ export function Send(props: { request?: SendRequest } = {}) {
             ) : assets.length === 0 ? (
               <p class="muted">{data ? t('send.noAssets') : t('common.loading')}</p>
             ) : (
-              <select value={asset} onChange={(e) => set('asset', e.currentTarget.value)}>
+              <select disabled={!complete} value={asset} onChange={(e) => set('asset', e.currentTarget.value)}>
                 {assets.map((a) => <option key={a.asset} value={a.asset}>{assetLabel(a.asset, a.longname)}</option>)}
               </select>
             )}
@@ -371,6 +451,7 @@ export function Send(props: { request?: SendRequest } = {}) {
           {kind === 'mona' && scanButton}
         </div>
       </Field>
+      {kind === 'asset' && !complete && balanceProgress && <Progress info={balanceProgress} limiters={[counterblockLimiter]} />}
       {kind === 'asset' && asset !== '' && (
         <p class="muted">{t('send.available')}: <span class="mono">{assets.find((a) => a.asset === asset)?.quantity ?? ''}</span></p>
       )}

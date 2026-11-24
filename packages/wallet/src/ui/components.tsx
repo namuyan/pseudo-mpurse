@@ -5,7 +5,10 @@ import { errorMessage } from '../i18n.ts';
 import { addressColor } from '@pseudo-mpurse/core';
 import { cleanPasted, formatBytes, MAX_PASTE_LENGTH, passwordState, splitAddress, takeWords, wordCandidates } from '../ui-logic.ts';
 import { useApp } from './app.ts';
+import { counterblockLimiter } from '../limiters.ts';
+import { Progress, type ProgressInfo } from './progress.tsx';
 import type { MessageKey } from '../i18n.ts';
+import type { RateLimiter } from '@pseudo-mpurse/core';
 
 export function Screen(props: { title: string; children: ComponentChildren; back?: () => void }) {
   const { t } = useApp();
@@ -186,11 +189,14 @@ export function ExternalLink(props: { href: string; children: ComponentChildren 
   );
 }
 
-/** 渦巻きを画面全体に出して、操作をロックする（アカウントの切り替えなど、待つ間）。 */
-export function Spinner() {
+/** 渦巻きを画面全体に出して、操作をロックする（アカウントの切り替えなど、待つ間）。`progress` があれば、進み具合も出す（progress.tsx）。 */
+export function Spinner(props: { progress?: ProgressInfo | null; limiters?: readonly RateLimiter[] } = {}) {
   return (
     <div class="overlay" role="status" aria-busy="true">
-      <div class="spinner" />
+      <div class="overlay-box">
+        <div class="spinner" />
+        {props.progress && <Progress info={props.progress} limiters={props.limiters ?? [counterblockLimiter]} />}
+      </div>
     </div>
   );
 }

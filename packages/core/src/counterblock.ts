@@ -140,10 +140,11 @@ export class Counterblock {
     }
   }
 
-  async getAddressInfo(address: string): Promise<any> {
+  /** `all`: すでに取った `getAllBalances` の結果（渡すと、残高の取得を繰り返さない）。 */
+  async getAddressInfo(address: string, all?: readonly RawBalance[]): Promise<any> {
     const [chain, balances] = await Promise.all([
       this.cb('get_chain_address_info', { addresses: [address], with_uxtos: false, with_last_txn_hashes: 0 }),
-      this.getNormalizedBalances(address),
+      all ?? this.getNormalizedBalances(address),
     ]);
     const info = chainInfo(chain, address);
     const xmp = balances.find((b) => b.asset === 'XMP');
@@ -170,8 +171,9 @@ export class Counterblock {
   /**
    * アセットの情報（表示名・説明・分割可否）。`cache` にあるものは API を呼ばず、無いものだけ `get_assets_info` で取って `cache` に入れる。
    * 見つからないアセットは、結果に含めない。
+   * `onProgress`: API を呼ぶ回数（50 件ずつ）に対する、終わった回数。API を呼ばなければ呼ばれない。
    */
-  async getAssetInfos(assets: readonly string[], cache?: AssetInfoCache): Promise<CachedAssetInfo[]> {
+  async getAssetInfos(assets: readonly string[], cache?: AssetInfoCache, onProgress?: (done: number, total: number) => void): Promise<CachedAssetInfo[]> {
     const found = new Map<string, CachedAssetInfo>();
     const missing: string[] = [];
     for (const asset of new Set(assets)) {
@@ -179,6 +181,8 @@ export class Counterblock {
       if (hit) found.set(asset, hit);
       else missing.push(asset);
     }
+    const total = Math.ceil(missing.length / 50);
+    if (total > 0) onProgress?.(0, total);
     for (let i = 0; i < missing.length; i += 50) {
       for (const info of await this.getAssetsInfo(missing.slice(i, i + 50))) {
         if (typeof info.asset !== 'string') continue;
@@ -186,18 +190,33 @@ export class Counterblock {
         found.set(record.asset, record);
         cache?.put(record);
       }
+      onProgress?.(i / 50 + 1, total);
     }
     return assets.flatMap((a) => found.get(a) ?? []);
   }
 
-  /** そのアドレスが持つアセット（MONA と XMP は別に表示するので除く）。`cache` を渡すと、保存済みのアセットの情報は API から取らない。 */
-  async getBalances(address: string, page: number, limit: number, cache?: AssetInfoCache): Promise<any> {
-    const all = (await this.getNormalizedBalances(address))
+  /** そのアドレスの残高（MONA・XMP を含む、数量のあるものも無いものも）。ページごとに取り直さないよう、`getAddressInfo`・`getBalances` に渡せる。 */
+  getAllBalances(address: string): Promise<RawBalance[]> {
+    return this.getNormalizedBalances(address);
+  }
+
+  /**
+   * そのアドレスが持つアセット（MONA と XMP は別に表示するので除く）。`cache` を渡すと、保存済みのアセットの情報は API から取らない。
+   * `options.all`: すでに取った `getAllBalances` の結果（ページを進めるたびに取り直さない）。`options.onProgress`: アセットの情報の取得の進み（50 件ずつ）。
+   */
+  async getBalances(
+    address: string,
+    page: number,
+    limit: number,
+    cache?: AssetInfoCache,
+    options: { readonly all?: readonly RawBalance[]; readonly onProgress?: (done: number, total: number) => void } = {},
+  ): Promise<any> {
+    const all = (options.all ?? (await this.getNormalizedBalances(address)))
       .filter((b) => b.asset !== 'MONA' && b.asset !== 'XMP' && hasBalance(b))
       .sort((a, b) => (String(a.asset) < String(b.asset) ? -1 : String(a.asset) > String(b.asset) ? 1 : 0));
     const start = (Math.max(page, 1) - 1) * limit;
     const slice = all.slice(start, start + limit);
-    const infos = slice.length ? await this.getAssetInfos(slice.map((b) => String(b.asset)), cache) : [];
+    const infos = slice.length ? await this.getAssetInfos(slice.map((b) => String(b.asset)), cache, options.onProgress) : [];
     return {
       address,
       total: all.length,
@@ -296,6 +315,9 @@ function monaAmount(info: Json, key: string): string {
   if (present(coin)) return toFixed(dec(coin), 8);
   return ZERO;
 }
+
+/** `get_normalized_balances` の 1 件（サーバーの応答の、使う項目だけ）。 */
+export type RawBalance = Balance;
 
 const hasBalance = (b: Balance): boolean => Number(b.quantity) > 0;
 

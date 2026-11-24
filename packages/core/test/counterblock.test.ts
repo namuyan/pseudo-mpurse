@@ -155,3 +155,31 @@ test('getAssetInfos・getBalances: キャッシュにあるアセットは get_a
   assert.deepEqual(page.data.map((d: any) => [d.asset, d.asset_longname, d.description, d.quantity]), [['AAA', '', 'cached', '2.50000000'], ['ZZZ', 'PARENT.ZZZ', 'z', '7']]);
   assert.deepEqual(log.map((b) => b.method), ['get_normalized_balances']);
 });
+
+test('getBalances: 300 件を 50 件ずつ（`all` を渡せば残高は取り直さない）。getAssetInfos は 50 件ごとに進みを知らせる', async () => {
+  const names = Array.from({ length: 120 }, (_, i) => `ASSET${String(i).padStart(3, '0')}`);
+  const methods: string[] = [];
+  const f: FetchLike = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    methods.push(body.method);
+    const result =
+      body.method === 'get_normalized_balances'
+        ? [{ asset: 'MONA', quantity: 1 }, { asset: 'XMP', quantity: 1 }, ...[...names].reverse().map((asset) => ({ asset, quantity: 100000000 }))]
+        : body.method === 'get_assets_info'
+          ? (body.params.assetsList as string[]).map((asset) => ({ asset, divisible: true, description: '', asset_longname: '' }))
+          : null;
+    return { json: async () => ({ jsonrpc: '2.0', id: 0, result }) };
+  };
+  const cb = new Counterblock('http://x', f);
+  const all = await cb.getAllBalances(ADDR);
+  const progress: [number, number][] = [];
+  const p1 = await cb.getBalances(ADDR, 1, 50, undefined, { all, onProgress: (d, t) => progress.push([d, t]) });
+  const p3 = await cb.getBalances(ADDR, 3, 50, undefined, { all });
+  assert.equal(p1.total, 120); // MONA・XMP は除く
+  assert.deepEqual([p1.data[0].asset, p1.data.length, p3.data.length, p3.data[0].asset], ['ASSET000', 50, 20, 'ASSET100']); // 名前順
+  assert.deepEqual(progress, [[0, 1], [1, 1]]); // 50 件 = 1 回
+  assert.deepEqual(methods, ['get_normalized_balances', 'get_assets_info', 'get_assets_info']); // 残高は 1 回だけ
+  const seen: [number, number][] = [];
+  await cb.getAssetInfos(names, undefined, (d, t) => seen.push([d, t]));
+  assert.deepEqual(seen, [[0, 3], [1, 3], [2, 3], [3, 3]]);
+});
