@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isCid, monacardCid } from '../src/monacard.ts';
+import { isCid, monacardCid, monacardName } from '../src/monacard.ts';
 
 // 実 API（Mainnet、2026-11-23）のモナカードの説明（cid は v1。v0 は下で別に試す）
 const V1 = 'bafybmidtnmp3y34aphf6re5nusrvia7j5rzv7kdfy2ke6kobduzguxokla';
@@ -21,4 +21,9 @@ test('モナカードでない説明・壊れた JSON・CID の形が違うも�
   }
   assert.equal(isCid(V1), true);
   assert.equal(isCid('x'), false);
+});
+
+test('monacardName: monacard.name だけを取り出す（モナカードでない・名前が無いときは null）', () => {
+  assert.equal(monacardName(card(V1)), '金木犀');
+  for (const d of ['', 'plain text', '{', '{"monacard":null}', '{"monacard":{}}', '{"monacard":{"name":5}}', '{"monacard":{"name":""}}', undefined, 5]) assert.equal(monacardName(d), null);
 });

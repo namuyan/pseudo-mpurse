@@ -8,17 +8,27 @@ const CID = /^(?:Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{50,120})$/u;
 
 export const isCid = (v: unknown): v is string => typeof v === 'string' && CID.test(v);
 
-/** アセットの説明からモナカードの画像の CID を取り出す。モナカードでない・形が違うときは null。 */
-export function monacardCid(description: unknown): string | null {
+/** アセットの説明の `monacard` の部分（モナカードでなければ null）。 */
+function monacardOf(description: unknown): Record<string, unknown> | null {
   if (typeof description !== 'string' || !description.startsWith('{')) return null;
   try {
     const parsed: unknown = JSON.parse(description);
     if (parsed === null || typeof parsed !== 'object') return null;
     const card = (parsed as { monacard?: unknown }).monacard;
-    if (card === null || typeof card !== 'object') return null;
-    const cid = (card as { cid?: unknown }).cid;
-    return isCid(cid) ? cid : null;
+    return card !== null && typeof card === 'object' ? (card as Record<string, unknown>) : null;
   } catch {
     return null;
   }
+}
+
+/** アセットの説明からモナカードの画像の CID を取り出す。モナカードでない・形が違うときは null。 */
+export function monacardCid(description: unknown): string | null {
+  const cid = monacardOf(description)?.['cid'];
+  return isCid(cid) ? cid : null;
+}
+
+/** アセットの説明からモナカードの名前（`monacard.name`）を取り出す。無い・文字列でないときは null。発行者が自由に書けるので、表示の前に整えること。 */
+export function monacardName(description: unknown): string | null {
+  const name = monacardOf(description)?.['name'];
+  return typeof name === 'string' && name !== '' ? name : null;
 }
