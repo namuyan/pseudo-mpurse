@@ -4,9 +4,10 @@
 // MONA の情報源は Blockbook（軽い）。使えないときは、サーバーが落ちていることと、遅くなることを知らせ、利用者が選んだときだけ、
 // 従来の経路（Counterblock の全取引。取引の多いアドレスでは大幅に遅い）で取得する。
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { Blockbook, BlockbookError, loadHistory, type HistoryItem } from '@pseudo-mpurse/core';
+import { Blockbook, BlockbookError, loadHistory, rateLimited, type HistoryItem } from '@pseudo-mpurse/core';
 import { BLOCKBOOK_API } from '../../config.ts';
 import { describeError, type ErrorText } from '../../errors.ts';
+import { historyLimiter } from '../../limiters.ts';
 import { HistoryStore, mergeHistory, HISTORY_MAX } from '../../history-store.ts';
 import { txLinks } from '../../routes.ts';
 import { localKeyValue } from '../../settings.ts';
@@ -19,7 +20,7 @@ const PAGE = 20;
 const appUrl = `${import.meta.env.BASE_URL}app/`;
 const store = new HistoryStore(localKeyValue());
 const BLOCKBOOK_TIMEOUT_MS = 20_000;
-const blockbook = new Blockbook(BLOCKBOOK_API, (url) => fetch(url, { signal: AbortSignal.timeout(BLOCKBOOK_TIMEOUT_MS) }));
+const blockbook = new Blockbook(BLOCKBOOK_API, rateLimited(historyLimiter, (url: string) => fetch(url, { signal: AbortSignal.timeout(BLOCKBOOK_TIMEOUT_MS) })));
 
 /** 履歴のサブアセット（`A` + 数字）の表示名。保存済みならすぐ、無いものは API から取って保存する。取れなければ、アセット ID のまま。 */
 function useAssetNames(items: readonly HistoryItem[] | null): (asset: string) => string {

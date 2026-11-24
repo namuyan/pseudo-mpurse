@@ -1,12 +1,13 @@
 // 画面の入口: サービスの組み立て、Vault の状態、hash ルーター、ロックの監視、共通のバー・ナビゲーション。
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { Counterblock } from '@pseudo-mpurse/core';
+import { Counterblock, rateLimited } from '@pseudo-mpurse/core';
 import { ApprovedOrigins } from '../approved-origins.ts';
 import { RequestBroker } from '../request-broker.ts';
 import type { AccountInfo } from '../accounts.ts';
 import { API_URL, EXPLORER, IPFS_IMAGE_URL, MONA_TX_URL, NETWORK, VERSION } from '../config.ts';
 import { readEnvironment } from '../context.ts';
 import { gateStateOf } from '../gate.ts';
+import { counterblockLimiter, ipfsLimiter } from '../limiters.ts';
 import { translator, type Lang } from '../i18n.ts';
 import { hashOf, parseHash, resolveRoute, type Boot, type Route, type VaultState } from '../routes.ts';
 import { localKeyValue, Settings } from '../settings.ts';
@@ -50,7 +51,7 @@ function createServices() {
   // サイトが開いたポップアップ（/connect/）だけが、要求を受け付ける。
   const broker = new RequestBroker(readEnvironment().entry === 'connect' ? window.opener : null);
   const session = new UnlockSession(settings.autoLockMs);
-  const cb = new Counterblock(API_URL, (url, init) => fetch(url, { ...init, credentials: 'omit', referrerPolicy: 'no-referrer' }));
+  const cb = new Counterblock(API_URL, rateLimited(counterblockLimiter, (url, init) => fetch(url, { ...init, credentials: 'omit', referrerPolicy: 'no-referrer' })));
   const service = new WalletService({
     store: new IdbVaultStore(NETWORK),
     other: { network: NETWORK === 'mainnet' ? ('testnet' as const) : ('mainnet' as const), store: new IdbVaultStore(NETWORK === 'mainnet' ? 'testnet' : 'mainnet') },
@@ -65,7 +66,7 @@ function createServices() {
   const store = new IdbThumbnailStore(NETWORK);
   const thumbs =
     gateStateOf(readEnvironment()).context === 'app'
-      ? { store, service: new ThumbnailService({ store, baseUrl: () => IPFS_IMAGE_URL, fetchImage: (url, init) => fetch(url, init), shrink: shrinkImage }) }
+      ? { store, service: new ThumbnailService({ store, baseUrl: () => IPFS_IMAGE_URL, fetchImage: rateLimited(ipfsLimiter, (url, init) => fetch(url, init)), shrink: shrinkImage }) }
       : null;
   // アセットの情報（公開情報）は、両方の文脈で保存する。API の呼び出しを減らすため
   const assetInfo = new AssetInfoDb(new IdbAssetInfoStore(NETWORK));
