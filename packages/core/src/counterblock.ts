@@ -159,6 +159,14 @@ export class Counterblock {
     };
   }
 
+  /** MONA の残高（承認済み、satoshi）。 */
+  async monaBalanceSat(address: string): Promise<number> {
+    const chain = await this.cb('get_chain_address_info', { addresses: [address], with_uxtos: false, with_last_txn_hashes: 0 });
+    const d = dec(monaAmount(chainInfo(chain, address), 'balance'));
+    const sat = Number(toFixed(shiftDecimal(d, -8), 0));
+    return Number.isSafeInteger(sat) && sat >= 0 ? sat : fail('Unexpected response');
+  }
+
   async getAsset(asset: string): Promise<any> {
     if (asset === 'MONA') {
       return { asset: 'MONA', asset_longname: '', description: '', divisible: true, locked: true, issuer: '', owner: '', supply: '' };

@@ -86,4 +86,18 @@ export type { DamMessage, DamOptions, DamParse } from './dam.ts';
 export { MAX_FEE_PER_BYTE, MAX_FEE_SAT, verifyTx } from './verdict.ts';
 export type { AssetRecipient, PrevOut, Problem, Recipient, Verdict, VerifyOptions } from './verdict.ts';
 export { inspectRaw, MAX_RAW_INPUTS, sendInspected, signInspected } from './raw.ts';
+export {
+  broadcastSweepStep,
+  buildSweepStep,
+  checkSweepIntent,
+  issuanceFlags,
+  loadSweepState,
+  planSweep,
+  sameStep,
+  signSweepStep,
+  SWEEP_FLAGS,
+  SWEEP_XMP_FEE,
+  txConfirmations,
+} from './sweep.ts';
+export type { BuiltStep, OwnedAsset, SweepContext, SweepPlan, SweepState, SweepStep } from './sweep.ts';
 export type { Inspected } from './raw.ts';

@@ -183,3 +183,10 @@ test('getBalances: 300 件を 50 件ずつ（`all` を渡せば残高は取り�
   await cb.getAssetInfos(names, undefined, (d, t) => seen.push([d, t]));
   assert.deepEqual(seen, [[0, 3], [1, 3], [2, 3], [3, 3]]);
 });
+
+test('monaBalanceSat: 承認済みの MONA の残高（satoshi）', async () => {
+  const cb = new Counterblock('http://x', server(results));
+  assert.equal(await cb.monaBalanceSat(ADDR), 98568725);
+  const coin = new Counterblock('http://x', server({ get_chain_address_info: [{ addr: ADDR, info: { balance: 1.5 } }] }));
+  assert.equal(await coin.monaBalanceSat(ADDR), 150_000_000);
+});
