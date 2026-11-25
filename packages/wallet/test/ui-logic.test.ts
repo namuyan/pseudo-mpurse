@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sweepFeeEstimateSat, ASSET_SELECT_MAX, assetLabel, searchAssets, assetList, assetNote, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, parseSeedQr, parseWifQr, wordCandidates, wordMatches, amountText, escapeInvisible, historyTime, parsePayment, trimAmount } from '../src/ui-logic.ts';
+import { sweepFeeEstimateSat, ASSET_SELECT_MAX, assetLabel, searchAssets, assetList, assetNote, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, parseSeedQr, parseWifQr, wordCandidates, wordMatches, amountText, escapeInvisible, historyTime, parsePayment, paymentAsset, trimAmount } from '../src/ui-logic.ts';
 
 test('控えの確認の位置: 重ならず昇順。乱数に依らず条件を満たす', () => {
   for (let i = 0; i < 200; i++) {
@@ -164,6 +164,27 @@ test('送金先の QR: アドレスだけ・BIP21。amount は任意で、不正
   assert.equal(parsePayment(TEST, 'mainnet'), null);
   assert.equal(parsePayment('', 'mainnet'), null);
   assert.equal(parsePayment('monacoin:', 'mainnet'), null);
+});
+
+test('請求書の QR: asset= を読む（MONA・名前付き・数値・サブアセット）。形が不正なら全体を拒否', () => {
+  assert.deepEqual(parsePayment(`monacoin:${MAIN}?amount=1.5&asset=PARENT.child`, 'mainnet'), { address: MAIN, amount: '1.5', asset: 'PARENT.child' });
+  assert.deepEqual(parsePayment(`monacoin:${MAIN}?asset=XMP`, 'mainnet'), { address: MAIN, asset: 'XMP' });
+  assert.deepEqual(parsePayment(`monacoin:${MAIN}?asset=A95428956661682177&amount=3`, 'mainnet'), { address: MAIN, amount: '3', asset: 'A95428956661682177' });
+  assert.deepEqual(parsePayment(`monacoin:${MAIN}?asset=mona&amount=0.5`, 'mainnet'), { address: MAIN, amount: '0.5', asset: 'MONA' });
+  assert.deepEqual(parsePayment(`monacoin:${MAIN}?asset=PARENT.a%40b`, 'mainnet'), { address: MAIN, asset: 'PARENT.a@b' });
+  for (const a of ['parent', 'ABC', 'AB.', 'PARENT..x', 'PARENT.x.', 'A12', '', 'PARENT.a b']) assert.equal(parsePayment(`monacoin:${MAIN}?amount=1&asset=${encodeURIComponent(a)}`, 'mainnet'), null, a);
+});
+
+test('請求書のアセット: MONA、持っているアセット（長い名前でも）、持っていなければ null', () => {
+  const assets = [
+    { asset: 'XMP', quantity: '1', divisible: true },
+    { asset: 'A95428956661682177', longname: 'PARENT.child', quantity: '1', divisible: true },
+  ] as unknown as Parameters<typeof paymentAsset>[1];
+  assert.equal(paymentAsset('MONA', assets), 'MONA');
+  assert.equal(paymentAsset('XMP', assets), 'XMP');
+  assert.equal(paymentAsset('PARENT.child', assets), 'A95428956661682177');
+  assert.equal(paymentAsset('A95428956661682177', assets), 'A95428956661682177');
+  assert.equal(paymentAsset('OTHER', assets), null);
 });
 
 test('履歴の表示: 数量の末尾の 0 を落とす。未承認の時刻は空', () => {

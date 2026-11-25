@@ -18,6 +18,31 @@ test('受け取る: アドレス、導出パス（灰色）、QR コード、コ
   await expect(page.getByRole('button', { name: 'クリップボードにコピーする' })).toBeVisible();
 });
 
+test('受け取る: 請求書（既定は閉じてアドレスだけ）。アセット・数量の QR、不正な入力、1 件の保存と復元', async ({ browser }) => {
+  const { page } = await newContext(browser, 'app');
+  const address = await createWallet(page);
+  await page.getByRole('button', { name: '受け取る' }).click();
+  await expect(page.getByText('アセット（空欄は Mona）')).toHaveCount(0);
+  await page.getByText('請求書にする').click();
+  await page.locator('main input.mono').nth(0).fill('nname');
+  await expect(page.getByText('アセット名の形が正しくありません')).toBeVisible();
+  await expect(page.getByRole('button', { name: '請求書の QR を作る' })).toBeDisabled();
+  await page.locator('main input.mono').nth(0).fill('NNAME.SPACE');
+  await page.locator('main input.mono').nth(1).fill('1.5');
+  await page.getByRole('button', { name: '請求書の QR を作る' }).click();
+  await expect(page.getByText(`monacoin:${address}?amount=1.5&asset=NNAME.SPACE`)).toBeVisible();
+  await expect(page.getByRole('img', { name: '請求書の QR コード' }).or(page.locator('svg.qr'))).toBeVisible();
+  // 開き直すと空。「以前の請求書を復元する」で同じ QR
+  await page.reload();
+  await page.locator('input[type=password]').fill(PASSWORD);
+  await page.locator('#unlock-btn').click();
+  await page.getByText('請求書にする').click();
+  await expect(page.locator('main input.mono').nth(0)).toHaveValue('');
+  await page.getByRole('button', { name: '以前の請求書を復元する' }).click();
+  await expect(page.getByText(`monacoin:${address}?amount=1.5&asset=NNAME.SPACE`)).toBeVisible();
+  await expect(page.locator('main input.mono').nth(0)).toHaveValue('NNAME.SPACE');
+});
+
 test('履歴: 送金・受取・MP の送金（複数）。相手のアドレス、数量、時刻、未承認', async ({ browser }) => {
   const { page } = await newContext(browser, 'app', {
     history: (me) => ({

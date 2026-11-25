@@ -7,12 +7,13 @@ import type { AccountInfo } from '../../accounts.ts';
 import { describeError, type ErrorText } from '../../errors.ts';
 import type { MessageKey } from '../../i18n.ts';
 import { HistoryStore } from '../../history-store.ts';
+import { invoiceProblem, InvoiceStore, invoiceUri, normalizeInvoice, type Invoice } from '../../invoice.ts';
 import { explorerUrl, txLinks } from '../../routes.ts';
 import { localKeyValue } from '../../settings.ts';
 import { toDataUrl } from '../../thumbnail-shrink.ts';
 import type { CardAsset } from '../../thumbnails.ts';
 import {
-  amountText, ASSET_SEARCH_MIN, ASSET_SELECT_MAX, assetLabel, assetList, assetNote, searchAssets, DEFAULT_FEE_RATE, escapeInvisible, monaToSat, parsePayment, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
+  amountText, ASSET_SEARCH_MIN, ASSET_SELECT_MAX, assetLabel, assetList, assetNote, searchAssets, DEFAULT_FEE_RATE, escapeInvisible, monaToSat, parsePayment, paymentAsset, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
   API_OFFLINE_AFTER_MS,
 } from '../../ui-logic.ts';
 import { counterblockLimiter } from '../../limiters.ts';
@@ -255,16 +256,54 @@ export function Home() {
   );
 }
 
+const invoiceStore = new InvoiceStore(localKeyValue());
+
+/**
+ * 受け取り。既定はアドレスだけの QR。「請求書」を開いてアセット・数量を指定すると、
+ * `monacoin:<アドレス>?amount=…&asset=…` の QR にする（`invoice.ts`）。作った請求書は 1 件だけ保存し、復元できる。
+ */
 export function Receive() {
-  const { t, selected, go } = useApp();
+  const { t, selected, network, go } = useApp();
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState<Invoice>({ asset: '', amount: '' });
+  const [made, setMade] = useState<Invoice | null>(null);
+  const [saved, setSaved] = useState(() => invoiceStore.load(network));
   if (!selected) return null;
+  const problem = invoiceProblem(form);
+  const edit = (k: keyof Invoice, v: string) => {
+    setForm({ ...form, [k]: v });
+    setMade(null); // 変えたら作り直すまでアドレスだけの QR
+  };
+  const make = (inv: Invoice) => {
+    const n = normalizeInvoice(inv);
+    invoiceStore.save(network, n);
+    setSaved(n);
+    setForm(n);
+    setMade(n);
+  };
+  const text = open && made ? invoiceUri(selected.address, made) : selected.address;
   return (
     <Screen title={t('receive.title')} back={() => go('home')}>
       <p class="muted">{selected.name}</p>
       <p><Addr address={selected.address} /></p>
       <p class="muted mono">{selected.path !== null ? `${t('receive.path')}: ${selected.path}` : t('receive.noPath')}</p>
-      <QrCode text={selected.address} label={t('receive.qrLabel')} />
-      <CopyButton text={selected.address} />
+      <label class="check"><input type="checkbox" checked={open} onChange={(e) => setOpen(e.currentTarget.checked)} /> {t('receive.invoice')}</label>
+      {open && (
+        <div class="card">
+          <Field label={t('receive.invoiceAsset')}>
+            <input class="mono" autocomplete="off" spellcheck={false} placeholder="MONA" value={form.asset} onInput={(e) => edit('asset', e.currentTarget.value)} />
+          </Field>
+          <Field label={t('receive.invoiceAmount')}>
+            <input class="mono" inputMode="decimal" value={form.amount} onInput={(e) => edit('amount', e.currentTarget.value)} />
+          </Field>
+          {problem && <p class="warn" role="alert">{t(problem === 'asset' ? 'receive.invoiceBadAsset' : 'receive.invoiceBadAmount')}</p>}
+          <button disabled={problem !== null} onClick={() => make(form)}>{t('receive.invoiceMake')}</button>
+          {saved && <button class="secondary" onClick={() => make(saved)}>{t('receive.invoiceRestore')}</button>}
+        </div>
+      )}
+      <QrCode text={text} label={t(text === selected.address ? 'receive.qrLabel' : 'receive.invoiceQrLabel')} />
+      {text !== selected.address && <p class="mono muted">{text}</p>}
+      <CopyButton text={text} />
     </Screen>
   );
 }
@@ -322,6 +361,7 @@ export function Send(props: { request?: SendRequest } = {}) {
   const [locked, setLocked] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState(false);
+  const [scanAsset, setScanAsset] = useState<string | null>(null); // 請求書のアセットを持っていない
   const [kind, setKind] = useState<'mona' | 'asset'>(preset && preset.asset !== '' && preset.asset !== 'MONA' ? 'asset' : 'mona');
   const [formError, setFormError] = useState<MessageKey | null>(null);
   const [query, setQuery] = useState(''); // アセットが多いときの検索の入力
@@ -406,7 +446,7 @@ export function Send(props: { request?: SendRequest } = {}) {
 
   // 宛先を QR で読み取る。アドレス欄が短くならないよう、送信量（アセット送信はアセット）の欄の横に置く。サイトが宛先を指定したときは出さない。
   const scanButton = lockTo ? null : (
-    <button class="secondary icon-button" type="button" aria-label={t('qr.scan')} title={t('qr.scan')} onClick={() => { setScanError(false); setScanning(true); }}>
+    <button class="secondary icon-button" type="button" aria-label={t('qr.scan')} title={t('qr.scan')} onClick={() => { setScanError(false); setScanAsset(null); setScanning(true); }}>
       <QrCodeIcon />
     </button>
   );
@@ -420,9 +460,22 @@ export function Send(props: { request?: SendRequest } = {}) {
             setScanning(false);
             const payment = parsePayment(text, network);
             if (payment === null) return setScanError(true);
-            // 数量（BIP21 の amount）は MONA の数量なので、MONA 送金だけに使う。サイトが数量を指定しているときは変えない
-            setForm({ ...form, to: payment.address, ...(kind === 'mona' && !lockAmount && payment.amount !== undefined ? { amount: payment.amount } : {}) });
             setFee(null);
+            const amount = !lockAmount && payment.amount !== undefined ? { amount: payment.amount } : {};
+            if (payment.asset === undefined) {
+              // 数量（BIP21 の amount）は MONA の数量なので、MONA 送金だけに使う。サイトが数量を指定しているときは変えない
+              return setForm({ ...form, to: payment.address, ...(kind === 'mona' ? amount : {}) });
+            }
+            // 請求書（asset=）: 送金の種類とアセットを合わせる。サイトがアセットを指定しているときは、同じアセットのときだけ数量を使う
+            const target = paymentAsset(payment.asset, assets);
+            if (target === null) {
+              setScanAsset(payment.asset);
+              return setForm({ ...form, to: payment.address });
+            }
+            if (lockAsset) return setForm({ ...form, to: payment.address, ...(target === asset ? amount : {}) });
+            setKind(target === 'MONA' ? 'mona' : 'asset');
+            if (target !== 'MONA' && searchMode) setQuery(assetLabel(target, assets.find((a) => a.asset === target)?.longname));
+            setForm({ ...form, to: payment.address, asset: target, amount: '', memoType: 'no', memoValue: '', ...amount });
           }}
         />
       )}
@@ -437,6 +490,7 @@ export function Send(props: { request?: SendRequest } = {}) {
       <Field label={t('send.destination')}>
         <input class="mono" autocomplete="off" spellcheck={false} readOnly={lockTo} value={form.to} onInput={(e) => set('to', e.currentTarget.value)} />
         {scanError && <p class="warn" role="alert">{t('qr.invalid')}</p>}
+        {scanAsset !== null && <p class="warn" role="alert">{t('qr.assetMissing', { asset: scanAsset })}</p>}
       </Field>
       {kind === 'asset' && (
         <Field label={t('send.asset')}>
