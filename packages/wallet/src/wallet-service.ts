@@ -25,6 +25,16 @@ import {
   inspectRaw,
   sendInspected,
   signInspected,
+  broadcastSweepStep,
+  buildSweepStep,
+  loadSweepState,
+  planSweep,
+  signSweepStep,
+  blockHeight,
+  txConfirmations,
+  type SweepContext,
+  type SweepPlan,
+  type SweepState,
   BIP39_WORDLISTS,
   defaultBip39Path,
   ELECTRUM1_PATH,
@@ -46,6 +56,7 @@ import {
   newHdVault,
   removeAccount,
   renameAccount,
+  reseedVault,
   seedSpecOf,
   transferAccounts,
   vaultFromBundle,
@@ -53,6 +64,7 @@ import {
   type AccountInfo,
 } from './accounts.ts';
 import { assertAllowed, type GateState } from './gate.ts';
+import { SWEEP_MIN_MONA_SAT, type SweepDeps, type SweepJob } from './sweep-job.ts';
 import type { BundleInput } from './transfer-session.ts';
 import type { UnlockSession } from './unlock.ts';
 import { parseVaultFile, serializeVaultFile, type VaultStore } from './vault-store.ts';
@@ -349,6 +361,56 @@ export class WalletService {
     const options = this.verifyOptions(address);
     const inspected = await inspectRaw(this.deps.cb, txHex, options);
     return this.deps.session.withKey(address, (key) => sendInspected(this.deps.cb, inspected, key, options));
+  }
+
+  // ---- 引っ越し（13 章。アプリだけ）
+
+  /**
+   * 新しいシードへの引っ越しのために、Vault を作り替える（13 章 5）。新しいシード + 旧のアカウントの WIF。パスワードは同じ。
+   * `pairs` は旧の導出アカウント → 同じ番号の新しいアカウント。
+   */
+  async reseed(password: string, spec: SeedSpec, suffix: string): Promise<{ accounts: readonly AccountInfo[]; pairs: { from: string; to: string }[] }> {
+    assertAllowed('generate-seed', this.deps.gate());
+    const record = await this.deps.store.load();
+    if (record === null) return fail('no vault');
+    const old = await decryptVault(record, password, this.deps.network);
+    const { plain, pairs } = reseedVault(old, spec, generateVaultId(), this.deps.network, suffix);
+    return { accounts: await this.save(plain, password, record.kdf.iterations), pairs };
+  }
+
+  /** 引っ越しの計画（チェーンの状態から）。鍵は使わない。 */
+  async sweepPlan(source: string): Promise<{ state: SweepState; plan: SweepPlan }> {
+    assertAllowed('sweep', this.deps.gate());
+    const state = await loadSweepState(this.deps.cb, source);
+    return { state, plan: planSweep(state, SWEEP_MIN_MONA_SAT) };
+  }
+
+  /** パスワードを確かめる（引っ越しの開始。Vault を復号できるか）。 */
+  async checkPassword(password: string): Promise<void> {
+    await this.open(password);
+  }
+
+  /** 引っ越しの 1 回分の処理に渡す依存（`advance`）。署名は解錠中の鍵で行う（ロック中は例外）。 */
+  sweepDeps(job: SweepJob, save: (job: SweepJob) => void, now: () => number = Date.now): SweepDeps {
+    assertAllowed('sweep', this.deps.gate());
+    const { cb, network } = this.deps;
+    const ctx: SweepContext = { network, source: job.source, destination: job.destination, feeRate: job.feeRate };
+    return {
+      height: () => blockHeight(cb),
+      confirmations: (txid) => txConfirmations(cb, txid),
+      rebroadcast: async (hex) => {
+        await cb.sendTx(hex);
+      },
+      plan: async () => {
+        const state = await loadSweepState(cb, job.source);
+        return { plan: planSweep(state, SWEEP_MIN_MONA_SAT), monaSat: state.monaSat };
+      },
+      build: (step, monaSat) => buildSweepStep(cb, step, ctx, monaSat),
+      sign: (built) => this.deps.session.withKey(job.source, (key) => signSweepStep(built, key, ctx)),
+      broadcast: (signed) => broadcastSweepStep(cb, signed),
+      save,
+      now,
+    };
   }
 
   private verifyOptions(address: string): { network: NetworkName; selfHash: Uint8Array } {

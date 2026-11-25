@@ -23,11 +23,12 @@ export type Route =
   | 'export'
   | 'transfer'
   | 'settings'
+  | 'sweep' // 引っ越し（13 章。アプリだけ）
   | 'info';
 
 export const ROUTES: readonly Route[] = [
   'connect', 'request', 'wait', 'install', 'terms', 'gate', 'create', 'restore', 'unlock', 'home',
-  'send', 'receive', 'history', 'sign', 'accounts', 'export', 'transfer', 'settings', 'info',
+  'send', 'receive', 'history', 'sign', 'accounts', 'export', 'transfer', 'settings', 'sweep', 'info',
 ];
 
 /** `#/send` → `send`。知らない値は null。 */
@@ -45,6 +46,7 @@ const ROUTE_ACTION: Partial<Record<Route, Action>> = {
   export: 'show-seed',
   send: 'spend',
   sign: 'spend',
+  sweep: 'sweep',
 };
 
 export type VaultState = 'none' | 'locked' | 'unlocked';
@@ -115,7 +117,7 @@ export function resolveRoute(wanted: Route | null, b: Boot): Route {
 }
 
 /** 要求処理中（ポップアップ）に、遷移させない画面（08 章 1「要求処理中の画面ルール」）。 */
-export const BLOCKED_DURING_REQUEST: readonly Route[] = ['export', 'transfer', 'create', 'restore'];
+export const BLOCKED_DURING_REQUEST: readonly Route[] = ['export', 'transfer', 'create', 'restore', 'sweep'];
 
 /** 外へ出てよいリンクの許可リスト（08 章 2.1）。エクスプローラーの URL は、検証済みの txid・アドレスから作る。 */
 export const EXTERNAL_LINKS = {

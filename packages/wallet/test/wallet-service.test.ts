@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { address, deriveAccountKey, parseTx, txid, verifyMessage, hash160, publicKey, p2pkhScript, serializeTxHex, type SeedSpec } from '@pseudo-mpurse/core';
+import { address, deriveAccountKey, wif, parseTx, txid, verifyMessage, hash160, publicKey, p2pkhScript, serializeTxHex, type SeedSpec } from '@pseudo-mpurse/core';
 import { vectors } from '../../core/test/_vectors.ts';
 import { AppTransfer, BrowserTransfer } from '../src/transfer-session.ts';
 import { MemoryVaultStore } from '../src/vault-store.ts';
@@ -278,4 +278,28 @@ test('もう一方のネットワークから導出: 導出パスを変えてい
   await assert.rejects(t3.service.deriveFromOtherNetwork(PASSWORD), /no seed/);
   const t4 = setup({ gate: BROWSER, network: 'testnet', other: { network: 'mainnet', store: e.store } });
   await assert.rejects(t4.service.deriveFromOtherNetwork(PASSWORD), /gate: generate-seed/);
+});
+
+test('reseed: 新しいシード + 旧のアカウントの WIF。名前を引き継ぎ、旧の導出アカウントに印を付ける。組は同じ番号。ブラウザでは不可', async () => {
+  const { service } = setup();
+  const before = await service.createVault(spec, PASSWORD);
+  await service.addAccount(PASSWORD, 'Second');
+  const wifKey = address(deriveAccountKey(spec, 9), 'mainnet');
+  const imported = await service.importWif(PASSWORD, wif(deriveAccountKey(spec, 9), 'mainnet'), 'Imp');
+  assert.equal(imported.length, 3);
+  const fresh = service.generateSeed({ seedVersion: 'Bip39' });
+  const r = await service.reseed(PASSWORD, fresh, '（旧）');
+  const names = r.accounts.map((a) => [a.name, a.derived]);
+  assert.deepEqual(names, [[before[0]!.name, true], ['Second', true], [`${before[0]!.name}（旧）`, false], ['Second（旧）', false], ['Imp', false]]);
+  assert.equal(r.accounts[2]!.address, before[0]!.address);
+  assert.equal(r.accounts[4]!.address, wifKey);
+  assert.deepEqual(r.pairs, [
+    { from: before[0]!.address, to: r.accounts[0]!.address },
+    { from: imported[1]!.address, to: r.accounts[1]!.address },
+  ]);
+  assert.notEqual(r.accounts[0]!.address, before[0]!.address);
+  assert.deepEqual((await service.revealSeed(PASSWORD)).mnemonic, fresh.mnemonic);
+  const b = setup({ gate: BROWSER });
+  await assert.rejects(b.service.reseed(PASSWORD, fresh, 'x'), /gate: generate-seed/);
+  await assert.rejects(b.service.sweepPlan(before[0]!.address), /gate: sweep/);
 });

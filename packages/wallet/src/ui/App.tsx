@@ -1,4 +1,5 @@
 // 画面の入口: サービスの組み立て、Vault の状態、hash ルーター、ロックの監視、共通のバー・ナビゲーション。
+import { Sweep } from './screens/sweep.tsx';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { Counterblock, rateLimited } from '@pseudo-mpurse/core';
 import { ApprovedOrigins } from '../approved-origins.ts';
@@ -222,6 +223,7 @@ function renderRoute(route: Route) {
     case 'export': return <Export />;
     case 'transfer': return <Transfer />;
     case 'settings': return <SettingsScreen />;
+    case 'sweep': return <Sweep />;
     case 'info': return <Info />;
   }
 }

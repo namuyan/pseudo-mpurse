@@ -2,6 +2,7 @@
 
 import { checkPassword, decodeAddress, monacardName, SATOSHI, toBigInt, toDecimal, type NetworkName, type PasswordProblem } from '@pseudo-mpurse/core';
 import type { MessageKey } from './i18n.ts';
+import { isAssetName } from './invoice.ts';
 
 // ---- シードフレーズの控えの確認（08 章 1「バックアップ確認」）
 
@@ -265,8 +266,10 @@ export function escapeInvisible(text: string): string {
 
 export interface Payment {
   readonly address: string;
-  /** MONA の数量（表示単位）。無い・不正なときは省く。 */
+  /** 数量（表示単位。`asset` があればその数量、無ければ MONA）。無い・不正なときは省く。 */
   readonly amount?: string;
+  /** 請求書のアセット（`asset=`。`MONA` は Mona）。無いときは省く。 */
+  readonly asset?: string;
 }
 
 const AMOUNT = /^(?:\d+(?:\.\d{1,8})?|\.\d{1,8})$/u;
@@ -276,6 +279,7 @@ const AMOUNT = /^(?:\d+(?:\.\d{1,8})?|\.\d{1,8})$/u;
  * 受け付ける形: `M…`（アドレスだけ）と、BIP21 の `monacoin:<アドレス>?amount=<MONA>`（`amount` などの属性は任意。大文字小文字は区別しない）。
  * アドレスは選択中のネットワークのものだけ。`req-` で始まる属性は、知らないので拒否する（BIP21）。
  * `amount` が不正なら、アドレスだけを使う（利用者は送信の前に確認する）。
+ * 請求書（`invoice.ts`）の `asset=<アセット>` も読む。アセット名の形が不正なら、数量の単位を取り違えないよう全体を拒否する（null）。
  */
 export function parsePayment(text: string, network: NetworkName): Payment | null {
   const t = text.trim();
@@ -287,9 +291,22 @@ export function parsePayment(text: string, network: NetworkName): Payment | null
   if (!m || m[2] === undefined) return { address };
   const params = new URLSearchParams(m[2]);
   for (const key of params.keys()) if (key.toLowerCase().startsWith('req-')) return null;
+  const rawAsset = params.get('asset');
+  let asset: string | undefined;
+  if (rawAsset !== null) {
+    if (rawAsset.toUpperCase() === 'MONA') asset = 'MONA';
+    else if (isAssetName(rawAsset)) asset = rawAsset;
+    else return null;
+  }
   const amount = params.get('amount');
   const d = amount !== null && AMOUNT.test(amount) ? toDecimal(amount) : null;
-  return d !== null && d.n > 0n ? { address, amount: amount! } : { address };
+  return { address, ...(d !== null && d.n > 0n ? { amount: amount! } : {}), ...(asset !== undefined ? { asset } : {}) };
+}
+
+/** 請求書のアセット（`Payment.asset`）を、送金に使うアセット名にする（`MONA`、または持っているアセットの名前。サブアセットは長い名前でも探す）。持っていなければ null。 */
+export function paymentAsset(asset: string, assets: readonly AssetBalance[]): string | null {
+  if (asset === 'MONA') return 'MONA';
+  return assets.find((a) => a.asset === asset || a.longname === asset)?.asset ?? null;
 }
 
 // ---- 履歴の表示
@@ -314,3 +331,14 @@ export function trimAmount(amount: string): string {
 
 /** 残高の読み込みがこの時間（ミリ秒）たっても終わらなければ、Counterblock の API がオフラインと見なして設定画面で知らせる（1〜3 分の中間）。 */
 export const API_OFFLINE_AFTER_MS = 120_000;
+
+/**
+ * 引っ越しの手数料の目安（satoshi。多めに見積もる）: MP の取引ごとに 600 バイト分 + データの出力 2,000 sat、
+ * 発行権の移転ごとに移転先への出力 5,430 sat、MONA の全額の送金に 400 バイト分。
+ */
+export function sweepFeeEstimateSat(steps: readonly { readonly kind: string }[], feeRate: number): number {
+  const mp = steps.filter((s) => s.kind !== 'mona').length;
+  const transfers = steps.filter((s) => s.kind === 'transfer').length;
+  const mona = steps.some((s) => s.kind === 'mona') ? 1 : 0;
+  return Math.ceil(mp * (feeRate * 600 + 2000) + transfers * 5430 + mona * feeRate * 400);
+}

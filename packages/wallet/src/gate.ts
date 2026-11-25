@@ -23,6 +23,8 @@ export type Action =
   | 'import-transfer'
   /** アカウントの削除。どちらの文脈でも可（要求処理中は不可）。 */
   | 'delete-account'
+  /** 引っ越し（sweep。13 章）。アプリだけ（要求処理中は不可）。 */
+  | 'sweep'
   /** 残高・送金・署名・サイトからの要求への応答。どちらの文脈でも可。 */
   | 'spend';
 
@@ -53,6 +55,7 @@ const RULES: Record<Action, Rule> = {
   restore: { app: true, browser: true, duringRequest: false },
   'import-transfer': { app: true, browser: true, duringRequest: false },
   'delete-account': { app: true, browser: true, duringRequest: false },
+  sweep: { app: true, browser: false, duringRequest: false },
   spend: { app: true, browser: true, duringRequest: true },
 };
 

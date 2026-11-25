@@ -15,6 +15,9 @@ test('生成・シード表示・WIF 表示・書き出し・バンドル作成�
 
 test('復元・取り込み・削除・送金や署名は、どちらの文脈でも可', () => {
   const both: Action[] = ['restore', 'import-transfer', 'delete-account', 'spend'];
+  assert.equal(isAllowed('sweep', { context: 'app', request: false }), true);
+  assert.equal(isAllowed('sweep', { context: 'browser', request: false }), false);
+  assert.equal(isAllowed('sweep', { context: 'app', request: true }), false);
   for (const action of both) {
     assert.equal(isAllowed(action, APP), true, `${action} in app`);
     assert.equal(isAllowed(action, BROWSER), true, `${action} in browser`);
