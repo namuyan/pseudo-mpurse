@@ -314,3 +314,14 @@ export function trimAmount(amount: string): string {
 
 /** 残高の読み込みがこの時間（ミリ秒）たっても終わらなければ、Counterblock の API がオフラインと見なして設定画面で知らせる（1〜3 分の中間）。 */
 export const API_OFFLINE_AFTER_MS = 120_000;
+
+/**
+ * 引っ越しの手数料の目安（satoshi。多めに見積もる）: MP の取引ごとに 600 バイト分 + データの出力 2,000 sat、
+ * 発行権の移転ごとに移転先への出力 5,430 sat、MONA の全額の送金に 400 バイト分。
+ */
+export function sweepFeeEstimateSat(steps: readonly { readonly kind: string }[], feeRate: number): number {
+  const mp = steps.filter((s) => s.kind !== 'mona').length;
+  const transfers = steps.filter((s) => s.kind === 'transfer').length;
+  const mona = steps.some((s) => s.kind === 'mona') ? 1 : 0;
+  return Math.ceil(mp * (feeRate * 600 + 2000) + transfers * 5430 + mona * feeRate * 400);
+}

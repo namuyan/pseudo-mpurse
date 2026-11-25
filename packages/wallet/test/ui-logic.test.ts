@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ASSET_SELECT_MAX, assetLabel, searchAssets, assetList, assetNote, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, parseSeedQr, parseWifQr, wordCandidates, wordMatches, amountText, escapeInvisible, historyTime, parsePayment, trimAmount } from '../src/ui-logic.ts';
+import { sweepFeeEstimateSat, ASSET_SELECT_MAX, assetLabel, searchAssets, assetList, assetNote, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, parseSeedQr, parseWifQr, wordCandidates, wordMatches, amountText, escapeInvisible, historyTime, parsePayment, trimAmount } from '../src/ui-logic.ts';
 
 test('控えの確認の位置: 重ならず昇順。乱数に依らず条件を満たす', () => {
   for (let i = 0; i < 200; i++) {
@@ -241,4 +241,10 @@ test('searchAssets: 2 文字未満は空。先頭一致ではなく、途中で�
   assert.deepEqual(names('A123'), ['A12345678901234567']); // アセット名（ID）でも探せる
   assert.deepEqual(names('zz'), []);
   assert.equal(ASSET_SELECT_MAX, 50);
+});
+
+test('sweepFeeEstimateSat: MP の取引・発行権の移転・MONA の送金の目安', () => {
+  assert.equal(sweepFeeEstimateSat([], 101), 0);
+  assert.equal(sweepFeeEstimateSat([{ kind: 'mona' }], 100), 40_000);
+  assert.equal(sweepFeeEstimateSat([{ kind: 'mp-sweep' }, { kind: 'transfer' }, { kind: 'mona' }], 100), 2 * 62_000 + 5430 + 40_000);
 });

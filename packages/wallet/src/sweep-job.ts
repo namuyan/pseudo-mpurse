@@ -97,6 +97,19 @@ export class SweepJobStore {
   clear(network: NetworkName): void {
     this.kv.remove(this.key(network));
   }
+  /** 新しいシードへの引っ越しの組（旧 → 新。公開のアドレスだけ）。 */
+  loadPairs(network: NetworkName): { from: string; to: string }[] {
+    try {
+      const v: unknown = JSON.parse(this.kv.get(`pseudo-mpurse/sweep-pairs-${network}`) ?? '[]');
+      return Array.isArray(v) ? v.filter((p): p is { from: string; to: string } => isObject(p) && typeof p['from'] === 'string' && typeof p['to'] === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+  savePairs(network: NetworkName, pairs: readonly { from: string; to: string }[]): void {
+    if (pairs.length === 0) this.kv.remove(`pseudo-mpurse/sweep-pairs-${network}`);
+    else this.kv.set(`pseudo-mpurse/sweep-pairs-${network}`, JSON.stringify(pairs));
+  }
 }
 
 // ---- 1 回分の処理

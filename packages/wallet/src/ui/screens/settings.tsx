@@ -191,6 +191,7 @@ export function Settings() {
       {gate.context === 'app' && !gate.request && <ThumbnailSettings />}
       {gate.context === 'app' && !gate.request && <button class="secondary" onClick={() => go('export')}>{t('export.title')}</button>}
       <button class="secondary" onClick={() => go('accounts')}>{t('accounts.title')}</button>
+      {gate.context === 'app' && !gate.request && <button class="secondary" onClick={() => go('sweep')}>{t('sweep.title')}</button>}
       <button class="secondary" onClick={() => go('info')}>{t('info.title')}</button>
       {!gate.request && (
         <>

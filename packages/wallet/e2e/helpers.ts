@@ -115,6 +115,8 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
           result = opts.history(historyAddress).search ?? [];
         } else if (body.params.method === 'get_mempool' && opts.history) {
           result = (opts.history(historyAddress).mempool ?? []).map((tx_hash) => ({ tx_hash }));
+        } else if (['get_balances', 'get_issuances', 'get_orders', 'get_dispensers', 'get_asset_info'].includes(body.params.method)) {
+          result = []; // 引っ越しの計画: アセット・発行権なし
         } else if (body.params.method === 'create_send') {
           const p = body.params.params as { source: string; destination: string; quantity: number };
           const src = decodeAddress(p.source)!;
@@ -132,6 +134,9 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
             }),
           };
         }
+        break;
+      case 'get_chain_txns_status':
+        result = []; // 見つからない（承認待ちのまま）
         break;
       case 'broadcast_tx':
         opts.broadcast?.push(body.params.signed_tx_hex);

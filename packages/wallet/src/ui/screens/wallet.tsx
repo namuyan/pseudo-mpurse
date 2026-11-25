@@ -1,4 +1,5 @@
 // ホーム・受け取り・送金・メッセージ署名の画面。残高は API から取得するので、どちらの文脈でも見られる。
+import { hasSweepJob } from './sweep.tsx';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { monacardCid, type RawBalance } from '@pseudo-mpurse/core';
 import type { SendAssetParams } from '@pseudo-mpurse/protocol';
@@ -194,7 +195,7 @@ function useThumbnails(cards: readonly CardAsset[] | undefined): ReadonlyMap<str
 }
 
 export function Home() {
-  const { t, selected, accounts, select, go, explorer, gate } = useApp();
+  const { t, selected, accounts, select, go, explorer, gate, network } = useApp();
   const { data, error, loading, progress, reload, more } = useBalances(selected?.address);
   const thumbUrls = useThumbnails(data?.cards);
   if (!selected) return null;
@@ -204,6 +205,9 @@ export function Home() {
     <Screen title={t('nav.balance')}>
       {!data && !error && <Spinner progress={progress ?? { label: 'progress.balances', done: 0, total: 0 }} />}
       {gate.context === 'browser' && <p class="notice">{t('storage.browserNotice')}</p>}
+      {gate.context === 'app' && hasSweepJob(network) && (
+        <p class="notice">{t('sweep.homeNotice')} <button class="secondary" onClick={() => go('sweep')}>{t('sweep.open')}</button></p>
+      )}
       <PersistLine />
       {accounts.length > 1 && (
         <select value={selected.address} onChange={(e) => select(e.currentTarget.value)}>
