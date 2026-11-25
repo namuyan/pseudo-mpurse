@@ -14,8 +14,12 @@ function fakeDeps(steps: SweepStep[]) {
   let n = 0;
   const confirmations = new Map<string, number | null>();
   const saved: SweepJob[] = [];
-  const state = { steps, broadcastError: null as Error | null };
+  const state = { steps, broadcastError: null as Error | null, height: null as number | null | 'error' };
   const deps: SweepDeps = {
+    async height() {
+      if (state.height === 'error') throw new Error('down');
+      return state.height;
+    },
     async confirmations(txid) {
       log.push(`status ${txid.slice(-2)}`);
       return confirmations.has(txid) ? confirmations.get(txid)! : null;
@@ -138,4 +142,32 @@ test('SweepJobStore: 往復。壊れた値・形の違う値は読まない。�
   assert.equal(store.load('testnet'), null);
   store.clear('mainnet');
   assert.equal(store.load('mainnet'), null);
+});
+
+test('advance: 最初に取れたブロック高を開始時の高さとして保存し、毎回の高さを返す。取れなくても進む', async () => {
+  const f = fakeDeps([send('A')]);
+  f.state.height = 'error';
+  let r = await advance(newJob('src', 'dst', 101, 0), f.deps);
+  assert.equal(r.height, null);
+  assert.equal(r.job.startBlock, null);
+  assert.equal(r.status.kind, 'sent');
+  f.state.height = 100;
+  r = await advance(r.job, f.deps);
+  assert.equal(r.height, 100);
+  assert.equal(r.job.startBlock, 100);
+  assert.equal(f.saved.at(-1)!.startBlock, 100);
+  f.state.height = 103;
+  r = await advance(r.job, f.deps);
+  assert.equal(r.height, 103);
+  assert.equal(r.job.startBlock, 100); // 開始時の高さは変えない
+});
+
+test('SweepJobStore: startBlock の無い（前の版の）保存は null として読む', () => {
+  const kv = new MemoryKeyValue();
+  const store = new SweepJobStore(kv);
+  const { startBlock: _, ...old } = { ...newJob('src', 'dst', 101, 5), startBlock: 1 };
+  kv.set('pseudo-mpurse/sweep-mainnet', JSON.stringify(old));
+  assert.equal(store.load('mainnet')!.startBlock, null);
+  store.save('mainnet', { ...newJob('src', 'dst', 101, 5), startBlock: 42 });
+  assert.equal(store.load('mainnet')!.startBlock, 42);
 });

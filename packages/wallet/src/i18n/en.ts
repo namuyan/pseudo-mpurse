@@ -455,6 +455,7 @@ export const en = {
   'sweep.discard': 'Recalculate and continue',
   'sweep.wait': 'Wait longer',
   'sweep.skipSettle': 'Continue without waiting',
+  'sweep.blocks': 'Started at block {{start}}; now at block {{now}} (+{{elapsed}}).',
   'sweep.doneList': 'Confirmed transactions',
   'sweep.finish': 'Close',
   'sweep.cancel': 'Stop moving',

@@ -310,6 +310,16 @@ export async function broadcastSweepStep(cb: Pick<Counterblock, 'sendTx'>, signe
   if (sent.tx_hash !== signed.txid) fail(`txid mismatch (sent ${signed.txid}, server returned ${String(sent.tx_hash)})`);
 }
 
+/** ノードのブロック高（`get_running_info` の `bitcoin_block_count`。無ければ `last_block.block_index`）。取れなければ null。 */
+export async function blockHeight(cb: Pick<Counterblock, 'cp'>): Promise<number | null> {
+  const r: unknown = await cb.cp('get_running_info', {});
+  if (typeof r !== 'object' || r === null) return null;
+  const info = r as Row;
+  if (typeof info['bitcoin_block_count'] === 'number') return info['bitcoin_block_count'];
+  const last = info['last_block'];
+  return typeof last === 'object' && last !== null && typeof (last as Row)['block_index'] === 'number' ? ((last as Row)['block_index'] as number) : null;
+}
+
 /** 取引の承認数（`get_chain_txns_status`）。見つからなければ null（未送信・破棄）。 */
 export async function txConfirmations(cb: Counterblock, txHash: string): Promise<number | null> {
   const result: unknown = await cb.cb('get_chain_txns_status', { txn_hashes: [txHash] });

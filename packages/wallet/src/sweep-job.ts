@@ -31,6 +31,8 @@ export interface SweepJob {
   readonly destination: string;
   readonly feeRate: number;
   readonly startedAt: number;
+  /** 開始時のブロック高（進み具合の表示。最初の処理で記録する。取れなければ null）。 */
+  readonly startBlock: number | null;
   /** 送った（送ろうとした）が、まだ承認されていない取引。 */
   readonly pending: { readonly txid: string; readonly hex: string; readonly step: StepRef; readonly sentAt: number } | null;
   /** 承認されたが、ノードの状態への反映を待っている段階。 */
@@ -39,7 +41,7 @@ export interface SweepJob {
 }
 
 export function newJob(source: string, destination: string, feeRate: number, now: number): SweepJob {
-  return { source, destination, feeRate, startedAt: now, pending: null, settle: null, done: [] };
+  return { source, destination, feeRate, startedAt: now, startBlock: null, pending: null, settle: null, done: [] };
 }
 
 // ---- 保存
@@ -54,6 +56,7 @@ function parseJob(v: unknown): SweepJob | null {
   if (!isObject(v)) return null;
   const { source, destination, feeRate, startedAt, pending, settle, done } = v;
   if (typeof source !== 'string' || typeof destination !== 'string' || typeof feeRate !== 'number' || typeof startedAt !== 'number') return null;
+  const startBlock = typeof v['startBlock'] === 'number' ? v['startBlock'] : null; // 無い（前の版の保存）は null
   let p: SweepJob['pending'] = null;
   if (pending !== null) {
     if (!isObject(pending) || !isTxid(pending['txid']) || typeof pending['hex'] !== 'string' || typeof pending['sentAt'] !== 'number') return null;
@@ -70,7 +73,7 @@ function parseJob(v: unknown): SweepJob | null {
   if (!Array.isArray(done)) return null;
   const d = done.map((e) => (isObject(e) && isTxid(e['txid']) && parseRef(e['step']) ? { txid: e['txid'], step: parseRef(e['step'])! } : null));
   if (d.includes(null)) return null;
-  return { source, destination, feeRate, startedAt, pending: p, settle: s, done: d as SweepJob['done'] };
+  return { source, destination, feeRate, startedAt, startBlock, pending: p, settle: s, done: d as SweepJob['done'] };
 }
 
 /** ネットワークごとに 1 件。壊れた値は読まない（null）。 */
@@ -122,6 +125,8 @@ export type SweepStatus =
   | { readonly kind: 'stuck'; readonly reason: 'missing' | 'not-reflected' | 'broadcast-failed'; readonly detail?: string };
 
 export interface SweepDeps {
+  /** ノードのブロック高（進み具合の表示だけに使う）。取れなければ null。 */
+  height(): Promise<number | null>;
   /** 承認数。見つからなければ null。 */
   confirmations(txid: string): Promise<number | null>;
   /** 保存した取引をもう一度送る（失敗は無視してよい）。 */
@@ -141,7 +146,23 @@ export interface SweepDeps {
  * 送る前に、txid と hex を保存する（送った直後に閉じても、同じ取引を作り直さない）。
  * 計画・作成・署名の失敗は例外（画面が知らせ、しばらくしてやり直す）。
  */
-export async function advance(job: SweepJob, deps: SweepDeps): Promise<{ job: SweepJob; status: SweepStatus }> {
+export async function advance(job: SweepJob, deps: SweepDeps): Promise<{ job: SweepJob; status: SweepStatus; height: number | null }> {
+  let height: number | null = null;
+  try {
+    height = await deps.height();
+  } catch {
+    // 表示だけなので、取れなくても進める
+  }
+  let j = job;
+  if (j.startBlock === null && height !== null) {
+    j = { ...j, startBlock: height };
+    deps.save(j);
+  }
+  const r = await advanceOnce(j, deps);
+  return { ...r, height };
+}
+
+async function advanceOnce(job: SweepJob, deps: SweepDeps): Promise<{ job: SweepJob; status: SweepStatus }> {
   let j = job;
   if (j.pending) {
     const p = j.pending;

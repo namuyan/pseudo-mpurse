@@ -7,6 +7,7 @@ import { arc4 } from '../src/arc4.ts';
 import type { Counterblock } from '../src/counterblock.ts';
 import { assetName, mpAddress, MP_PREFIX } from '../src/mp.ts';
 import {
+  blockHeight,
   buildSweepStep,
   checkSweepIntent,
   issuanceFlags,
@@ -244,4 +245,12 @@ test('txConfirmations: 承認数、未承認は 0、見つからなければ nul
   assert.equal(await txConfirmations(cb([{ tx_hash: 'aa', confirmations: 3 }]), 'aa'), 3);
   assert.equal(await txConfirmations(cb([{ tx_hash: 'aa', blockhash: null }]), 'aa'), 0);
   assert.equal(await txConfirmations(cb([]), 'aa'), null);
+});
+
+test('blockHeight: bitcoin_block_count、無ければ last_block.block_index、形が違えば null', async () => {
+  const cb = (result: unknown) => ({ async cp() { return result; } }) as unknown as Counterblock;
+  assert.equal(await blockHeight(cb({ bitcoin_block_count: 4171945, last_block: { block_index: 4171940 } })), 4171945);
+  assert.equal(await blockHeight(cb({ last_block: { block_index: 4171940 } })), 4171940);
+  assert.equal(await blockHeight(cb(null)), null);
+  assert.equal(await blockHeight(cb({})), null);
 });

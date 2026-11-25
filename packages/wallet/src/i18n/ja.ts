@@ -473,6 +473,7 @@ export const ja = {
   'sweep.discard': '計算し直して続ける',
   'sweep.wait': 'もう少し待つ',
   'sweep.skipSettle': '待たずに続ける',
+  'sweep.blocks': '{{start}} ブロックから開始し、現在 {{now}} ブロック（+{{elapsed}} 経過）です。',
   'sweep.doneList': '承認された取引',
   'sweep.finish': '閉じる',
   'sweep.cancel': '引っ越しを中止する',

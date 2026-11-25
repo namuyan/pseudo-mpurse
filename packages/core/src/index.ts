@@ -87,6 +87,7 @@ export { MAX_FEE_PER_BYTE, MAX_FEE_SAT, verifyTx } from './verdict.ts';
 export type { AssetRecipient, PrevOut, Problem, Recipient, Verdict, VerifyOptions } from './verdict.ts';
 export { inspectRaw, MAX_RAW_INPUTS, sendInspected, signInspected } from './raw.ts';
 export {
+  blockHeight,
   broadcastSweepStep,
   buildSweepStep,
   checkSweepIntent,

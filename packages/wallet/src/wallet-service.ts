@@ -30,6 +30,7 @@ import {
   loadSweepState,
   planSweep,
   signSweepStep,
+  blockHeight,
   txConfirmations,
   type SweepContext,
   type SweepPlan,
@@ -395,6 +396,7 @@ export class WalletService {
     const { cb, network } = this.deps;
     const ctx: SweepContext = { network, source: job.source, destination: job.destination, feeRate: job.feeRate };
     return {
+      height: () => blockHeight(cb),
       confirmations: (txid) => txConfirmations(cb, txid),
       rebroadcast: async (hex) => {
         await cb.sendTx(hex);

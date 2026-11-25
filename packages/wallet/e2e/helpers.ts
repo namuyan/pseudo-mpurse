@@ -117,6 +117,8 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
           result = (opts.history(historyAddress).mempool ?? []).map((tx_hash) => ({ tx_hash }));
         } else if (['get_balances', 'get_issuances', 'get_orders', 'get_dispensers', 'get_asset_info'].includes(body.params.method)) {
           result = []; // 引っ越しの計画: アセット・発行権なし
+        } else if (body.params.method === 'get_running_info') {
+          result = { bitcoin_block_count: 4_000_000 };
         } else if (body.params.method === 'create_send') {
           const p = body.params.params as { source: string; destination: string; quantity: number };
           const src = decodeAddress(p.source)!;

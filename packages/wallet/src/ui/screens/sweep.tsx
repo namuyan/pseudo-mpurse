@@ -153,6 +153,7 @@ function Run(props: { job: SweepJob; save: (job: SweepJob | null) => void }) {
   const { t, service, session, go, monaTxUrl, explorer } = useApp();
   const { job, save } = props;
   const [status, setStatus] = useState<SweepStatus | null>(null);
+  const [height, setHeight] = useState<number | null>(null);
   const [error, setError] = useState<ErrorText | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -172,6 +173,7 @@ function Run(props: { job: SweepJob; save: (job: SweepJob | null) => void }) {
         if (stopped) return;
         setError(null);
         setStatus(r.status);
+        if (r.height !== null) setHeight(r.height);
         if (r.status.kind === 'done' || r.status.kind === 'stuck') return;
       } catch (e) {
         if (!stopped) setError(describeError(e));
@@ -205,6 +207,9 @@ function Run(props: { job: SweepJob; save: (job: SweepJob | null) => void }) {
       <Addr address={job.destination} />
       {busy && <Spinner />}
       <p class="notice">{statusText(t, status, job)}</p>
+      {job.startBlock !== null && height !== null && (
+        <p class="muted">{t('sweep.blocks', { start: String(job.startBlock), now: String(height), elapsed: String(Math.max(0, height - job.startBlock)) })}</p>
+      )}
       {txid && txLinks(monaTxUrl, explorer, txid).map((l) => <div key={l.url}><ExternalLink href={l.url}>{l.label}</ExternalLink></div>)}
       <ErrorLine error={error} />
       {status?.kind === 'stuck' && status.reason !== 'not-reflected' && (
