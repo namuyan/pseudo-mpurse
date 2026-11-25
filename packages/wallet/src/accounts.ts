@@ -114,6 +114,45 @@ export function newHdVault(spec: SeedSpec, vaultId: string, count: number): Vaul
   };
 }
 
+/**
+ * 新しいシードへの引っ越し（13 章 5）: 新しいシード（導出アカウントの数は旧と同じ。名前を引き継ぐ）と、旧のアカウントの WIF
+ * （導出したもの → 名前の末尾に `suffix`、取り込み済みのもの → そのまま）を持つ Vault を作る。旧のシードは残らないが、鍵は WIF として残る。
+ * 戻り値の `pairs` は、旧の導出アカウントと、同じ番号の新しいアカウントの組（引っ越しの送り元と送り先）。
+ */
+export function reseedVault(
+  old: VaultPlain,
+  spec: SeedSpec,
+  vaultId: string,
+  network: NetworkName,
+  suffix: string,
+): { plain: VaultPlain; pairs: { from: string; to: string }[] } {
+  check(old);
+  const n = derivedCount(old);
+  if (n === 0) return fail('no seed in this vault');
+  const fresh = newHdVault(spec, vaultId, n);
+  const entries = accountEntries(old, network);
+  try {
+    const derived = entries.slice(0, n);
+    const oldName = (name: string): string => Array.from(name).slice(0, MAX_NAME_LENGTH - Array.from(suffix).length).join('') + suffix;
+    const plain: VaultPlain = {
+      ...fresh,
+      privatekeys: [...derived.map((e) => wifOf(e.key, network)), ...old.privatekeys],
+      meta: {
+        ...fresh.meta,
+        accounts: [
+          ...derived.map((e, i) => ({ name: e.info.name, source: 'hd' as const, index: i })),
+          ...derived.map((e, j) => ({ name: oldName(e.info.name), source: 'wif' as const, index: j })),
+          ...old.meta.accounts.slice(n).map((m, j) => ({ ...m, index: n + j })),
+        ],
+      },
+    };
+    const infos = accountInfos(plain, network);
+    return { plain, pairs: derived.map((e, i) => ({ from: e.info.address, to: infos[i]!.address })) };
+  } finally {
+    entries.forEach((e) => e.key.fill(0));
+  }
+}
+
 /** 転送バンドルから、シードを持たない Vault を作る（06 章 6.2）。 */
 export function vaultFromBundle(bundle: TransferBundle): VaultPlain {
   return {
