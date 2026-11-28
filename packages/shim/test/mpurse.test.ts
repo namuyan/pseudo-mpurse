@@ -4,6 +4,7 @@ import { AddressCache, type StorageLike } from '../src/address-cache.ts';
 import { UpdateEmitter } from '../src/emitter.ts';
 import { install, type ReadyKind, type WindowLike } from '../src/install.ts';
 import { PseudoMpurse } from '../src/mpurse.ts';
+import { ForceFlag, makeLog } from '../src/debug.ts';
 import { WALLET } from './_fake.ts';
 
 const ADDR = 'MKdqxpWJ1ZbtBhwjV7f61BrHFACtSfe4Jn';
@@ -161,6 +162,7 @@ test('本物（拡張機能）が現れたら、すべてのメソッドが本�
 
 class FakeWindow implements WindowLike {
   mpurse?: unknown;
+  pseudoMpurse?: unknown;
   dispatchEvent(): boolean {
     return true;
   }
@@ -216,4 +218,88 @@ test('install: 偽物・空の代入では本物を失わない。シムが二�
   const dup = new FakeWindow();
   dup.mpurse = { isPseudo: true };
   assert.equal(run(dup).ok, false);
+});
+
+// ---- デバッグ: 強制（pseudoForce）と pseudoInfo
+
+test('makeLog: 無効なら何もしない。有効なら [pseudo-mpurse] を付けて出す', () => {
+  const out: unknown[][] = [];
+  makeLog(false, (...a) => out.push(a))('x');
+  makeLog(true, (...a) => out.push(a))('要求', { id: 1 });
+  makeLog(true, (...a) => out.push(a))('ready');
+  assert.deepEqual(out, [['[pseudo-mpurse]', '要求', { id: 1 }], ['[pseudo-mpurse]', 'ready']]);
+});
+
+test('ForceFlag: ウォレットごとのキーで保存し、false で消す。保存できない環境では常に偽', () => {
+  const s = new MemStorage();
+  const f = new ForceFlag(WALLET, s);
+  assert.equal(f.get(), false);
+  f.set(true);
+  assert.equal(f.get(), true);
+  assert.equal(new ForceFlag('https://other.example', s).get(), false);
+  f.set(false);
+  assert.equal(f.get(), false);
+  assert.equal(s.map.size, 0);
+  const broken: StorageLike = { getItem() { throw new Error('x'); }, setItem() { throw new Error('x'); }, removeItem() { throw new Error('x'); } };
+  new ForceFlag(WALLET, broken).set(true);
+  assert.equal(new ForceFlag(WALLET, broken).get(), false);
+  assert.equal(new ForceFlag(WALLET, null).get(), false);
+});
+
+test('install: 強制中は、本物が居ても PseudoMpurse を返し、外すと本物に戻る。window.pseudoMpurse は常に PseudoMpurse', () => {
+  const win = new FakeWindow();
+  const force = { on: false };
+  const kinds: ReadyKind[] = [];
+  let realFn: () => any = () => undefined;
+  let detectedFn: () => boolean = () => false;
+  const pseudo = { isPseudo: true as const };
+  install(win, (real, detected) => ((realFn = real), (detectedFn = detected), pseudo), (k) => kinds.push(k), () => force.on);
+  assert.equal(win.pseudoMpurse, pseudo);
+  assert.ok(!Object.keys(win).includes('pseudoMpurse')); // 列挙されない
+  win.mpurse = REAL;
+  assert.equal(win.mpurse, REAL);
+  assert.equal(realFn(), REAL);
+  force.on = true;
+  assert.equal(win.mpurse, pseudo);
+  assert.equal(realFn(), undefined); // PseudoMpurse は委譲しない
+  assert.equal(detectedFn(), true); // 本物が居ることは分かる
+  win.mpurse = { another: true }; // 強制中に本物が来ても、知らせは pseudo
+  assert.deepEqual(kinds, ['pseudo', 'extension', 'pseudo']);
+  force.on = false;
+  assert.deepEqual(win.mpurse, { another: true });
+  assert.equal(win.pseudoMpurse, pseudo);
+});
+
+test('pseudoInfo と pseudoForce: 状態を読める。強制で委譲をやめ、外すと本物へ。force が無ければ何もしない', async () => {
+  const storage = new MemStorage();
+  const force = new ForceFlag(WALLET, storage);
+  const cache = new AddressCache(WALLET, storage);
+  const real = { getAddress: async () => 'REAL' };
+  const m = new PseudoMpurse({
+    client: { request: async () => ({ result: ADDR, address: ADDR }) },
+    cache,
+    cb: { cb: async () => 1, cp: async () => 2, mp: async () => 3 },
+    version: '0.1.0',
+    real: () => (force.get() ? undefined : real),
+    info: { protocol: 1, network: 'testnet', walletOrigin: WALLET, debug: true },
+    detected: () => true,
+    force,
+  });
+  assert.deepEqual(m.pseudoInfo, {
+    protocol: 1, network: 'testnet', walletOrigin: WALLET, debug: true,
+    version: '0.1.0', mode: 'extension', extension: true, forced: false, addressSaved: false,
+  });
+  assert.ok(Object.isFrozen(m.pseudoInfo));
+  assert.equal(await m.getAddress(), 'REAL');
+  assert.equal(m.pseudoForce(true), true);
+  assert.equal(await m.getAddress(), ADDR); // 強制中はウォレットへ
+  assert.equal(m.pseudoInfo.mode, 'pseudo');
+  assert.equal(m.pseudoInfo.forced, true);
+  assert.equal(m.pseudoInfo.addressSaved, true);
+  assert.equal(m.pseudoForce(false), false);
+  assert.equal(await m.getAddress(), 'REAL');
+  const { m: plain } = setup({ current: undefined });
+  assert.equal(plain.pseudoForce(true), false);
+  assert.equal(plain.pseudoInfo.forced, false);
+  assert.equal(plain.pseudoInfo.mode, 'pseudo');
 });

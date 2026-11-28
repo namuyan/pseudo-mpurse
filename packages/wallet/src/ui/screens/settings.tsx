@@ -8,7 +8,7 @@ import type { MessageKey } from '../../i18n.ts';
 import { readEnvironment } from '../../context.ts';
 import { useApp } from '../app.ts';
 import { ErrorLine, ExternalLink, PersistLine, Screen, useAction, useStorage } from '../components.tsx';
-import { formatBytes } from '../../ui-logic.ts';
+import { formatBytes, remainingMinutes } from '../../ui-logic.ts';
 import type { CardAsset } from '../../thumbnails.ts';
 
 const AUTO_LOCK_KEYS: Record<(typeof AUTO_LOCK_CHOICES)[number], MessageKey> = {
@@ -106,28 +106,37 @@ function NetworkSettings() {
 function ThumbnailSettings() {
   const { t, thumbs, cb, accounts, assetInfo } = useApp();
   const [stats, setStats] = useState<{ count: number; bytes: number } | null>(null);
-  const [progress, setProgress] = useState<[number, number] | null>(null);
+  // 'collect': 持っているアセットを集めている。[done, total, startedAt]: 画像を取っている（startedAt は取る画像が決まった時刻）
+  const [progress, setProgress] = useState<'collect' | [number, number, number] | null>(null);
   const [result, setResult] = useState<{ fetched: number; current: number; failed: number } | null>(null);
   const action = useAction();
   const refreshStats = () => void thumbs?.store.stats().then(setStats, () => setStats(null));
   useEffect(refreshStats, []);
   if (thumbs === null) return null;
+  /** 「（あと X 分）」。1 枚目が終わるまでは出さない（ui-logic.ts）。 */
+  const remaining = ([done, total, startedAt]: [number, number, number]) => {
+    const minutes = remainingMinutes(Date.now() - startedAt, done, total);
+    return minutes === null ? '' : t('settings.thumbsRemaining', { minutes: String(minutes) });
+  };
   const check = () =>
     void action.run(async () => {
       setResult(null);
-      setProgress([0, 0]);
+      setProgress('collect');
       try {
-        // 持っているアセットを、アカウントごとに、すべてのページから集める（1 ページ 50 件）
+        // 持っているアセットを、アカウントごとに、すべてのページから集める（1 ページ 50 件）。残高はアカウントごとに 1 回だけ取る。
+        // 画像を取るのは、このあと CID を保存済みのものと比べて、新しい・変わったものだけ（thumbnails.ts）。
         const owned: CardAsset[] = [];
+        await assetInfo.ready;
         for (const account of accounts) {
+          const all = await cb.getAllBalances(account.address);
           for (let page = 1; page <= 20; page++) {
-            await assetInfo.ready;
-            const r = await cb.getBalances(account.address, page, 50, assetInfo);
+            const r = await cb.getBalances(account.address, page, 50, assetInfo, { all });
             for (const a of r.data as { asset: unknown; description?: unknown }[]) owned.push({ asset: String(a.asset), description: a.description });
             if (page * 50 >= Number(r.total)) break;
           }
         }
-        setResult(await thumbs.service.sync(owned, { retryFailed: true, onProgress: (done, total) => setProgress([done, total]) }));
+        const startedAt = Date.now();
+        setResult(await thumbs.service.sync(owned, { retryFailed: true, onProgress: (done, total) => setProgress([done, total, startedAt]) }));
       } finally {
         setProgress(null);
         refreshStats();
@@ -139,7 +148,13 @@ function ThumbnailSettings() {
       <p class="muted">{t('settings.thumbsNote')}</p>
       {stats !== null && <p>{t('settings.thumbsStored', { count: String(stats.count), size: formatBytes(stats.bytes) })}</p>}
       <ErrorLine error={action.error} />
-      {progress !== null && <p class="muted" role="status">{t('settings.thumbsChecking', { done: String(progress[0]), total: String(progress[1]) })}</p>}
+      {progress === 'collect' && <p class="muted" role="status">{t('settings.thumbsCollecting')}</p>}
+      {Array.isArray(progress) && (
+        <p class="muted" role="status">
+          {t('settings.thumbsChecking', { done: String(progress[0]), total: String(progress[1]) })}
+          {remaining(progress)}
+        </p>
+      )}
       {result !== null && <p class="notice" role="status">{t('settings.thumbsResult', { fetched: String(result.fetched), current: String(result.current), failed: String(result.failed) })}</p>}
       <button class="secondary" disabled={action.busy} onClick={check}>{t('settings.thumbsCheck')}</button>
       <button class="secondary" disabled={action.busy || stats === null || stats.count === 0} onClick={() => void thumbs.store.clear().then(() => { setResult(null); refreshStats(); })}>{t('settings.thumbsClear')}</button>

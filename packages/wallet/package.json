@@ -1,6 +1,6 @@
 {
   "name": "@pseudo-mpurse/wallet",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "ウォレット本体（PWA）",
   "license": "MIT",
@@ -14,8 +14,8 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@pseudo-mpurse/core": "0.0.0",
-    "@pseudo-mpurse/protocol": "0.0.0",
+    "@pseudo-mpurse/core": "*",
+    "@pseudo-mpurse/protocol": "*",
     "jsqr": "1.4.0",
     "preact": "^10.26.0",
     "qrcode-generator": "2.0.4"

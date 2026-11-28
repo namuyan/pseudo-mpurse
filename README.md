@@ -10,17 +10,17 @@ Mpurse の代わりに使える Web ウォレットです。Mpurse は Monacoin�
 Monacoin の送受金に加えて、Monaparty（MP）のアセットの送受金と、MP・分散型掲示板 DeAskMona（DAM）の取引への署名に対応します。
 
 > [!WARNING]
-> **開発中です。まだ公開していません。** 第三者による監査も受けていません。公開テストが始まるまでは、実際の資産に使わないでください。
+> **公開テストの段階です。** 第三者による監査は受けていません。使う場合は少額だけにして、シードフレーズは必ず紙に控えてください。
 
 ## 実装の状況
 
 | 部分 | 状況 |
 |---|---|
 | `core`（鍵・導出・署名・Vault・転送の暗号・counterblock クライアント・取引の組み立て、署名、送信・履歴の取得） | 実装済み。参照実装のテストベクタと一致を確認し、mainnet の少額で実送金も確認済み |
-| `wallet`（画面・PWA） | 実装済み（日本語・英語）。残高・送金（Mona・アセット）・履歴・受け取り（QR）・メッセージの署名・アカウント管理・エクスポート・ブラウザへの転送・設定。Mainnet と Testnet は設定で切り替える |
+| `wallet`（画面・PWA） | 実装済み（日本語・英語）。残高・送金（Mona・アセット）・履歴・受け取り（QR・請求書）・メッセージの署名・アカウント管理・エクスポート・ブラウザへの転送・引っ越し（Sweep）・モナカードのサムネイル・設定。Mainnet と Testnet は設定で切り替える |
 | `shim`（`window.mpurse` の提供） | 実装済み。拡張機能がある環境での挙動（特に Firefox）は調査中 |
 | 取引の検証（Monaparty・DeAskMona）と `signRawTransaction` | 実装済み。新しい MP の種別などの実機の確認が残っている |
-| 公開（ドメイン・ヘッダの確認・実機の通し試験） | **未了** |
+| 公開 | `https://monakeys.org` に配信中（公開テスト）。実機での通し試験の一部が残っている |
 
 ## ドキュメント
 
@@ -51,7 +51,19 @@ vercel.json   配信のヘッダ（CSP など）の設定
 
 「アプリ」と判定するのは、ホーム画面から起動し（standalone）、かつ入口が `/app/` のときだけです。シードの生成などはアプリでしかできません。
 
-ウォレットのオリジンは 1 つで、Mainnet と Testnet は設定画面で切り替えます（同時には使いません。ウォレット（Vault）はネットワークごとに別です）。シムはネットワークごとにビルドし、要求にネットワークを載せます。ウォレットは、選択中のネットワークと違う要求を処理せず、切り替えるか拒否するかを選ばせます（エラー値 `Network mismatch`）。
+ウォレットのオリジンは 1 つで、Mainnet と Testnet は設定画面で切り替えます（同時には使いません。ウォレット（Vault）はネットワークごとに別です）。シムは 1 つのファイルで両方に対応し、読み込んだ `<script>` に `is_testnet` 属性があれば Testnet、無ければ Mainnet として、要求にネットワークを載せます。ウォレットは、選択中のネットワークと違う要求を処理せず、切り替えるか拒否するかを選ばせます（エラー値 `Network mismatch`）。
+
+### 外部との通信
+
+ウォレットが通信する先は、配信のヘッダ（CSP の `connect-src`、[`vercel.json`](vercel.json)）で次に限っています。どれも鍵・シード・パスワードは送りません（送るのはアドレス・署名済みの取引などの公開情報だけです）。
+
+| 通信先 | 用途 |
+|---|---|
+| `monapa.electrum-mona.org`・`testnet-monapa.electrum-mona.org`（Counterblock） | 残高・アセットの情報・取引の組み立てと送信・Monaparty の履歴 |
+| `esplora.electrum-mona.org` | MONA の取引の履歴（アプリだけ） |
+| `ipfs.namuyan.f5.si` | モナカードの画像（サムネイル。アプリだけ） |
+
+どれも、クライアント側で呼び出しの頻度を自主的に制限しています（直近 60 秒の呼び出しが 20 回に達したら、次は直前の呼び出しから 2 秒あける）。設定画面で別の URL を指定できますが、公開版は CSP によりこれ以外へは通信できません。
 
 ## 開発
 
@@ -91,9 +103,11 @@ PSEUDO_MPURSE_WALLET_ORIGIN=https://monakeys.org npm run build -w @pseudo-mpurse
 PSEUDO_MPURSE_WALLET_ORIGIN=https://monakeys.org npm run build:site
 ```
 
-検索・SNS 向けのメタ情報（OGP・Twitter Card・canonical・JSON-LD）と `robots.txt`・`sitemap.xml` は、ウォレットのビルドで同じ環境変数から作ります（`packages/wallet/seo.ts`）。**検索に載せるのは、オリジンが `https://monakeys.org` のときだけ**で、それ以外（未設定の開発、`*.vercel.app` での試験）は `<meta name="robots" content="noindex">` になります（`robots.txt` は全クローラーを許可。名前の許可リストだと、リストに無い SNS で OGP が出ないため）。OGP 画像は `packages/wallet/public/app/ogp-1200.png`（1200×630）です。
+検索・SNS 向けのメタ情報（OGP・Twitter Card・canonical・JSON-LD）と `robots.txt`・`sitemap.xml` は、ウォレットのビルドで同じ環境変数から作ります（`packages/wallet/seo.ts`）。**検索に載せるのは、オリジンが `https://monakeys.org` のときだけ**で、それ以外（未設定の開発、`*.vercel.app` のプレビュー）は `<meta name="robots" content="noindex">` になります（`robots.txt` は全クローラーを許可。名前の許可リストだと、リストに無い SNS で OGP が出ないため）。OGP 画像は `packages/wallet/public/app/ogp-1200.png`（1200×630）です。
 
-配信の設定は [`vercel.json`](vercel.json) です（CSP・HSTS など。`/shim/*` だけ、他のサイトから読み込めるよう CORS・CORP を開けます）。公開したウォレットのオリジンには、認証（Basic 認証、Vercel の Deployment Protection）をかけないでください（`manifest.json` が 401 になり、インストールできなくなります）。
+配信の設定は [`vercel.json`](vercel.json) です（CSP・HSTS など。`/shim/*` だけ、他のサイトから読み込めるよう CORS・CORP を開けます）。シムは `/shim/<版>/pseudo-mpurse.js`（版は `packages/shim/package.json`）に置きます。**一度公開した版のファイルは変えません**（サイトが固定した SRI が合わなくなるため）。シムを変えたら版を上げます。古いシムが動かなくなる変更をウォレットに入れるときだけ、`packages/protocol/src/index.ts` の `MIN_SHIM_VERSION` を上げます（それより古いシムからの要求には、利用者に案内を出します）。公開したウォレットのオリジンには、認証（Basic 認証、Vercel の Deployment Protection）をかけないでください（`manifest.json` が 401 になり、インストールできなくなります）。
+
+情報画面のバージョンは、環境変数 `VITE_VERSION` があればその値、無ければ `packages/wallet/package.json` の版とコミット（Vercel のビルドが渡す `VERCEL_GIT_COMMIT_SHA` の先頭 7 文字）です。
 
 `.npmrc` で、依存パッケージのインストールスクリプトを無効にしています（`ignore-scripts=true`）。新しい依存を追加するときは、本当に必要かどうか、推移的な依存の数、保守の状況を確認してください。
 

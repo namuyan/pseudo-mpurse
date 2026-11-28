@@ -24,7 +24,7 @@ export type Kind = (typeof KINDS)[number];
 
 export type MemoType = 'no' | 'hex' | 'plain';
 
-/** シムが動くネットワーク（シムはネットワークごとのビルド）。ウォレットの選択中のネットワークと違えば、ウォレットは要求を処理しない（Q39）。 */
+/** シムが動くネットワーク（1 つのシムが、読み込んだ `<script>` の `is_testnet` 属性で選ぶ）。ウォレットの選択中のネットワークと違えば、ウォレットは要求を処理しない（Q39）。 */
 export const NETWORKS = ['mainnet', 'testnet'] as const;
 export type Network = (typeof NETWORKS)[number];
 

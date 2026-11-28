@@ -65,7 +65,7 @@ export class FakeOverlay implements Overlay {
   }
 }
 
-export function harness(opts: { block?: boolean } = {}) {
+export function harness(opts: { block?: boolean; log?: (event: string, detail?: unknown) => void } = {}) {
   const popups: FakePopup[] = [];
   const state = { block: opts.block ?? false, opens: 0, handler: null as ((e: MessageLike) => void) | null, listeners: 0 };
   const timers = new FakeTimers();
@@ -93,6 +93,7 @@ export function harness(opts: { block?: boolean } = {}) {
     overlay,
     timers,
     newId: () => `id${++n}`,
+    ...(opts.log ? { log: opts.log, now: () => timers.now } : {}),
   };
   const client = new WalletClient(deps);
   /** ウォレットからのメッセージを、`source` と `origin` を指定して届ける。 */

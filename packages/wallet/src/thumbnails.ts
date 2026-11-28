@@ -203,6 +203,7 @@ export interface SyncResult {
 export interface SyncOptions {
   /** true なら、まだ保存していないアセットだけ取る（受け取り時。CID の変更は確かめない）。 */
   readonly onlyMissing?: boolean;
+  /** 取る画像が決まったとき（`done` = 0）と、1 枚ごと（成功・失敗とも）に呼ぶ。`total` は取る数（保存済みで CID が同じものは含まない）。 */
   readonly onProgress?: (done: number, total: number) => void;
   /** true なら、このページで失敗したものも取り直す（利用者が押した一括の確認。自動の取得は、失敗を繰り返さない）。 */
   readonly retryFailed?: boolean;
@@ -244,6 +245,7 @@ export class ThumbnailService {
     let fetched = 0;
     let failed = 0;
     let done = 0;
+    if (todo.length > 0) options.onProgress?.(0, todo.length);
     const queue = [...todo];
     const worker = async (): Promise<void> => {
       for (let next = queue.shift(); next !== undefined; next = queue.shift()) {

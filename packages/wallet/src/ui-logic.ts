@@ -324,6 +324,15 @@ export function formatBytes(bytes: number): string {
   return `${value.toFixed(3)} ${unit}`;
 }
 
+/**
+ * 残りの時間（分）の目安: ここまでの 1 件あたりの時間 × 残りの件数。1 分未満は 1 分。
+ * まだ 1 件も終わっていない・すべて終わったときは null（出さない）。
+ */
+export function remainingMinutes(elapsedMs: number, done: number, total: number): number | null {
+  if (done <= 0 || done >= total || !(elapsedMs >= 0)) return null;
+  return Math.max(1, Math.ceil(((elapsedMs / done) * (total - done)) / 60_000));
+}
+
 /** 数量の表示から、末尾の 0 を落とす（`0.10000000` → `0.1`、`5.00000000` → `5`、`7` はそのまま）。 */
 export function trimAmount(amount: string): string {
   return amount.includes('.') ? amount.replace(/\.?0+$/u, '') : amount;

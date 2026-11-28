@@ -8,14 +8,18 @@
 
 import { Counterblock } from '@pseudo-mpurse/core';
 import { CONNECT_PATH, PROTOCOL_VERSION, type Network } from '@pseudo-mpurse/protocol';
-import { networkOf } from './network.ts';
+import { flagOf, networkOf } from './network.ts';
 import { AddressCache } from './address-cache.ts';
+import { ForceFlag, makeLog } from './debug.ts';
 import { WalletClient } from './client.ts';
 import { install, type ReadyKind, type WindowLike } from './install.ts';
 import { PseudoMpurse } from './mpurse.ts';
 import { createOverlay } from './overlay.ts';
 
-const network: Network = typeof document === 'undefined' ? 'mainnet' : networkOf(document.currentScript);
+const script = typeof document === 'undefined' ? null : document.currentScript;
+const network: Network = networkOf(script);
+/** `debug` 属性: 要求・応答・エラーをコンソールに出す（運営者向け。debug.ts）。 */
+const debug = flagOf(script, 'debug');
 
 export const shimInfo = {
   walletOrigin: __WALLET_ORIGIN__,
@@ -23,6 +27,7 @@ export const shimInfo = {
   apiUrl: __API_URLS__[network],
   version: __SHIM_VERSION__,
   protocol: PROTOCOL_VERSION,
+  debug,
 } as const;
 
 /** `crypto.randomUUID()`（`Math.random()` は使わない。04 章）。 */
@@ -42,6 +47,7 @@ function start(): void {
       return null; // ストレージを禁止された環境
     }
   })();
+  const log = makeLog(shimInfo.debug);
   const client = new WalletClient({
     walletOrigin: shimInfo.walletOrigin,
     network: shimInfo.network,
@@ -60,13 +66,23 @@ function start(): void {
       clearTimeout: (h) => window.clearTimeout(h as number),
     },
     newId,
+    log,
+    now: () => performance.now(),
   });
   const cache = new AddressCache(shimInfo.walletOrigin, storage);
+  const force = new ForceFlag(shimInfo.walletOrigin, storage);
   const cb = new Counterblock(shimInfo.apiUrl, (url, init) => fetch(url, { ...init, credentials: 'omit', referrerPolicy: 'no-referrer' }));
   const emit = (kind: ReadyKind): void => {
-    win.dispatchEvent(new CustomEvent('mpurse#ready', { detail: { kind } }));
+    log(`mpurse#ready: ${kind}`, kind === 'pseudo' && force.get() ? '（pseudoForce が有効）' : undefined);
+    win.dispatchEvent(new CustomEvent('mpurse#ready', { detail: { kind, version: shimInfo.version, network: shimInfo.network } }));
   };
-  install(win, (real) => new PseudoMpurse({ client, cache, cb, version: shimInfo.version, real }), emit);
+  const info = { protocol: shimInfo.protocol, network: shimInfo.network, walletOrigin: shimInfo.walletOrigin, debug: shimInfo.debug };
+  install(
+    win,
+    (real, detected) => new PseudoMpurse({ client, cache, cb, version: shimInfo.version, real, info, detected, force, log }),
+    emit,
+    () => force.get(),
+  );
 }
 
 start();
