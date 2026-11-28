@@ -8,7 +8,7 @@
 npm run test:vectors      # = node test-vectors/run.js（パッケージのインストール不要）
 ```
 
-`reference.js`（Node の `crypto` と BigInt だけで書かれた独立実装）が、公開されている BIP32 / BIP39 のベクタと `vectors.js` に一致することを確認します。`packages/core` との比較は 1-3 で追加します。
+`reference.js`（Node の `crypto` と BigInt だけで書かれた独立実装）が、公開されている BIP32 / BIP39 のベクタと `vectors.js` に一致することを確認します。`packages/core` の出力と `vectors.js` の比較は、`packages/core/test/`（`_vectors.ts` で読み込む。`npm test` に含まれる）で行います。
 
 ## 出典
 
@@ -32,7 +32,7 @@ npm run test:vectors      # = node test-vectors/run.js（パッケージのイ�
 | `maint/testnet` | `c81e894b67a105bc9eb650fa66354f5bda009489` |
 
 - `vectors.js`・`reference.js`・`reference.test.js` は、**2 つのブランチで内容が同一**（2026-11-21 に比較して確認）。
-- testnet 用の追加分は、これらのファイルではなく `maint/testnet` の `test/extension/bitcore.test.js` にある。内容は、testnet のネットワーク定数（pubkeyhash 111、WIF 239）と、`vectors.js` の `imported.hex` から作ったアドレス・WIF が `reference.js` の `address(priv, 'testnet')` / `wif(priv, 'testnet')` と一致する、という検査。**ベクタは `vectors.js` にすでにあり、`packages/core` のテストで同じ検査を書く**（1-3）。`bitcore.test.js` 自体は bitcore に依存するため移植しない。
+- testnet 用の追加分は、これらのファイルではなく `maint/testnet` の `test/extension/bitcore.test.js` にある。内容は、testnet のネットワーク定数（pubkeyhash 111、WIF 239）と、`vectors.js` の `imported.hex` から作ったアドレス・WIF が `reference.js` の `address(priv, 'testnet')` / `wif(priv, 'testnet')` と一致する、という検査。ベクタは `vectors.js` にすでにあり、同じ検査を `packages/core` のテストで行っている。`bitcore.test.js` 自体は bitcore に依存するため移植しない。
 
 ## ライセンス
 
