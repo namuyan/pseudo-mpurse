@@ -123,7 +123,11 @@ test('進み具合を知らせる。保存数と大きさは stats で分かり�
   const { store, service } = setup({ [V1A]: png(560, 800), [V1B]: png(560, 800) });
   const progress: [number, number][] = [];
   await service.sync([{ asset: 'A1', description: card(V1A) }, { asset: 'A2', description: card(V1B) }], { onProgress: (d, t) => progress.push([d, t]) });
-  assert.deepEqual(progress, [[1, 2], [2, 2]]);
+  assert.deepEqual(progress, [[0, 2], [1, 2], [2, 2]]);
+  // 保存済みで CID が同じものは、取る数に含めない（呼ばれない）
+  progress.length = 0;
+  await service.sync([{ asset: 'A1', description: card(V1A) }, { asset: 'A2', description: card(V1B) }], { onProgress: (d, t) => progress.push([d, t]) });
+  assert.deepEqual(progress, []);
   assert.deepEqual(await store.stats(), { count: 2, bytes: 6 });
   await store.clear();
   assert.deepEqual(await store.stats(), { count: 0, bytes: 0 });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sweepFeeEstimateSat, ASSET_SELECT_MAX, assetLabel, searchAssets, assetList, assetNote, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, parseSeedQr, parseWifQr, wordCandidates, wordMatches, amountText, escapeInvisible, historyTime, parsePayment, paymentAsset, trimAmount } from '../src/ui-logic.ts';
+import { sweepFeeEstimateSat, ASSET_SELECT_MAX, assetLabel, searchAssets, assetList, assetNote, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, parseSeedQr, parseWifQr, wordCandidates, wordMatches, amountText, escapeInvisible, historyTime, parsePayment, paymentAsset, trimAmount, remainingMinutes } from '../src/ui-logic.ts';
 
 test('控えの確認の位置: 重ならず昇順。乱数に依らず条件を満たす', () => {
   for (let i = 0; i < 200; i++) {
@@ -268,4 +268,13 @@ test('sweepFeeEstimateSat: MP の取引・発行権の移転・MONA の送金の
   assert.equal(sweepFeeEstimateSat([], 101), 0);
   assert.equal(sweepFeeEstimateSat([{ kind: 'mona' }], 100), 40_000);
   assert.equal(sweepFeeEstimateSat([{ kind: 'mp-sweep' }, { kind: 'transfer' }, { kind: 'mona' }], 100), 2 * 62_000 + 5430 + 40_000);
+});
+
+test('残りの時間（分）: 1 件あたりの時間 × 残り。1 分未満は 1 分。始まる前・終わったら出さない', () => {
+  assert.equal(remainingMinutes(0, 0, 10), null);
+  assert.equal(remainingMinutes(60_000, 10, 10), null);
+  assert.equal(remainingMinutes(5_000, 1, 2), 1);
+  assert.equal(remainingMinutes(30_000, 1, 11), 5); // 30 秒 × 10 件
+  assert.equal(remainingMinutes(61_000, 2, 4), 2); // 30.5 秒 × 2 件 → 61 秒 → 2 分
+  assert.equal(remainingMinutes(Number.NaN, 1, 3), null);
 });
