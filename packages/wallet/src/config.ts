@@ -1,7 +1,7 @@
 // 実行時の設定。ネットワークは設定画面で選んだ値（localStorage）で、無ければ Mainnet。ビルド時にネットワークは指定しない
 // （ウォレットは Mainnet・Testnet の両方を持つ。Q39）。API の URL も、設定画面の値が無ければネットワークごとの公開サーバー。
 // 変えたあとはページの再読み込みが要る（ネットワークごとに Vault の保存先が別。vault-store-idb.ts）。
-//   VITE_VERSION  表示するバージョン
+//   VITE_VERSION  表示するバージョン（vite.config.ts が、無ければ package.json の版とコミットから作る）
 import type { NetworkName } from '@pseudo-mpurse/core';
 import { localKeyValue, Settings } from './settings.ts';
 
