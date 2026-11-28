@@ -1,6 +1,6 @@
 {
   "name": "@pseudo-mpurse/protocol",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "シムとウォレットの間でやり取りするメッセージの型（両方から import する）",
   "license": "MIT",

@@ -1,6 +1,6 @@
 {
   "name": "pseudo-mpurse",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Mpurse 互換の Web ウォレット（PWA）と、サイトに読み込むシム pseudo-mpurse.js",
   "license": "MIT",

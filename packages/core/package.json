@@ -1,6 +1,6 @@
 {
   "name": "@pseudo-mpurse/core",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "鍵・導出・署名・取引のパーサ・MP/DAM のデコーダ・転送バンドル（DOM にも Node にも依存しない）",
   "license": "MIT",
