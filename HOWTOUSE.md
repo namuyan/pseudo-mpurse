@@ -170,11 +170,14 @@ Monakeys（Mpurse 互換の `window.mpurse`）に対応したサイトで、ア�
 | `window.mpurse.isPseudo` | Monakeys なら `true`。拡張機能版では `undefined` |
 | `window.mpurse.pseudoVersion` | シムのバージョン |
 | `window.mpurse.pseudoDisconnect()` | 保存したアドレスを消す（次の `getAddress()` で、もう一度ウォレットの承認を求める） |
-| `window` の `mpurse#ready` イベント | `event.detail.kind` が `'pseudo'` または `'extension'` |
+| `window.mpurse.pseudoInfo` | シムの状態（読み取り専用。下の [デバッグ](#デバッグ)） |
+| `window.mpurse.pseudoForce(on)` | 拡張機能があっても Monakeys を使う（開発・試験用。下の [デバッグ](#デバッグ)） |
+| `window.pseudoMpurse` | シムの本体。拡張機能が使われているとき（`window.mpurse` が拡張機能のとき）も、ここから上の 3 つを使える |
+| `window` の `mpurse#ready` イベント | `event.detail.kind` が `'pseudo'` または `'extension'`。`event.detail.version`（シムの版）と `event.detail.network`（`'mainnet'` か `'testnet'`）も付く |
 
 ```js
 window.addEventListener('mpurse#ready', (e) => {
-  console.log('mpurse:', e.detail.kind); // 'pseudo' または 'extension'
+  console.log('mpurse:', e.detail.kind, e.detail.version, e.detail.network); // 'pseudo' または 'extension'
 });
 ```
 
@@ -189,6 +192,32 @@ Monakeys でだけ起きるエラー:
 | `'Shim outdated'` | サイトが読み込んでいるシムの版が古く、ウォレットが処理できない（利用者に案内を出す） |
 
 `'User Cancelled'`（利用者が拒否した、またはポップアップを閉じた）と `'Invalid argument'` は、拡張機能版と同じです。
+
+### デバッグ
+
+**ログ:** `<script>` に `debug` 属性を付けると、シムが要求・応答・エラーをブラウザのコンソールに出します（`[pseudo-mpurse]` で始まる行）。出すのは、メソッドと引数、ポップアップを開いた・ブロックされた・閉じられた、ウォレットの準備完了（`ready`）、成功と失敗（かかった時間つき）、保存したアドレスでの即答です。鍵・シード・パスワードはシムを通らないので、ログには出ません（出るのはサイト自身が渡したデータと、その結果です）。公開するページでは外してください。
+
+```html
+<script src="https://monakeys.org/shim/<バージョン>/pseudo-mpurse.js"
+        integrity="sha384-..." crossorigin="anonymous" debug></script>
+```
+
+属性はファイルの中身ではないので、付けても外しても `integrity` の値は変わりません。`debug="false"`・`debug="0"` は付けていないのと同じです。
+
+**状態:** コンソールで `pseudoMpurse.pseudoInfo` を見ると、次が分かります（問い合わせのときに貼ってください）。
+
+| 項目 | 内容 |
+|---|---|
+| `version`・`protocol` | シムの版、プロトコルの版 |
+| `network` | `'mainnet'` か `'testnet'`（`is_testnet` 属性） |
+| `walletOrigin` | ウォレットのオリジン |
+| `mode` | いま `window.mpurse` として働いているもの（`'pseudo'` か `'extension'`） |
+| `extension` | 拡張機能版が見つかっているか |
+| `forced` | 下の `pseudoForce` が有効か |
+| `addressSaved` | 承認済みのアドレスを保存しているか |
+| `debug` | `debug` 属性が有効か |
+
+**拡張機能があっても Monakeys で試す:** 拡張機能版 Mpurse が入っているパソコンでも、コンソールで `pseudoMpurse.pseudoForce(true)` を実行して**ページを読み込み直す**と、`window.mpurse` が Monakeys になります（スマートフォンと同じ動きを試せます）。設定はそのサイトの `localStorage` に残るので、終わったら `pseudoMpurse.pseudoForce(false)` で戻してください。影響するのは、実行したブラウザのそのサイトだけです。
 
 ### 拡張機能との併用（Firefox）
 

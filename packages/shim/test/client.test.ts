@@ -131,3 +131,27 @@ test('閉じたあとの新しい要求は、ポップアップを開き直す�
   h.reply(ok('id2', 's'));
   assert.equal((await b).result, 's');
 });
+
+test('debug のログ: 要求・ポップアップ・ready・成功と失敗（経過時間つき）・閉じられた、を出す。log が無ければ何も出さない', async () => {
+  const events: string[] = [];
+  const h = harness({ log: (e) => events.push(e) });
+  const p = h.client.request('getAddress', {});
+  h.reply(ready());
+  h.timers.advance(120);
+  h.reply(ok('id1', 'Maddr', 'Maddr'));
+  await p;
+  const q = h.client.request('signMessage', { message: 'x' });
+  h.reply(fail('id2', 'User Cancelled'));
+  await assert.rejects(q);
+  const r = h.client.request('signMessage', { message: 'y' });
+  h.popups[0]!.closed = true;
+  h.timers.advance(CLOSED_CHECK_MS);
+  await assert.rejects(r);
+  assert.deepEqual(events, ['要求', 'ポップアップを開いた', 'ready', '成功 getAddress 120 ms', '要求', '失敗 signMessage 0 ms', '要求', 'ポップアップが閉じられた']);
+  const blocked: string[] = [];
+  const b = harness({ block: true, log: (e) => blocked.push(e) });
+  const bp = b.client.request('getAddress', {});
+  b.overlay.cancel!();
+  await assert.rejects(bp);
+  assert.deepEqual(blocked, ['要求', 'ポップアップがブロックされた（オーバーレイのボタンで開き直す）']);
+});

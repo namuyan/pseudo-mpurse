@@ -5,18 +5,45 @@
 // - 読み取り系（`mpchain`・`counterBlock`・`counterParty`）は、鍵が不要なので、サイトのオリジンから API へ直接つなぐ。
 
 import type { Counterblock } from '@pseudo-mpurse/core';
-import { type Method } from '@pseudo-mpurse/protocol';
+import type { Method, Network } from '@pseudo-mpurse/protocol';
 import type { AddressCache } from './address-cache.ts';
 import type { WalletClient } from './client.ts';
+import type { ForceFlag, Log } from './debug.ts';
 import { UpdateEmitter } from './emitter.ts';
+
+/** `pseudoInfo` の固定の部分（ビルド時の値と <script> の属性）。 */
+export interface StaticInfo {
+  readonly protocol: number;
+  readonly network: Network;
+  readonly walletOrigin: string;
+  readonly debug: boolean;
+}
+
+/** `pseudoInfo` の値（開発者が状態を確かめる。問い合わせのときに貼ってもらう）。 */
+export interface PseudoInfo extends StaticInfo {
+  readonly version: string;
+  /** いま `window.mpurse` として働いているもの。 */
+  readonly mode: 'pseudo' | 'extension';
+  /** 拡張機能（本物）が居るか（強制とは無関係）。 */
+  readonly extension: boolean;
+  /** `pseudoForce(true)` が有効か。 */
+  readonly forced: boolean;
+  /** 承認済みのアドレスを保存しているか。 */
+  readonly addressSaved: boolean;
+}
 
 export interface PseudoDeps {
   readonly client: Pick<WalletClient, 'request'>;
   readonly cache: AddressCache;
   readonly cb: Pick<Counterblock, 'cb' | 'cp' | 'mp'>;
   readonly version: string;
-  /** 本物の `window.mpurse`（拡張機能）。無ければ undefined。呼び出しのたびに評価する。 */
+  /** 使うべき本物の `window.mpurse`（拡張機能）。無いとき・強制中は undefined。呼び出しのたびに評価する。 */
   readonly real: () => any;
+  /** 以下は開発者向け（無ければ、強制なし・ログなし）。 */
+  readonly info?: StaticInfo;
+  readonly detected?: () => boolean;
+  readonly force?: ForceFlag;
+  readonly log?: Log;
 }
 
 export class PseudoMpurse {
@@ -35,11 +62,40 @@ export class PseudoMpurse {
     return this.deps.real()?.updateEmitter ?? this.emitter;
   }
 
+  /** 状態（読み取り専用）。PseudoMpurse だけの追加。 */
+  get pseudoInfo(): PseudoInfo {
+    const info = this.deps.info ?? { protocol: 0, network: 'mainnet', walletOrigin: '', debug: false };
+    return Object.freeze({
+      ...info,
+      version: this.pseudoVersion,
+      mode: this.deps.real() ? 'extension' : 'pseudo',
+      extension: this.deps.detected?.() ?? false,
+      forced: this.deps.force?.get() ?? false,
+      addressSaved: this.deps.cache.get() !== null,
+    });
+  }
+
+  /**
+   * 拡張機能があっても PseudoMpurse を使う（`true`）か、戻す（`false`）。開発者がコンソールで使う。PseudoMpurse だけの追加。
+   * サイトのオリジンに保存され、読み込み直しても続く。サイトが本物の参照を持っていることがあるので、切り替えたら読み込み直す。戻り値: 設定後の値。
+   */
+  pseudoForce(on: boolean): boolean {
+    const force = this.deps.force;
+    if (force === undefined) return false;
+    force.set(on === true);
+    const now = force.get();
+    console.info('[pseudo-mpurse]', `pseudoForce: ${now}（ページを読み込み直してください）`);
+    return now;
+  }
+
   getAddress(): Promise<string> {
     const real = this.deps.real();
     if (real) return real.getAddress();
     const cached = this.deps.cache.get();
-    if (cached !== null) return Promise.resolve(cached); // 承認済み: ポップアップを開かずに即答（Q5）
+    if (cached !== null) {
+      this.deps.log?.('getAddress: 保存したアドレスで即答', cached);
+      return Promise.resolve(cached); // 承認済み: ポップアップを開かずに即答（Q5）
+    }
     return this.ask('getAddress', {}).then((r) => r as string);
   }
 
@@ -91,6 +147,7 @@ export class PseudoMpurse {
   private ask(method: Method, params: unknown): Promise<unknown> {
     return this.deps.client.request(method, params).then((reply) => {
       if (typeof reply.address === 'string' && reply.address !== this.deps.cache.get()) {
+        this.deps.log?.('アドレスを保存', reply.address);
         this.deps.cache.set(reply.address);
         this.emitter.emit('addressChanged', reply.address);
         this.emitter.emit('stateChanged', true);
