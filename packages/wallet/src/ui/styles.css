@@ -65,6 +65,7 @@ ul:has(.addr-row) { padding-left: 1rem; }
 .chip i { color: var(--muted); font-size: .75rem; font-style: normal; margin-right: .25rem; }
 .cands { min-height: 2.6rem; }
 input.word-input { width: 13ch; max-width: 100%; }
+textarea.phrase-input { min-height: 6rem; word-break: normal; overflow-wrap: anywhere; resize: vertical; }
 .pick-row { margin: .75rem 0; } .pick-row .label { display: block; font-size: .9rem; color: var(--muted); }
 .words { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; padding: 0; list-style: none; counter-reset: w; }
 .words li { counter-increment: w; padding: .4rem; background: var(--bg-alt); border-radius: 6px; font-family: ui-monospace, Menlo, monospace; }
