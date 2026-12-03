@@ -28,6 +28,14 @@ test('ブラウザ文脈: 生成の入口が無い。復元でアカウントを
   await expect(page.getByRole('heading', { name: 'ウォレットを用意する' })).toBeVisible();
   await expect(page.getByRole('button', { name: '生成する' })).toHaveCount(0);
 
+  // 「新しく作る」は、ブラウザで作れない理由と、アプリへの案内を出す（生成はしない）
+  await page.getByRole('button', { name: '新しく作る' }).click();
+  await expect(page.getByRole('heading', { name: '新しいウォレットはアプリで作ります' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'アプリの画面を開く' })).toHaveAttribute('href', '/app/');
+  await expect(page.getByRole('button', { name: '生成する' })).toHaveCount(0);
+  await page.getByRole('button', { name: '戻る' }).click();
+  await expect(page.getByRole('heading', { name: 'ウォレットを用意する' })).toBeVisible();
+
   // 直接 URL で生成・書き出しの画面へ行こうとしても、入口に戻る
   await page.goto('/#/create');
   await expect(page.getByRole('heading', { name: 'ウォレットを用意する' })).toBeVisible();
@@ -193,4 +201,27 @@ test('復元: シードフレーズ・WIF のどちらの画面にも QR リー�
     await page.getByRole('button', { name: 'キャンセル', exact: true }).click();
     await expect(page.locator('.scanner')).toHaveCount(0);
   }
+});
+
+test('捕まえなかった例外: 相談の案内を出す（どこにも送らない）。鍵のような文字列は伏せる', async ({ browser }) => {
+  const { page } = await newContext(browser, 'browser');
+  const requests: string[] = [];
+  page.on('request', (r) => requests.push(r.url()));
+  await page.goto('/');
+  await acceptTerms(page);
+  await expect(page.getByRole('heading', { name: 'ウォレットを用意する' })).toBeVisible();
+  const before = requests.length;
+  // newContext は pageerror で試験を失敗させるので、この試験だけ外す（例外を起こすのが目的）
+  page.removeAllListeners('pageerror');
+  await page.evaluate(() => setTimeout(() => { throw new Error(`boom ${'K'.repeat(52)}`); }));
+  await expect(page.getByText('予期しないエラーが起きました', { exact: false })).toBeVisible();
+  await page.getByText('解決しないときは（運営者への相談）').click();
+  const report = page.locator('.uncaught pre');
+  await expect(report).toContainText('context: browser / network: mainnet');
+  await expect(report).toContainText('error: uncaught: Error: boom […]');
+  await expect(report).not.toContainText('KKKK');
+  await expect(page.getByRole('link', { name: 'GitHub で相談する（Issues）' })).toHaveAttribute('href', 'https://github.com/namuyan/pseudo-mpurse/issues');
+  expect(requests.length).toBe(before); // 送信しない
+  await page.locator('.uncaught').getByRole('button', { name: '閉じる' }).click();
+  await expect(page.locator('.uncaught')).toHaveCount(0);
 });

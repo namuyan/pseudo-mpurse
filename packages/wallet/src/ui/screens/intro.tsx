@@ -48,14 +48,36 @@ export function Install() {
   );
 }
 
-/** ブラウザ文脈で Vault が無いとき。「新しく作る」は出さない（08 章 2.1）。 */
+/**
+ * ブラウザ文脈で Vault が無いとき。シードはここでは作らない（08 章 2.1）。
+ * 「新しく作る」を押すと、ブラウザで作れない理由と、アプリで作ってから取り込む手順を出す（2026-12-03、利用者の要望）。
+ */
 export function Gate() {
   const { t, go } = useApp();
+  const [explain, setExplain] = useState(false);
+
+  if (explain) {
+    return (
+      <Screen title={t('gate.createTitle')} back={() => setExplain(false)}>
+        <p>{t('gate.createWhy')}</p>
+        <p class="muted">{t('gate.createWhyDetail')}</p>
+        <ol class="steps">
+          <li>{t('gate.createStep1')}<br /><span class="muted">{isIos() ? t('install.ios') : t('install.android')}</span></li>
+          <li>{t('gate.createStep2')}</li>
+          <li>{t('gate.createStep3')}</li>
+        </ol>
+        <a class="btn" href={appUrl}>{t('gate.openApp')}</a>
+        <p class="muted">{t('gate.afterCreate')}</p>
+        <button class="secondary" onClick={() => go('transfer')}>{t('gate.importFromApp')}</button>
+      </Screen>
+    );
+  }
+
   return (
     <Screen title={t('gate.title')}>
       <p class="muted">{t('ctx.noVault')}</p>
-      <a class="btn" href={appUrl}>{t('gate.install')}</a>
-      <p class="muted">{t('gate.installNote')}</p>
+      <button onClick={() => setExplain(true)}>{t('gate.create')}</button>
+      <p class="muted">{t('gate.createNote')}</p>
       <button onClick={() => go('transfer')}>{t('gate.importFromApp')}</button>
       <p class="muted">{t('gate.importNote')}</p>
       <button class="secondary" onClick={() => go('restore')}>{t('gate.restore')}</button>
