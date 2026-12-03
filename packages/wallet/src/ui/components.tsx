@@ -2,6 +2,8 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { describeError, type ErrorText } from '../errors.ts';
 import { errorMessage } from '../i18n.ts';
+import { buildReport, errorSummary, needsHelp } from '../error-report.ts';
+import { EXTERNAL_LINKS } from '../routes.ts';
 import { addressColor } from '@pseudo-mpurse/core';
 import { cleanPasted, formatBytes, MAX_PASTE_LENGTH, passwordState, splitAddress, takeWords, wordCandidates } from '../ui-logic.ts';
 import { useApp } from './app.ts';
@@ -42,7 +44,39 @@ export function useAction() {
 
 export function ErrorLine(props: { error: ErrorText | null }) {
   const { t } = useApp();
-  return props.error ? <p class="warn" role="alert">{errorMessage(t, props.error)}</p> : null;
+  if (!props.error) return null;
+  return (
+    <>
+      <p class="warn" role="alert">{errorMessage(t, props.error)}</p>
+      {needsHelp(props.error) && <ErrorHelp summary={errorSummary(props.error)} />}
+    </>
+  );
+}
+
+/**
+ * 想定外のエラーの相談の案内（09 章 5.1）。どこにも送らない。相談に貼る文字列を画面に出し、利用者がコピーして、
+ * 運営者（GitHub の Issues）に相談する。シード・秘密鍵・パスワードを送らないよう、毎回注意を出す。
+ */
+export function ErrorHelp(props: { summary: string }) {
+  const { t, version, gate, network } = useApp();
+  // 文字列は、案内を開いた時点のもの（日時・画面）で固定する
+  const [report] = useState(() =>
+    buildReport(props.summary, { version, context: gate.context, network, hash: location.hash, time: new Date(), userAgent: navigator.userAgent }),
+  );
+  return (
+    <details class="help">
+      <summary>{t('help.title')}</summary>
+      <p class="muted">{t('help.retry')}</p>
+      <p>{t('help.ask')}</p>
+      <pre class="message mono">{report}</pre>
+      <CopyButton text={report} label="help.copy" secondary />
+      <p class="warn">{t('help.never')}</p>
+      <p>
+        <ExternalLink href={EXTERNAL_LINKS.issues}>{t('help.issues')}</ExternalLink>
+      </p>
+      <p class="muted">{t('help.issuesNote')}</p>
+    </details>
+  );
 }
 
 export function Field(props: { label: string; children: ComponentChildren }) {

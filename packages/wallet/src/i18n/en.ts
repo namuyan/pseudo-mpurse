@@ -274,6 +274,15 @@ export const en = {
   'bar.locked': 'Locked',
   'bar.lock': 'Lock',
 
+  // 想定外のエラーの相談の案内（どこにも送らない。09 章 5.1）
+  'help.title': 'If the problem continues (ask the operator)',
+  'help.retry': 'Please wait a moment and try again. This can be caused by the network.',
+  'help.ask': 'If it keeps happening, copy the text below and ask the operator. It contains only what is shown here and is never sent automatically.',
+  'help.copy': 'Copy the text for the inquiry',
+  'help.never': 'Never send your seed phrase, private key (WIF), password or transfer text to anyone. The operator will never ask for them.',
+  'help.issues': 'Ask on GitHub (Issues)',
+  'help.issuesNote': 'GitHub Issues can be read by anyone. Do not write anything other than the text above.',
+  'help.uncaught': 'An unexpected error occurred. If the screen does not work properly, please reload the page.',
   'error.unknown': 'Error: {{message}}',
   'error.locked': 'The wallet is locked. Enter your password.',
   'error.wrongPassword': 'Wrong password',

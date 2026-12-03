@@ -202,3 +202,26 @@ test('復元: シードフレーズ・WIF のどちらの画面にも QR リー�
     await expect(page.locator('.scanner')).toHaveCount(0);
   }
 });
+
+test('捕まえなかった例外: 相談の案内を出す（どこにも送らない）。鍵のような文字列は伏せる', async ({ browser }) => {
+  const { page } = await newContext(browser, 'browser');
+  const requests: string[] = [];
+  page.on('request', (r) => requests.push(r.url()));
+  await page.goto('/');
+  await acceptTerms(page);
+  await expect(page.getByRole('heading', { name: 'ウォレットを用意する' })).toBeVisible();
+  const before = requests.length;
+  // newContext は pageerror で試験を失敗させるので、この試験だけ外す（例外を起こすのが目的）
+  page.removeAllListeners('pageerror');
+  await page.evaluate(() => setTimeout(() => { throw new Error(`boom ${'K'.repeat(52)}`); }));
+  await expect(page.getByText('予期しないエラーが起きました', { exact: false })).toBeVisible();
+  await page.getByText('解決しないときは（運営者への相談）').click();
+  const report = page.locator('.uncaught pre');
+  await expect(report).toContainText('context: browser / network: mainnet');
+  await expect(report).toContainText('error: uncaught: Error: boom […]');
+  await expect(report).not.toContainText('KKKK');
+  await expect(page.getByRole('link', { name: 'GitHub で相談する（Issues）' })).toHaveAttribute('href', 'https://github.com/namuyan/pseudo-mpurse/issues');
+  expect(requests.length).toBe(before); // 送信しない
+  await page.locator('.uncaught').getByRole('button', { name: '閉じる' }).click();
+  await expect(page.locator('.uncaught')).toHaveCount(0);
+});

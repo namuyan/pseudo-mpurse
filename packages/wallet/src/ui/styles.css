@@ -113,3 +113,7 @@ pre.message { white-space: pre-wrap; word-break: break-word; max-height: 40vh; o
 .divider { border: 0; border-top: 2px solid var(--border); margin: 1.25rem 0; }
 /* ブラウザ文脈の「新しく作る」の手順（intro.tsx） */
 ol.steps { padding-left: 1.4em; } ol.steps li { margin: .5rem 0; }
+/* 想定外のエラーの相談の案内（components.tsx の ErrorHelp） */
+details.help { margin: .4rem 0 .8rem; padding: .5rem .75rem; border: 1px solid var(--border); border-radius: 8px; }
+details.help summary { cursor: pointer; font-weight: 600; }
+.uncaught { margin: .5rem 1rem; }
