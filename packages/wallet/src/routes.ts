@@ -122,6 +122,8 @@ export const BLOCKED_DURING_REQUEST: readonly Route[] = ['export', 'transfer', '
 /** 外へ出てよいリンクの許可リスト（08 章 2.1）。エクスプローラーの URL は、検証済みの txid・アドレスから作る。 */
 export const EXTERNAL_LINKS = {
   source: 'https://github.com/namuyan/pseudo-mpurse',
+  /** 想定外のエラーの相談先（09 章 5.1）。 */
+  issues: 'https://github.com/namuyan/pseudo-mpurse/issues',
 } as const;
 
 const TXID = /^[0-9a-f]{64}$/u;

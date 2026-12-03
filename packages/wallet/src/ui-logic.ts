@@ -84,6 +84,25 @@ export function phraseState(count: number, version: 'Bip39' | 'Electrum1', isVal
   return isValid() ? 'valid' : 'invalid';
 }
 
+/**
+ * まとめて入力されたシードフレーズ（空白・改行区切り）を読む。語の決め方は `resolveWord`。`count` は入力された語数、
+ * `words` は決まった語、`unknown` は単語表の語に決められない入力（打ち間違いの可能性。`position` は 1 から数える）。
+ */
+export function readPhrase(list: readonly string[], text: string): { count: number; words: string[]; unknown: { position: number; token: string }[] } {
+  const tokens = text.split(/[\s\u3000]+/).filter((x) => x !== '');
+  const words: string[] = [];
+  const unknown: { position: number; token: string }[] = [];
+  tokens.forEach((token, i) => {
+    const w = resolveWord(list, token);
+    if (w === null) unknown.push({ position: i + 1, token });
+    else words.push(w);
+  });
+  return { count: tokens.length, words, unknown };
+}
+
+/** 打ち間違いを指摘し始める語数（シードフレーズの最小の語数）。 */
+export const MIN_PHRASE_WORDS = 12;
+
 /** 入力した単語が合っているか（大文字小文字・前後の空白・合成の違いを無視する）。 */
 export const wordMatches = (expected: string, input: string): boolean =>
   expected.normalize('NFKD').toLowerCase() === input.normalize('NFKD').trim().toLowerCase();

@@ -9,8 +9,12 @@ test('引っ越し: Mona の全額を送り、再読み込みの後は同じ取�
   await createWallet(page);
   await page.getByRole('link', { name: '設定' }).click();
   await page.getByRole('button', { name: '引っ越し（Sweep）' }).click();
+  // 画面が切り替わるのを待つ（設定画面にも input.mono（API の URL）があり、先に入力すると送り先が空のままになる）
+  await expect(page.getByRole('heading', { name: '引っ越し（Sweep）' })).toBeVisible();
   // 送り先: このウォレットにアカウントは 1 つなので「他のアドレス」
-  await page.locator('input.mono').first().fill(ADDRESS_1);
+  const destination = page.locator('input.mono').first();
+  await destination.fill(ADDRESS_1);
+  await expect(destination).toHaveValue(ADDRESS_1);
   await expect(page.getByRole('button', { name: '移すものを確かめる' })).toBeDisabled(); // 自分の管理の確認が無い
   await page.getByText('このアドレスは自分が管理しています').click();
   await page.getByRole('button', { name: '移すものを確かめる' }).click();

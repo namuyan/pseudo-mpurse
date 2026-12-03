@@ -21,6 +21,8 @@ import { UnlockSession } from '../unlock.ts';
 import { IdbVaultStore } from '../vault-store-idb.ts';
 import { WalletService } from '../wallet-service.ts';
 import { AppCtx, type App as AppValue } from './app.ts';
+import { ErrorHelp } from './components.tsx';
+import { uncaughtSummary } from '../error-report.ts';
 import { Accounts, Export } from './screens/manage.tsx';
 import { Connect, Gate, Install, Terms } from './screens/intro.tsx';
 import { Info, Settings as SettingsScreen } from './screens/settings.tsx';
@@ -86,6 +88,8 @@ export function App() {
   const [installSkipped, setInstallSkipped] = useState(false);
   const [apiOffline, setApiOffline] = useState(false);
   const [, setRequestTick] = useState(0);
+  // 捕まえなかった例外（最初の 1 件）。閉じるまで、相談の案内を出す（09 章 5.1。どこにも送らない）
+  const [uncaught, setUncaught] = useState<string | null>(null);
 
   const refresh = async (): Promise<void> => {
     setVault(await service.status());
@@ -112,7 +116,13 @@ export function App() {
     window.addEventListener('message', onMessage);
     const unsubscribe = broker.subscribe(() => setRequestTick((n) => n + 1));
     broker.sendReady();
+    const onError = (e: ErrorEvent) => setUncaught((u) => u ?? uncaughtSummary(e.error ?? e.message));
+    const onRejection = (e: PromiseRejectionEvent) => setUncaught((u) => u ?? uncaughtSummary(e.reason));
+    window.addEventListener('error', onError);
+    window.addEventListener('unhandledrejection', onRejection);
     return () => {
+      window.removeEventListener('error', onError);
+      window.removeEventListener('unhandledrejection', onRejection);
       window.removeEventListener('message', onMessage);
       unsubscribe();
       window.removeEventListener('hashchange', onHash);
@@ -191,6 +201,13 @@ export function App() {
         {broker.attached && broker.origin !== null && route !== 'terms' && (
           // 要求元のオリジンを、常に見える位置に出す（スクロールしても消えない。08 章 1）。
           <div class="origin-bar mono">{t('request.origin', { origin: broker.origin })}</div>
+        )}
+        {uncaught !== null && (
+          <div class="notice caution-box uncaught" role="alert">
+            <p class="warn">{t('help.uncaught')}</p>
+            <ErrorHelp summary={uncaught} />
+            <button class="secondary" onClick={() => setUncaught(null)}>{t('common.close')}</button>
+          </div>
         )}
         {broker.outdated ? <ShimOutdated /> : renderRoute(route)}
         {vault === 'unlocked' && !gate.request && (

@@ -2,8 +2,10 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { describeError, type ErrorText } from '../errors.ts';
 import { errorMessage } from '../i18n.ts';
+import { buildReport, errorSummary, needsHelp } from '../error-report.ts';
+import { EXTERNAL_LINKS } from '../routes.ts';
 import { addressColor } from '@pseudo-mpurse/core';
-import { cleanPasted, formatBytes, MAX_PASTE_LENGTH, passwordState, splitAddress, takeWords, wordCandidates } from '../ui-logic.ts';
+import { cleanPasted, formatBytes, MAX_PASTE_LENGTH, passwordState, splitAddress, wordCandidates, MIN_PHRASE_WORDS, readPhrase } from '../ui-logic.ts';
 import { useApp } from './app.ts';
 import { counterblockLimiter } from '../limiters.ts';
 import { Progress, type ProgressInfo } from './progress.tsx';
@@ -42,7 +44,39 @@ export function useAction() {
 
 export function ErrorLine(props: { error: ErrorText | null }) {
   const { t } = useApp();
-  return props.error ? <p class="warn" role="alert">{errorMessage(t, props.error)}</p> : null;
+  if (!props.error) return null;
+  return (
+    <>
+      <p class="warn" role="alert">{errorMessage(t, props.error)}</p>
+      {needsHelp(props.error) && <ErrorHelp summary={errorSummary(props.error)} />}
+    </>
+  );
+}
+
+/**
+ * 想定外のエラーの相談の案内（09 章 5.1）。どこにも送らない。相談に貼る文字列を画面に出し、利用者がコピーして、
+ * 運営者（GitHub の Issues）に相談する。シード・秘密鍵・パスワードを送らないよう、毎回注意を出す。
+ */
+export function ErrorHelp(props: { summary: string }) {
+  const { t, version, gate, network } = useApp();
+  // 文字列は、案内を開いた時点のもの（日時・画面）で固定する
+  const [report] = useState(() =>
+    buildReport(props.summary, { version, context: gate.context, network, hash: location.hash, time: new Date(), userAgent: navigator.userAgent }),
+  );
+  return (
+    <details class="help">
+      <summary>{t('help.title')}</summary>
+      <p class="muted">{t('help.retry')}</p>
+      <p>{t('help.ask')}</p>
+      <pre class="message mono">{report}</pre>
+      <CopyButton text={report} label="help.copy" secondary />
+      <p class="warn">{t('help.never')}</p>
+      <p>
+        <ExternalLink href={EXTERNAL_LINKS.issues}>{t('help.issues')}</ExternalLink>
+      </p>
+      <p class="muted">{t('help.issuesNote')}</p>
+    </details>
+  );
 }
 
 export function Field(props: { label: string; children: ComponentChildren }) {
@@ -226,18 +260,16 @@ export function PersistLine() {
 
 /**
  * 単語の入力: 2 文字以上を入力すると候補（6 つまで）が出る。候補を押すか、候補が 1 つのとき Enter で登録する（打ち間違いを減らす）。
- * 「空白で区切って入力」を選ぶと、空白（半角・全角）で区切った入力・貼り付けから、決まった語を続けて登録する。
- * `onPick` には、登録する語（1 語以上）が渡る。`limit` は、あと登録できる語数。
+ * `onPick` には、登録する語が渡る。まとめて入力する欄は `PhraseInput`。
  */
-export function WordPicker(props: { list: readonly string[]; limit: number; onPick: (words: string[]) => void }) {
+export function WordPicker(props: { list: readonly string[]; onPick: (word: string) => void }) {
   const { t } = useApp();
   const [input, setInput] = useState('');
-  const [spaced, setSpaced] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const candidates = wordCandidates(props.list, input);
-  const pick = (words: string[], rest = '') => {
-    props.onPick(words);
-    setInput(rest);
+  const pick = (word: string) => {
+    props.onPick(word);
+    setInput('');
     field.current?.focus();
   };
   return (
@@ -249,33 +281,60 @@ export function WordPicker(props: { list: readonly string[]; limit: number; onPi
         autocapitalize="none"
         enterkeyhint="done"
         spellcheck={false}
-        placeholder={t(spaced ? 'seed.inputPlaceholderSpaced' : 'seed.inputPlaceholder')}
+        placeholder={t('seed.inputPlaceholder')}
         value={input}
-        onInput={(e) => {
-          const value = e.currentTarget.value;
-          if (!spaced) return setInput(value);
-          const { words, rest } = takeWords(props.list, value, props.limit);
-          if (words.length > 0) pick(words, rest);
-          else setInput(value);
-        }}
+        onInput={(e) => setInput(e.currentTarget.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && candidates.length === 1) {
             e.preventDefault();
-            pick([candidates[0]!]);
+            pick(candidates[0]!);
           }
         }}
       />
       <div class="chips cands">
         {candidates.map((w) => (
-          <button key={w} class="cand" onClick={() => pick([w])}>
+          <button key={w} class="cand" onClick={() => pick(w)}>
             {w}
           </button>
         ))}
       </div>
-      {props.limit > 1 && (
-        <label class="check">
-          <input type="checkbox" checked={spaced} onChange={(e) => setSpaced(e.currentTarget.checked)} /> {t('seed.spaced')}
-        </label>
+    </div>
+  );
+}
+
+/**
+ * シードフレーズをまとめて入力する欄（空白・改行区切り）。入力の途中では警告を出さず、語数だけを示す。
+ * 12 語以上あって欄を離れたら、単語表にない入力（打ち間違いの可能性）を指摘する。
+ */
+export function PhraseInput(props: { list: readonly string[]; value: string; valid: boolean; onChange: (v: string) => void }) {
+  const { t } = useApp();
+  const [focused, setFocused] = useState(false);
+  const { count, unknown } = readPhrase(props.list, props.value);
+  return (
+    <div>
+      <textarea
+        class="phrase-input"
+        rows={3}
+        aria-label={t('seed.phrase')}
+        autocomplete="off"
+        autocapitalize="none"
+        autocorrect="off"
+        spellcheck={false}
+        placeholder={t('seed.inputPlaceholderSpaced')}
+        value={props.value}
+        onInput={(e) => props.onChange(e.currentTarget.value)}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+      />
+      <p class="muted">
+        {t('seed.wordCount', { value: String(count) })}
+        {props.valid && <span role="status"> ✓ {t('seed.phraseOk')}</span>}
+      </p>
+      {!focused && count >= MIN_PHRASE_WORDS && unknown.length > 0 && (
+        <div class="muted">
+          <p>{t('seed.typo')}</p>
+          <ul>{unknown.map((u) => <li key={u.position}>{t('seed.typoItem', { position: String(u.position), word: u.token })}</li>)}</ul>
+        </div>
       )}
     </div>
   );

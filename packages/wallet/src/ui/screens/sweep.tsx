@@ -293,7 +293,7 @@ function Reseed(props: { back: () => void; done: (pairs: { from: string; to: str
               {answers[i] !== '' ? (
                 <div class="chips"><button class="secondary" onClick={() => setAnswers(answers.map((a, k) => (k >= i ? '' : a)))}>{answers[i]}</button></div>
               ) : i === next ? (
-                <WordPicker list={BIP39_WORDLISTS.english} limit={1} onPick={([w]) => setAnswers(answers.map((a, k) => (k === i ? w! : a)))} />
+                <WordPicker list={BIP39_WORDLISTS.english} onPick={(w) => setAnswers(answers.map((a, k) => (k === i ? w : a)))} />
               ) : (
                 <span class="muted">—</span>
               )}

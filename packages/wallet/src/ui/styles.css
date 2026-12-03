@@ -32,6 +32,9 @@ html, body { margin: 0; touch-action: pan-x pan-y; /* ピンチ（拡大）を�
 main { flex: 1; padding: 1rem; }
 h1 { font-size: 1.3rem; margin: .25rem 0 1rem; }
 h2 { font-size: 1.05rem; margin: 1.25rem 0 .5rem; }
+/* 利用規約の画面のマスコットと標語。フォントは端末にあるものだけを使う（外部から読み込まない）。 */
+.mascot { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.motto { margin: .25rem 0 1.25rem; text-align: center; font: italic 600 1.35rem/1.4 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif; letter-spacing: .02em; }
 p { margin: .5rem 0; }
 .muted { color: var(--muted); font-size: .9rem; }
 .warn { color: var(--danger); font-weight: 600; }
@@ -65,6 +68,7 @@ ul:has(.addr-row) { padding-left: 1rem; }
 .chip i { color: var(--muted); font-size: .75rem; font-style: normal; margin-right: .25rem; }
 .cands { min-height: 2.6rem; }
 input.word-input { width: 13ch; max-width: 100%; }
+textarea.phrase-input { min-height: 6rem; word-break: normal; overflow-wrap: anywhere; resize: vertical; }
 .pick-row { margin: .75rem 0; } .pick-row .label { display: block; font-size: .9rem; color: var(--muted); }
 .words { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; padding: 0; list-style: none; counter-reset: w; }
 .words li { counter-increment: w; padding: .4rem; background: var(--bg-alt); border-radius: 6px; font-family: ui-monospace, Menlo, monospace; }
@@ -111,3 +115,9 @@ pre.message { white-space: pre-wrap; word-break: break-word; max-height: 40vh; o
 .transfer-steps { border: 1px solid var(--border); border-radius: 8px; padding: .4rem .75rem; margin: .75rem 0; }
 .transfer-steps p { margin: .35rem 0; } .transfer-steps .step-warn { color: var(--danger); font-size: .8rem; margin: .1rem 0 .5rem 1.4em; } .transfer-steps .step-warn .icon { margin-right: .25em; }
 .divider { border: 0; border-top: 2px solid var(--border); margin: 1.25rem 0; }
+/* ブラウザ文脈の「新しく作る」の手順（intro.tsx） */
+ol.steps { padding-left: 1.4em; } ol.steps li { margin: .5rem 0; }
+/* 想定外のエラーの相談の案内（components.tsx の ErrorHelp） */
+details.help { margin: .4rem 0 .8rem; padding: .5rem .75rem; border: 1px solid var(--border); border-radius: 8px; }
+details.help summary { cursor: pointer; font-weight: 600; }
+.uncaught { margin: .5rem 1rem; }

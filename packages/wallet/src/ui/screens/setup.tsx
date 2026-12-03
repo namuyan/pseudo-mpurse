@@ -11,9 +11,9 @@ import {
   type SeedSpec,
   type SeedVersion,
 } from '@pseudo-mpurse/core';
-import { DiffersNotice, ErrorLine, Field, NewPassword, Screen, WordPicker, passwordOk, useAction } from '../components.tsx';
+import { DiffersNotice, ErrorLine, Field, NewPassword, PhraseInput, Screen, WordPicker, passwordOk, useAction } from '../components.tsx';
 import { useApp } from '../app.ts';
-import { maxPhraseWords, parseSeedQr, parseWifQr, phraseState, pickPositions, wordMatches } from '../../ui-logic.ts';
+import { maxPhraseWords, parseSeedQr, parseWifQr, phraseState, pickPositions, readPhrase, takeWords, wordMatches } from '../../ui-logic.ts';
 import { QrScanButton } from '../qr.tsx';
 import type { MessageKey } from '../../i18n.ts';
 
@@ -161,7 +161,7 @@ export function Create() {
                 <button class="secondary" onClick={() => { setAnswers(answers.map((a, k) => (k >= i ? '' : a))); setCheckWrong(false); }}>{answers[i]}</button>
               </div>
             ) : i === next ? (
-              <WordPicker list={list} limit={1} onPick={([w]) => setAnswers(answers.map((a, k) => (k === i ? w! : a)))} />
+              <WordPicker list={list} onPick={(w) => setAnswers(answers.map((a, k) => (k === i ? w : a)))} />
             ) : (
               <span class="muted">—</span>
             )}
@@ -207,13 +207,15 @@ export function Create() {
 
 type RestoreTab = 'seed' | 'wif' | 'file';
 
-/** 復元（どちらの文脈でも可）: シードフレーズ・WIF・バックアップファイル。シードフレーズは、候補から 1 語ずつ登録する。 */
+/** 復元（どちらの文脈でも可）: シードフレーズ・WIF・バックアップファイル。シードフレーズは、候補から 1 語ずつ登録するか、まとめて入力する。 */
 export function Restore() {
   const { t, service, gate, network, go, refresh } = useApp();
   const [tab, setTab] = useState<RestoreTab>('seed');
   const [version, setVersion] = useState<SeedVersion>('Bip39');
   const [language, setLanguage] = useState<Bip39Language>('english');
-  const [phrase, setPhrase] = useState<string[]>([]);
+  const [phrase, setPhrase] = useState<string[]>([]); // 1 語ずつ登録した語
+  const [spaced, setSpaced] = useState(false); // まとめて入力する
+  const [bulk, setBulk] = useState(''); // まとめて入力した文字列
   const [basePath, setBasePath] = useState('');
   const [wif, setWif] = useState('');
   const [file, setFile] = useState('');
@@ -224,9 +226,11 @@ export function Restore() {
   const action = useAction();
 
   const path = basePath.trim() !== '' ? basePath.trim() : version === 'Electrum1' ? ELECTRUM1_PATH : defaultBip39Path(network);
-  const mnemonic = phrase.join(' ');
-  // 必要な語数に達したとき、シードフレーズとして正しいか（導出パスの誤りは別に扱う）
-  const state = phraseState(phrase.length, version, () => seedProblem({ seedVersion: version, mnemonic, basePath: path }) !== 'mnemonic');
+  const read = readPhrase(wordList(version, language), bulk);
+  const words = spaced ? read.words : phrase;
+  const mnemonic = words.join(' ');
+  // 必要な語数に達したとき、シードフレーズとして正しいか（導出パスの誤りは別に扱う）。まとめて入力では、決まらない入力があれば未完成
+  const state = spaced && read.unknown.length > 0 ? 'incomplete' : phraseState(words.length, version, () => seedProblem({ seedVersion: version, mnemonic, basePath: path }) !== 'mnemonic');
   const seedReady = state === 'valid';
 
   async function done() {
@@ -254,6 +258,15 @@ export function Restore() {
     setProblem(null);
   };
 
+  const changeSpaced = (on: boolean) => {
+    const list = wordList(version, language);
+    // 切り替えても入力を引き継ぐ。1 語ずつへ戻すときは、先頭から決まる語まで
+    if (!on) setPhrase(takeWords(list, `${bulk} `, maxPhraseWords(version)).words);
+    else if (takeWords(list, `${bulk} `, maxPhraseWords(version)).words.join(' ') !== phrase.join(' ')) setBulk(phrase.join(' '));
+    setSpaced(on);
+    setProblem(null);
+  };
+
   return (
     <Screen title={t('restore.title')} back={() => go(gate.context === 'app' ? 'create' : 'gate')}>
       <div class="tabs">{tabs.map(([id, key]) => <button key={id} class={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{t(key)}</button>)}</div>
@@ -277,22 +290,32 @@ export function Restore() {
             if (words === null) return setProblem('restore.qrInvalid');
             setProblem(null);
             setPhrase(words); // 読み取った語で、登録をやり直す
+            setBulk(words.join(' '));
           }} />
-          <p class="muted">{t('seed.pickHint')}</p>
-          <p class="muted">{t('seed.registered', { value: String(phrase.length) })}</p>
-          <div class="chips">
-            {phrase.length === 0 && <span class="muted">{t('seed.noneRegistered')}</span>}
-            {phrase.map((w, i) => <span class="chip" key={i}><i>{i + 1}</i>{w}</span>)}
-          </div>
-          {state === 'invalid' && <p class="warn">{t('seed.invalidPhrase')}</p>}
-          {!seedReady && phrase.length < maxPhraseWords(version) && <WordPicker list={wordList(version, language)} limit={maxPhraseWords(version) - phrase.length} onPick={(ws) => setPhrase([...phrase, ...ws])} />}
-          {phrase.length > 0 && (
-            <div class="row">
-              <button class="secondary" onClick={() => setPhrase(phrase.slice(0, -1))}>{t('seed.undo')}</button>
-              {(state === 'invalid' || phrase.length >= maxPhraseWords(version)) && !seedReady && (
-                <button class="danger" onClick={() => setPhrase([])}>{t('seed.clearAll')}</button>
+          <label class="check">
+            <input type="checkbox" checked={spaced} onChange={(e) => changeSpaced(e.currentTarget.checked)} /> {t('seed.spaced')}
+          </label>
+          {spaced ? (
+            <PhraseInput list={wordList(version, language)} value={bulk} valid={seedReady} onChange={(v) => { setBulk(v); setProblem(null); }} />
+          ) : (
+            <>
+              <p class="muted">{t('seed.pickHint')}</p>
+              <p class="muted">{t('seed.registered', { value: String(phrase.length) })}</p>
+              <div class="chips">
+                {phrase.length === 0 && <span class="muted">{t('seed.noneRegistered')}</span>}
+                {phrase.map((w, i) => <span class="chip" key={i}><i>{i + 1}</i>{w}</span>)}
+              </div>
+              {state === 'invalid' && <p class="warn">{t('seed.invalidPhrase')}</p>}
+              {!seedReady && phrase.length < maxPhraseWords(version) && <WordPicker list={wordList(version, language)} onPick={(w) => setPhrase([...phrase, w])} />}
+              {phrase.length > 0 && (
+                <div class="row">
+                  <button class="secondary" onClick={() => setPhrase(phrase.slice(0, -1))}>{t('seed.undo')}</button>
+                  {(state === 'invalid' || phrase.length >= maxPhraseWords(version)) && !seedReady && (
+                    <button class="danger" onClick={() => setPhrase([])}>{t('seed.clearAll')}</button>
+                  )}
+                </div>
               )}
-            </div>
+            </>
           )}
           <details>
             <summary>{t('seed.advanced')}</summary>
