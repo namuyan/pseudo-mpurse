@@ -255,3 +255,17 @@ test('捕まえなかった例外: 相談の案内を出す（どこにも送ら
   await page.locator('.uncaught').getByRole('button', { name: '閉じる' }).click();
   await expect(page.locator('.uncaught')).toHaveCount(0);
 });
+
+test('利用の同意: マスコットと標語が出て、詳細を開いて戻れる', async ({ browser }) => {
+  const { page } = await newContext(browser, 'browser');
+  await page.goto('/');
+  // 画像が実際に読み込めること（CSP・パス）
+  await expect.poll(() => page.getByRole('img', { name: 'Monakeys' }).evaluate((e) => (e as HTMLImageElement).naturalWidth)).toBe(192);
+  await expect(page.getByText('“Don’t trust, verify.”')).toBeVisible();
+  await page.getByRole('button', { name: '詳細' }).click();
+  await expect(page.getByRole('heading', { name: 'ご利用にあたって（詳細）' })).toBeVisible();
+  await expect(page.locator('main section')).toHaveCount(7);
+  await page.getByRole('button', { name: '戻る', exact: true }).click();
+  await acceptTerms(page);
+  await expect(page.getByRole('heading', { name: 'ウォレットを用意する' })).toBeVisible();
+});

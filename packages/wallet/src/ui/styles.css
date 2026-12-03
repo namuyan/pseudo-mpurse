@@ -32,6 +32,9 @@ html, body { margin: 0; touch-action: pan-x pan-y; /* ピンチ（拡大）を�
 main { flex: 1; padding: 1rem; }
 h1 { font-size: 1.3rem; margin: .25rem 0 1rem; }
 h2 { font-size: 1.05rem; margin: 1.25rem 0 .5rem; }
+/* 利用規約の画面のマスコットと標語。フォントは端末にあるものだけを使う（外部から読み込まない）。 */
+.mascot { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.motto { margin: .25rem 0 1.25rem; text-align: center; font: italic 600 1.35rem/1.4 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif; letter-spacing: .02em; }
 p { margin: .5rem 0; }
 .muted { color: var(--muted); font-size: .9rem; }
 .warn { color: var(--danger); font-weight: 600; }
