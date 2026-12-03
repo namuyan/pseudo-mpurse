@@ -22,7 +22,7 @@ test('鍵・取引の hex・アドレスのような長い英数字の並びは�
 });
 
 test('改行・制御文字・向きの制御は空白にし、長いものは切る', () => {
-  assert.equal(sanitizeMessage('a\nb‮ c\t\u0000d'), 'a b c d');
+  assert.equal(sanitizeMessage('a\nb\u202e c\t\u0000d'), 'a b c d');
   const long = sanitizeMessage('word '.repeat(200));
   assert.ok(long.length <= 301 && long.endsWith('…'));
 });
