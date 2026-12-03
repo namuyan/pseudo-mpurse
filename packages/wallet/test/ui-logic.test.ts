@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sweepFeeEstimateSat, ASSET_SELECT_MAX, assetLabel, searchAssets, assetList, assetNote, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, parseSeedQr, parseWifQr, wordCandidates, wordMatches, amountText, escapeInvisible, historyTime, parsePayment, paymentAsset, trimAmount, remainingMinutes } from '../src/ui-logic.ts';
+import { sweepFeeEstimateSat, ASSET_SELECT_MAX, assetLabel, searchAssets, assetList, assetNote, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, parseSeedQr, parseWifQr, wordCandidates, wordMatches, readPhrase, amountText, escapeInvisible, historyTime, parsePayment, paymentAsset, trimAmount, remainingMinutes } from '../src/ui-logic.ts';
 
 test('控えの確認の位置: 重ならず昇順。乱数に依らず条件を満たす', () => {
   for (let i = 0; i < 200; i++) {
@@ -142,6 +142,12 @@ test('takeWords: 空白で区切った語を順に取り出す。途中の語は
   assert.deepEqual(takeWords(WORDS, 'abandon able zoo ', 2), { words: ['abandon', 'able'], rest: 'zoo' }); // 上限
   assert.deepEqual(takeWords(WORDS, ' abandon ', 5), { words: ['abandon'], rest: '' }); // 先頭の空白
   assert.deepEqual(takeWords(WORDS, 'abo', 5), { words: [], rest: 'abo' });
+});
+
+test('readPhrase: 語数・決まった語・単語表にない入力（位置は 1 から）', () => {
+  assert.deepEqual(readPhrase(WORDS, ''), { count: 0, words: [], unknown: [] });
+  assert.deepEqual(readPhrase(WORDS, '  Abandon\u3000able\nzoo '), { count: 3, words: ['abandon', 'able', 'zoo'], unknown: [] });
+  assert.deepEqual(readPhrase(WORDS, 'abandon xyz zoo'), { count: 3, words: ['abandon', 'zoo'], unknown: [{ position: 2, token: 'xyz' }] });
 });
 
 const MAIN = 'MKdqxpWJ1ZbtBhwjV7f61BrHFACtSfe4Jn';

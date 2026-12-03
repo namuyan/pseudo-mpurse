@@ -108,7 +108,7 @@ test('復元: 候補から登録する。語が足りないうちは復元でき
   await expect(page.getByRole('button', { name: '復元する' })).toBeVisible();
 });
 
-test('復元: 候補が 1 つのとき Enter で登録できる。空白区切りの入力は、選ぶと続けて登録される', async ({ browser }) => {
+test('復元: 候補が 1 つのとき Enter で登録できる', async ({ browser }) => {
   const { page } = await newContext(browser, 'browser');
   await page.goto('/');
   await acceptTerms(page);
@@ -123,13 +123,43 @@ test('復元: 候補が 1 つのとき Enter で登録できる。空白区切�
   await expect(page.locator('button.cand')).toHaveCount(1);
   await input.press('Enter');
   await expect(page.getByText('登録した単語（1 語）')).toBeVisible();
-  // 空白区切り: 11 語を一度に貼り付け（abandon × 10 と、最後は途中の語）
+});
+
+test('復元: まとめて入力は横幅いっぱいの欄。途中は警告せず、12 語で欄を離れると打ち間違いを指摘し、正しければ次へ進める', async ({ browser }) => {
+  const { page } = await newContext(browser, 'browser');
+  await page.goto('/');
+  await acceptTerms(page);
+  await page.getByRole('button', { name: 'シードまたは秘密鍵で復元する' }).click();
   await page.getByLabel('半角空白で区切って入力する').check();
-  await input.fill('abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abo');
-  await expect(page.getByText('登録した単語（11 語）')).toBeVisible();
-  await expect(input).toHaveValue('abo'); // 区切られていない最後の語は入力のまま
-  await input.fill('about ');
-  await expect(page.locator('input[type=password]')).toHaveCount(2); // 12 語で正しいシードフレーズ
+  const area = page.locator('textarea.phrase-input');
+  await expect(area).toHaveAttribute('rows', '3');
+  const [areaBox, selectBox] = [await area.boundingBox(), await page.locator('select').first().boundingBox()];
+  assert.equal(areaBox!.width, selectBox!.width);
+  const head = 'abandon '.repeat(10);
+  // 11 語: 打ち間違いがあっても、欄を離れても何も指摘しない
+  await area.fill(`${head}xyz`);
+  await area.blur();
+  await expect(page.getByText('11 語', { exact: true })).toBeVisible();
+  await expect(page.getByText('単語の一覧にありません')).toHaveCount(0);
+  // 12 語: 入力中は指摘せず、欄を離れると指摘する
+  await area.fill(`${head}xyz about`);
+  await expect(page.getByText('単語の一覧にありません')).toHaveCount(0);
+  await area.blur();
+  await expect(page.getByText('11 番目「xyz」')).toBeVisible();
+  await expect(page.locator('input[type=password]')).toHaveCount(0);
+  // チェックサムが合わない 12 語: 警告は出さず、次へも進めない
+  await area.fill(`${head}abandon abandon`);
+  await area.blur();
+  await expect(page.locator('.warn')).toHaveCount(0);
+  await expect(page.locator('input[type=password]')).toHaveCount(0);
+  // 正しい 12 語
+  await area.fill(`${head}abandon\nabout`);
+  await expect(page.getByText('シードフレーズを確認できました')).toBeVisible();
+  await expect(page.locator('input[type=password]')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: '復元する' })).toBeVisible();
+  // 1 語ずつへ戻しても、入力を引き継ぐ
+  await page.getByLabel('半角空白で区切って入力する').uncheck();
+  await expect(page.getByText('登録した単語（12 語）')).toBeVisible();
 });
 
 test('アドレスの横に、アドレスから決まる色の丸が付く', async ({ browser }) => {
