@@ -28,6 +28,14 @@ test('ブラウザ文脈: 生成の入口が無い。復元でアカウントを
   await expect(page.getByRole('heading', { name: 'ウォレットを用意する' })).toBeVisible();
   await expect(page.getByRole('button', { name: '生成する' })).toHaveCount(0);
 
+  // 「新しく作る」は、ブラウザで作れない理由と、アプリへの案内を出す（生成はしない）
+  await page.getByRole('button', { name: '新しく作る' }).click();
+  await expect(page.getByRole('heading', { name: '新しいウォレットはアプリで作ります' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'アプリの画面を開く' })).toHaveAttribute('href', '/app/');
+  await expect(page.getByRole('button', { name: '生成する' })).toHaveCount(0);
+  await page.getByRole('button', { name: '戻る' }).click();
+  await expect(page.getByRole('heading', { name: 'ウォレットを用意する' })).toBeVisible();
+
   // 直接 URL で生成・書き出しの画面へ行こうとしても、入口に戻る
   await page.goto('/#/create');
   await expect(page.getByRole('heading', { name: 'ウォレットを用意する' })).toBeVisible();

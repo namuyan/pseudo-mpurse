@@ -111,3 +111,5 @@ pre.message { white-space: pre-wrap; word-break: break-word; max-height: 40vh; o
 .transfer-steps { border: 1px solid var(--border); border-radius: 8px; padding: .4rem .75rem; margin: .75rem 0; }
 .transfer-steps p { margin: .35rem 0; } .transfer-steps .step-warn { color: var(--danger); font-size: .8rem; margin: .1rem 0 .5rem 1.4em; } .transfer-steps .step-warn .icon { margin-right: .25em; }
 .divider { border: 0; border-top: 2px solid var(--border); margin: 1.25rem 0; }
+/* ブラウザ文脈の「新しく作る」の手順（intro.tsx） */
+ol.steps { padding-left: 1.4em; } ol.steps li { margin: .5rem 0; }
