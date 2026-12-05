@@ -222,9 +222,34 @@ test('アカウント: 承認のあとウォレットで Account 2 を選ぶと�
   expect(second).not.toBe(address);
   await wallet.locator('.card').nth(1).getByRole('button', { name: '選択' }).click();
 
-  // 承認済みのサイトの署名は、承認した Account 1 ではなく、選んだ Account 2 で処理される
+  // 前回公開した Account 1 と違うので、署名の前に聞かれる。前回のアカウントを選ぶと、ウォレットの選択も戻る
+  const back = await openPopup(site, 'sign');
+  await unlock(back);
+  await expect(back.getByRole('heading', { name: 'アカウントが変わっています' })).toBeVisible();
+  await expect(back.locator('pre.message')).toHaveCount(0);
+  await back.getByRole('button', { name: '前回のアカウントを使う' }).click();
+  await expect(back.locator('.addr')).toHaveText(new RegExp(address.split('').join('\\s*'), 'u'));
+  await back.getByRole('button', { name: 'キャンセル' }).click();
+  await back.waitForEvent('close');
+
+  // もう一度 Account 2 を選ぶ
+  await wallet.reload();
+  await wallet.locator('input[type=password]').fill(PASSWORD);
+  await wallet.locator('#unlock-btn').click();
+  await wallet.getByRole('link', { name: 'リスト' }).click();
+  await wallet.locator('.card').nth(1).getByRole('button', { name: '選択' }).click();
+
+  // クリックの中の getAddress は、保存したアドレスを使わずに問い合わせる。キャンセルすると、次も聞かれる
+  const cancelled = await openPopup(site, 'addr');
+  await unlock(cancelled);
+  await cancelled.getByRole('button', { name: 'キャンセル' }).click();
+  await expect(site.locator('#out')).toHaveText('ng:"User Cancelled"');
+  await cancelled.waitForEvent('close');
+
+  // 選択中のアカウントを使うと、署名は Account 2 で処理される
   const popup = await openPopup(site, 'sign');
   await unlock(popup);
+  await popup.getByRole('button', { name: '選択中のアカウントを使う' }).click();
   await expect(popup.locator('pre.message')).toHaveText('hello');
   await expect(popup.locator('.addr')).toHaveText(new RegExp(second.split('').join('\\s*'), 'u'));
   // 要求の画面で Account 1 に切り替えられる
@@ -233,6 +258,12 @@ test('アカウント: 承認のあとウォレットで Account 2 を選ぶと�
   await popup.getByRole('button', { name: '署名', exact: true }).click();
   await expect(site.locator('#out')).toHaveText(/^ok:"[A-Za-z0-9+/=]{88}"$/u);
   await popup.waitForEvent('close');
+
+  // 最後に公開したのは Account 1（要求の画面で選び直した）。選択中も同じなので、クリックの getAddress は確認なしで答える
+  const same = await openPopup(site, 'addr');
+  await unlock(same);
+  await expect(site.locator('#out')).toHaveText(`ok:"${address}"`); // 変わっていなければ、確認なしで答える
+  await same.waitForEvent('close');
 });
 
 // Phase 5 の実機確認用の tx（`create_send` で作った XMP 0.01 の enhanced send。送り先はデータの中にあり、出力には無い）。
