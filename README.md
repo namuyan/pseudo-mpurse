@@ -105,7 +105,7 @@ PSEUDO_MPURSE_WALLET_ORIGIN=https://monakeys.org npm run build:site
 
 検索・SNS 向けのメタ情報（OGP・Twitter Card・canonical・JSON-LD）と `robots.txt`・`sitemap.xml` は、ウォレットのビルドで同じ環境変数から作ります（`packages/wallet/seo.ts`）。**検索に載せるのは、オリジンが `https://monakeys.org` のときだけ**で、それ以外（未設定の開発、`*.vercel.app` のプレビュー）は `<meta name="robots" content="noindex">` になります（`robots.txt` は全クローラーを許可。名前の許可リストだと、リストに無い SNS で OGP が出ないため）。OGP 画像は `packages/wallet/public/app/ogp-1200.png`（1200×630）です。
 
-配信の設定は [`vercel.json`](vercel.json) です（CSP・HSTS など。`/shim/*` だけ、他のサイトから読み込めるよう CORS・CORP を開けます）。シムは `/shim/<版>/pseudo-mpurse.js`（版は `packages/shim/package.json`）に置きます。**一度公開した版のファイルは変えません**（サイトが固定した SRI が合わなくなるため）。シムを変えたら版を上げます。古いシムが動かなくなる変更をウォレットに入れるときだけ、`packages/protocol/src/index.ts` の `MIN_SHIM_VERSION` を上げます（それより古いシムからの要求には、利用者に案内を出します）。公開したウォレットのオリジンには、認証（Basic 認証、Vercel の Deployment Protection）をかけないでください（`manifest.json` が 401 になり、インストールできなくなります）。
+配信の設定は [`vercel.json`](vercel.json) です（CSP・HSTS など。`/shim/*` だけ、他のサイトから読み込めるよう CORS・CORP を開けます）。シムは `/shim/<版>/pseudo-mpurse.js`（版は `packages/shim/package.json`）に置きます。過去の版も、`packages/shim/released/` に保管した公開済みのファイルをそのまま配り続けます。シム自体にセキュリティ上の問題があるときだけ、`tools/copy-shim.mjs` の `MIN_SERVED_SHIM_VERSION` を上げて、それより古い版の配信を止めます。版を上げるときの手順は [`tools/README.md`](tools/README.md) です。**一度公開した版のファイルは変えません**（サイトが固定した SRI が合わなくなるため）。シムを変えたら版を上げます。古いシムが動かなくなる変更をウォレットに入れるときだけ、`packages/protocol/src/index.ts` の `MIN_SHIM_VERSION` を上げます（それより古いシムからの要求には、利用者に案内を出します）。公開したウォレットのオリジンには、認証（Basic 認証、Vercel の Deployment Protection）をかけないでください（`manifest.json` が 401 になり、インストールできなくなります）。
 
 情報画面のバージョンは、環境変数 `VITE_VERSION` があればその値、無ければ `packages/wallet/package.json` の版とコミット（Vercel のビルドが渡す `VERCEL_GIT_COMMIT_SHA` の先頭 7 文字）です。
 

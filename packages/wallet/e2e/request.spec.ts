@@ -9,6 +9,7 @@ const SITE = 'http://localhost:4174';
 const SHIM = readFileSync(new URL('../../shim/dist/pseudo-mpurse.js', import.meta.url), 'utf8');
 const PAGE = `<!doctype html><meta charset=utf-8><title>site</title><script src="/pseudo-mpurse.js"></script>
 <button id=addr>getAddress</button>
+<button id=later>getAddressWithoutGesture</button>
 <button id=sign>signMessage</button>
 <button id=send>sendAsset</button>
 <button id=sendfree>sendAssetFree</button>
@@ -18,6 +19,7 @@ const PAGE = `<!doctype html><meta charset=utf-8><title>site</title><script src=
 <script>
 const show = (p) => p.then((v) => out.textContent = 'ok:' + JSON.stringify(v), (e) => out.textContent = 'ng:' + JSON.stringify(e));
 addr.onclick = () => show(window.mpurse.getAddress());
+later.onclick = () => setTimeout(() => show(window.mpurse.getAddress()), 6000); // 利用者の操作の効力が切れてから呼ぶ
 sign.onclick = () => show(window.mpurse.signMessage('hello'));
 send.onclick = () => show(window.mpurse.sendAsset('MKdqxpWJ1ZbtBhwjV7f61BrHFACtSfe4Jn', 'MONA', 0.5, 'no', ''));
 sendfree.onclick = () => show(window.mpurse.sendAsset('', '', 0, 'no', ''));
@@ -52,7 +54,7 @@ const unlock = async (popup: Page) => {
   await popup.getByRole('button', { name: 'ロック解除' }).click();
 };
 
-test('getAddress: ロック解除 → 承認 → アドレスが返り、ポップアップは閉じる。次からはポップアップなしで即答する', async ({ browser }) => {
+test('getAddress: ロック解除 → 承認 → アドレスが返り、ポップアップは閉じる。操作の外ではポップアップなしで即答し、クリックでは問い合わせる', async ({ browser }) => {
   const { site, address } = await setup(browser);
   const popup = await openPopup(site, 'addr');
   expect(popup.url()).toBe('http://localhost:4173/connect/');
@@ -62,12 +64,20 @@ test('getAddress: ロック解除 → 承認 → アドレスが返り、ポッ�
   await popup.getByRole('button', { name: '承認' }).click();
   await expect(site.locator('#out')).toHaveText(`ok:"${address}"`);
   await popup.waitForEvent('close');
-  // キャッシュ: ポップアップは開かない
-  let opened = false;
-  site.on('popup', () => (opened = true));
-  await site.click('#addr');
+  // 利用者の操作の外: 保存したアドレスで答え、ポップアップは開かない
+  let opened = 0;
+  site.on('popup', () => opened++);
+  await site.evaluate(() => (document.querySelector('#out')!.textContent = ''));
+  await site.click('#later');
+  // 待つ間はページを調べない（Playwright の評価は、利用者の操作として扱われ、操作の効力が切れない）
+  await site.waitForTimeout(7_500);
   await expect(site.locator('#out')).toHaveText(`ok:"${address}"`);
-  expect(opened).toBe(false);
+  expect(opened).toBe(0);
+  // クリックの中: 問い合わせる。アカウントが同じなら、ロック解除だけで答える
+  const again = await openPopup(site, 'addr');
+  await unlock(again);
+  await again.waitForEvent('close');
+  await expect(site.locator('#out')).toHaveText(`ok:"${address}"`);
   // 接続の解除（シム側のキャッシュ）
   expect(await site.evaluate(() => (window as unknown as { mpurse: { isPseudo: boolean } }).mpurse.isPseudo)).toBe(true);
 });
@@ -212,9 +222,34 @@ test('アカウント: 承認のあとウォレットで Account 2 を選ぶと�
   expect(second).not.toBe(address);
   await wallet.locator('.card').nth(1).getByRole('button', { name: '選択' }).click();
 
-  // 承認済みのサイトの署名は、承認した Account 1 ではなく、選んだ Account 2 で処理される
+  // 前回公開した Account 1 と違うので、署名の前に聞かれる。前回のアカウントを選ぶと、ウォレットの選択も戻る
+  const back = await openPopup(site, 'sign');
+  await unlock(back);
+  await expect(back.getByRole('heading', { name: 'アカウントが変わっています' })).toBeVisible();
+  await expect(back.locator('pre.message')).toHaveCount(0);
+  await back.getByRole('button', { name: '前回のアカウントを使う' }).click();
+  await expect(back.locator('.addr')).toHaveText(new RegExp(address.split('').join('\\s*'), 'u'));
+  await back.getByRole('button', { name: 'キャンセル' }).click();
+  await back.waitForEvent('close');
+
+  // もう一度 Account 2 を選ぶ
+  await wallet.reload();
+  await wallet.locator('input[type=password]').fill(PASSWORD);
+  await wallet.locator('#unlock-btn').click();
+  await wallet.getByRole('link', { name: 'リスト' }).click();
+  await wallet.locator('.card').nth(1).getByRole('button', { name: '選択' }).click();
+
+  // クリックの中の getAddress は、保存したアドレスを使わずに問い合わせる。キャンセルすると、次も聞かれる
+  const cancelled = await openPopup(site, 'addr');
+  await unlock(cancelled);
+  await cancelled.getByRole('button', { name: 'キャンセル' }).click();
+  await expect(site.locator('#out')).toHaveText('ng:"User Cancelled"');
+  await cancelled.waitForEvent('close');
+
+  // 選択中のアカウントを使うと、署名は Account 2 で処理される
   const popup = await openPopup(site, 'sign');
   await unlock(popup);
+  await popup.getByRole('button', { name: '選択中のアカウントを使う' }).click();
   await expect(popup.locator('pre.message')).toHaveText('hello');
   await expect(popup.locator('.addr')).toHaveText(new RegExp(second.split('').join('\\s*'), 'u'));
   // 要求の画面で Account 1 に切り替えられる
@@ -223,6 +258,12 @@ test('アカウント: 承認のあとウォレットで Account 2 を選ぶと�
   await popup.getByRole('button', { name: '署名', exact: true }).click();
   await expect(site.locator('#out')).toHaveText(/^ok:"[A-Za-z0-9+/=]{88}"$/u);
   await popup.waitForEvent('close');
+
+  // 最後に公開したのは Account 1（要求の画面で選び直した）。選択中も同じなので、クリックの getAddress は確認なしで答える
+  const same = await openPopup(site, 'addr');
+  await unlock(same);
+  await expect(site.locator('#out')).toHaveText(`ok:"${address}"`); // 変わっていなければ、確認なしで答える
+  await same.waitForEvent('close');
 });
 
 // Phase 5 の実機確認用の tx（`create_send` で作った XMP 0.01 の enhanced send。送り先はデータの中にあり、出力には無い）。

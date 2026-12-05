@@ -57,7 +57,7 @@ test('updateEmitter: メソッドチェーンが通り、once は 1 回、リス
   assert.equal(e.on('d', 5 as never), e);
 });
 
-function setup(real: any = undefined) {
+function setup(real: any = undefined, userActive?: () => boolean) {
   const storage = new MemStorage();
   const cache = new AddressCache(WALLET, storage);
   const requests: { method: string; params: unknown }[] = [];
@@ -78,6 +78,7 @@ function setup(real: any = undefined) {
     },
     version: '9.9.9',
     real: () => real.current,
+    ...(userActive ? { userActive } : {}),
   });
   return { m, cache, requests, reply, cbCalls };
 }
@@ -99,6 +100,24 @@ test('getAddress: キャッシュが無ければウォレットへ。応答の�
   assert.equal(requests.length, 2);
   assert.equal(m.isPseudo, true);
   assert.equal(m.pseudoVersion, '9.9.9');
+});
+
+test('getAddress: 利用者の操作の中では、保存したアドレスがあってもウォレットへ問い合わせる。外では即答する', async () => {
+  let active = false;
+  const { m, requests, reply, cache } = setup({ current: undefined }, () => active);
+  cache.set(ADDR);
+  assert.equal(await m.getAddress(), ADDR);
+  assert.equal(requests.length, 0);
+  active = true;
+  reply.value = { result: ADDR2, address: ADDR2 };
+  assert.equal(await m.getAddress(), ADDR2);
+  assert.equal(requests.length, 1);
+  assert.equal(cache.get(), ADDR2);
+  reply.value = new Error('x');
+  await assert.rejects(m.getAddress(), /x/); // 失敗しても、保存したアドレスで代わりに答えない
+  active = false;
+  assert.equal(await m.getAddress(), ADDR2);
+  assert.equal(requests.length, 2);
 });
 
 test('承認・署名の系は、引数をオブジェクトにしてウォレットへ取り次ぎ、結果を返す。応答のアドレスでキャッシュを更新する', async () => {

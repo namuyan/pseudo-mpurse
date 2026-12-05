@@ -1,6 +1,6 @@
 {
   "name": "@pseudo-mpurse/shim",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "サイトが読み込む pseudo-mpurse.js（単一の IIFE）",
   "license": "MIT",
