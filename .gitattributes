@@ -1,0 +1,2 @@
+# 公開したシムは、サイトが SRI で固定しているので、改行コードの変換もさせない
+packages/shim/released/** -text
