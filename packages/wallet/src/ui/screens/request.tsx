@@ -31,6 +31,27 @@ function Approve(props: { origin: string; onApprove: (address: string) => void; 
   );
 }
 
+/** 前回このサイトへ公開したアカウントと、選択中のアカウントが違う。どちらで処理するかを選ばせる。
+ * 前回のアカウントがウォレットに無い（削除した・ネットワークを切り替えた）ときは、選択中のものを使うかだけを聞く。 */
+function AccountChanged(props: { origin: string; previous: string; current: string; onChoose: (address: string) => void; onCancel: () => void }) {
+  const { t, accounts } = useApp();
+  const name = (address: string) => accounts.find((a) => a.address === address)?.name;
+  const previousName = name(props.previous);
+  return (
+    <Screen title={t('changed.title')}>
+      <p class="warn">{t('changed.message', { origin: props.origin })}</p>
+      <p>{previousName === undefined ? t('changed.previousMissing') : t('changed.previous', { name: previousName })}</p>
+      <p class="mono"><Addr address={props.previous} /></p>
+      <p>{t('changed.current', { name: name(props.current) ?? '' })}</p>
+      <p class="mono"><Addr address={props.current} /></p>
+      <p class="muted">{t('changed.note')}</p>
+      <button onClick={() => props.onChoose(props.current)}>{t('changed.useCurrent')}</button>
+      {previousName !== undefined && <button class="secondary" onClick={() => props.onChoose(props.previous)}>{t('changed.usePrevious')}</button>}
+      <button class="secondary" onClick={props.onCancel}>{t('common.cancel')}</button>
+    </Screen>
+  );
+}
+
 /** シムのネットワークとウォレットの選択中のネットワークが違う（Q39）。要求は処理せず、切り替えるか拒否するかを選ばせる。
  * 切り替えると読み込み直すが、サイト側のシムが要求を持っているので、ウォレットの `ready` で送り直される（解錠は要る）。 */
 function NetworkMismatch(props: { site: NetworkName; onCancel: () => void }) {
@@ -62,7 +83,8 @@ export function ShimOutdated() {
 
 /** 要求を 1 件処理する（解錠済みのときだけ表示される）。
  * 処理するアカウントは「承認の記録」ではなく、いま選択中のアカウント（`selected`）。承認はサイト（オリジン）を許すだけで、
- * アカウントは固定しない（拡張機能版と同じ。ウォレットで選び直せば、次の要求から変わる）。要求の画面でも切り替えられる。 */
+ * アカウントは固定しない（ウォレットで選び直せば、次の要求から変わる）。ただし、前回このサイトへ公開したアカウントと違うときは、
+ * 処理する前に、どちらを使うかを聞く。要求の画面でも切り替えられる。 */
 export function Request() {
   const { t, broker, approved, accounts, selected, select, network } = useApp();
   const [, bump] = useState(0);
@@ -70,17 +92,21 @@ export function Request() {
   const connected = cur ? cur.network === network && approved.get(cur.origin) !== null : false; // ネットワークが違う要求は、承認済みでも処理しない（Q39）
   const account = connected ? selected : null;
   const id = cur?.id;
+  // アカウントの違いを確認した（または要求の画面で選び直した）要求の id。同じ要求では、もう聞かない。
+  const [decided, setDecided] = useState<string | null>(null);
+  const previous = cur && account ? approved.get(cur.origin) : null;
+  const changed = cur !== null && account !== null && previous !== account.address && decided !== cur.id;
 
-  // 応答する。成功したときは、サイトへ公開したアドレスを承認の記録に残す（設定画面の表示用。処理するアカウントは決めない）。
+  // 応答する。成功したときは、サイトへ公開したアドレスを承認の記録に残す（設定画面の表示と、次の要求でアカウントの違いを調べるため）。
   const reply = (requestId: string, origin: string, result: unknown, address: string): void => {
     approved.approve(origin, address);
     broker.respond(requestId, { result, address });
   };
 
-  // 承認済みのサイトの getAddress は、画面を出さずに、選択中のアカウントで答える。
+  // 承認済みのサイトの getAddress は、アカウントが前回と同じ（か、確認した）なら、画面を出さずに、選択中のアカウントで答える。
   useEffect(() => {
-    if (cur && cur.method === 'getAddress' && account) reply(cur.id, cur.origin, account.address, account.address);
-  }, [id, account?.address]);
+    if (cur && cur.method === 'getAddress' && account && !changed) reply(cur.id, cur.origin, account.address, account.address);
+  }, [id, account?.address, changed]);
 
   if (!cur) {
     return broker.answered > 0 ? (
@@ -101,6 +127,20 @@ export function Request() {
           approved.approve(cur.origin, a);
           select(a);
           bump((n) => n + 1);
+        }}
+      />
+    );
+  }
+  if (changed && previous !== null) {
+    return (
+      <AccountChanged
+        origin={cur.origin}
+        previous={previous}
+        current={account.address}
+        onCancel={cancel}
+        onChoose={(a) => {
+          setDecided(cur.id); // 記録は、応答できたときに更新する（取り消したら、次の要求でもう一度聞く）
+          select(a);
         }}
       />
     );
@@ -147,7 +187,7 @@ export function Request() {
       {accounts.length > 1 && cur.method !== 'getAddress' && (
         <label class="request-account">
           {t('request.switchAccount')}
-          <select value={account.address} onChange={(e) => select(e.currentTarget.value)}>
+          <select value={account.address} onChange={(e) => { setDecided(cur.id); select(e.currentTarget.value); }}>
             {accounts.map((a) => <option key={a.address} value={a.address}>{a.name}</option>)}
           </select>
         </label>
