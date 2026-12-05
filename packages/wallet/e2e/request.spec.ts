@@ -9,6 +9,7 @@ const SITE = 'http://localhost:4174';
 const SHIM = readFileSync(new URL('../../shim/dist/pseudo-mpurse.js', import.meta.url), 'utf8');
 const PAGE = `<!doctype html><meta charset=utf-8><title>site</title><script src="/pseudo-mpurse.js"></script>
 <button id=addr>getAddress</button>
+<button id=later>getAddressWithoutGesture</button>
 <button id=sign>signMessage</button>
 <button id=send>sendAsset</button>
 <button id=sendfree>sendAssetFree</button>
@@ -18,6 +19,7 @@ const PAGE = `<!doctype html><meta charset=utf-8><title>site</title><script src=
 <script>
 const show = (p) => p.then((v) => out.textContent = 'ok:' + JSON.stringify(v), (e) => out.textContent = 'ng:' + JSON.stringify(e));
 addr.onclick = () => show(window.mpurse.getAddress());
+later.onclick = () => setTimeout(() => show(window.mpurse.getAddress()), 6000); // 利用者の操作の効力が切れてから呼ぶ
 sign.onclick = () => show(window.mpurse.signMessage('hello'));
 send.onclick = () => show(window.mpurse.sendAsset('MKdqxpWJ1ZbtBhwjV7f61BrHFACtSfe4Jn', 'MONA', 0.5, 'no', ''));
 sendfree.onclick = () => show(window.mpurse.sendAsset('', '', 0, 'no', ''));
@@ -52,7 +54,7 @@ const unlock = async (popup: Page) => {
   await popup.getByRole('button', { name: 'ロック解除' }).click();
 };
 
-test('getAddress: ロック解除 → 承認 → アドレスが返り、ポップアップは閉じる。次からはポップアップなしで即答する', async ({ browser }) => {
+test('getAddress: ロック解除 → 承認 → アドレスが返り、ポップアップは閉じる。操作の外ではポップアップなしで即答し、クリックでは問い合わせる', async ({ browser }) => {
   const { site, address } = await setup(browser);
   const popup = await openPopup(site, 'addr');
   expect(popup.url()).toBe('http://localhost:4173/connect/');
@@ -62,12 +64,20 @@ test('getAddress: ロック解除 → 承認 → アドレスが返り、ポッ�
   await popup.getByRole('button', { name: '承認' }).click();
   await expect(site.locator('#out')).toHaveText(`ok:"${address}"`);
   await popup.waitForEvent('close');
-  // キャッシュ: ポップアップは開かない
-  let opened = false;
-  site.on('popup', () => (opened = true));
-  await site.click('#addr');
+  // 利用者の操作の外: 保存したアドレスで答え、ポップアップは開かない
+  let opened = 0;
+  site.on('popup', () => opened++);
+  await site.evaluate(() => (document.querySelector('#out')!.textContent = ''));
+  await site.click('#later');
+  // 待つ間はページを調べない（Playwright の評価は、利用者の操作として扱われ、操作の効力が切れない）
+  await site.waitForTimeout(7_500);
   await expect(site.locator('#out')).toHaveText(`ok:"${address}"`);
-  expect(opened).toBe(false);
+  expect(opened).toBe(0);
+  // クリックの中: 問い合わせる。アカウントが同じなら、ロック解除だけで答える
+  const again = await openPopup(site, 'addr');
+  await unlock(again);
+  await again.waitForEvent('close');
+  await expect(site.locator('#out')).toHaveText(`ok:"${address}"`);
   // 接続の解除（シム側のキャッシュ）
   expect(await site.evaluate(() => (window as unknown as { mpurse: { isPseudo: boolean } }).mpurse.isPseudo)).toBe(true);
 });

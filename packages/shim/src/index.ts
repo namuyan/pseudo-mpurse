@@ -77,9 +77,11 @@ function start(): void {
     win.dispatchEvent(new CustomEvent('mpurse#ready', { detail: { kind, version: shimInfo.version, network: shimInfo.network } }));
   };
   const info = { protocol: shimInfo.protocol, network: shimInfo.network, walletOrigin: shimInfo.walletOrigin, debug: shimInfo.debug };
+  // 対応していないブラウザ（`navigator.userActivation` が無い）は false（保存したアドレスで即答する）
+  const userActive = (): boolean => navigator.userActivation?.isActive === true;
   install(
     win,
-    (real, detected) => new PseudoMpurse({ client, cache, cb, version: shimInfo.version, real, info, detected, force, log }),
+    (real, detected) => new PseudoMpurse({ client, cache, cb, version: shimInfo.version, real, userActive, info, detected, force, log }),
     emit,
     () => force.get(),
   );

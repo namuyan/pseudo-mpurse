@@ -39,6 +39,8 @@ export interface PseudoDeps {
   readonly version: string;
   /** 使うべき本物の `window.mpurse`（拡張機能）。無いとき・強制中は undefined。呼び出しのたびに評価する。 */
   readonly real: () => any;
+  /** いま利用者の操作（クリックなど）の中か。`getAddress()` を保存したアドレスで即答せず、ウォレットへ問い合わせる。無ければ常に即答。 */
+  readonly userActive?: () => boolean;
   /** 以下は開発者向け（無ければ、強制なし・ログなし）。 */
   readonly info?: StaticInfo;
   readonly detected?: () => boolean;
@@ -92,9 +94,11 @@ export class PseudoMpurse {
     const real = this.deps.real();
     if (real) return real.getAddress();
     const cached = this.deps.cache.get();
-    if (cached !== null) {
+    // 利用者の操作の中（ログインのボタンなど）は、ウォレットで選び直したアカウントを反映するため、問い合わせる。
+    // それ以外（ページの読み込み時など）は、ポップアップを開けないので、保存したアドレスで即答する（Q5）。
+    if (cached !== null && this.deps.userActive?.() !== true) {
       this.deps.log?.('getAddress: 保存したアドレスで即答', cached);
-      return Promise.resolve(cached); // 承認済み: ポップアップを開かずに即答（Q5）
+      return Promise.resolve(cached);
     }
     return this.ask('getAddress', {}).then((r) => r as string);
   }
@@ -138,7 +142,10 @@ export class PseudoMpurse {
     return real ? real.counterParty(method, params) : this.deps.cb.cp(method, params);
   }
 
-  /** 保存したアドレスを消す（次の `getAddress()` で、もう一度ウォレットの承認を求める）。PseudoMpurse だけの追加。 */
+  /**
+   * 保存したアドレスを消す（次の `getAddress()` は、ウォレットへ問い合わせる）。PseudoMpurse だけの追加。
+   * ウォレット側の承認は残るので、アカウントが同じなら、確認なしで答える。承認の取り消しは、ウォレットの設定で行う。
+   */
   pseudoDisconnect(): void {
     this.deps.cache.clear();
   }
