@@ -92,6 +92,8 @@ dl { display: grid; grid-template-columns: auto 1fr; gap: .25rem .75rem; font-si
 .progress p { margin: .15rem 0; } .progress progress { width: 100%; max-width: 18rem; }
 .spinner { width: 3.5rem; height: 3.5rem; border: .45rem solid rgba(255, 255, 255, .4); border-top-color: var(--primary); border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+/* 画面を覆わない渦巻き（下のボタン・リンクを操作できる）。明るい背景でも見えるよう、輪の色を変える */
+.spinner-inline { display: flex; justify-content: center; margin: 1rem 0; } .spinner-inline .spinner { border-color: var(--border); border-top-color: var(--primary); }
 
 /* サイトからの要求: 要求元のオリジンを常に見せる（スクロールしても消えない） */
 .origin-bar { position: sticky; top: 2.6rem; z-index: 5; padding: 0.4rem 0.8rem; background: #fff3e0; border-bottom: 2px solid #e65100; color: #7a2e00; font-size: 0.85rem; word-break: break-all; }
