@@ -57,8 +57,8 @@ export { classifyScript, MAX_NULLDATA_BYTES, p2pkhScript } from './script.ts';
 export type { ScriptInfo } from './script.ts';
 export { SIGHASH_ALL, sighashAll, signP2pkhInputs } from './tx-sign.ts';
 export type { SignResult } from './tx-sign.ts';
-export { buildSend, checkSendOutputs, MAX_DATA_OUTPUT_SAT, sendAsset } from './send.ts';
-export type { BuiltSend, MemoType, SendParams } from './send.ts';
+export { buildSend, checkSendIntent, checkSendOutputs, estimateSendFee, MAX_DATA_OUTPUT_SAT, MAX_SEND_DATA_TOTAL_SAT, MAX_SEND_INPUTS, sendAsset } from './send.ts';
+export type { BuiltSend, MemoType, SendIntent, SendParams } from './send.ts';
 export { isCid, monacardCid, monacardName } from './monacard.ts';
 export { Esplora, EsploraError, ESPLORA_PAGE } from './esplora.ts';
 export type { EsploraFetch } from './esplora.ts';
@@ -85,7 +85,8 @@ export { DAM_MAINNET_MAGIC, DAM_PROTO_VERSION, isDamMagic, parseDam } from './da
 export type { DamMessage, DamOptions, DamParse } from './dam.ts';
 export { MAX_FEE_PER_BYTE, MAX_FEE_SAT, verifyTx } from './verdict.ts';
 export type { AssetRecipient, PrevOut, Problem, Recipient, Verdict, VerifyOptions } from './verdict.ts';
-export { inspectRaw, MAX_RAW_INPUTS, sendInspected, signInspected } from './raw.ts';
+export { inspectRaw, loadPrevOuts, MAX_RAW_INPUTS, sendInspected, signInspected } from './raw.ts';
+export type { PrevOutCache } from './raw.ts';
 export {
   blockHeight,
   broadcastSweepStep,

@@ -167,7 +167,9 @@ test('送金: 解錠した鍵で署名して送る。ロック中は unlock: loc
   let broadcast = '';
   const { cb } = fakeCb(new Set(), (method, params) => {
     if (method === 'get_assets_info') return params.assetsList.map((a: string) => ({ asset: a, divisible: true }));
-    if (method === 'proxy_to_counterpartyd') return { tx_hex: unsigned, btc_fee: 22600 };
+    if (method === 'proxy_to_counterpartyd') return { tx_hex: unsigned, btc_fee: 1 }; // 申告の手数料は使わない
+    // 入力 150,022,600 sat − 出力 150,000,000 sat = 手数料 22,600 sat
+    if (method === 'get_script_pub_key') return { value: '1.500226', scriptPubKey: { hex: Buffer.from(script(key)).toString('hex') } };
     if (method === 'broadcast_tx') {
       broadcast = params.signed_tx_hex;
       return txid(parseTx(broadcast));
@@ -194,6 +196,8 @@ test('見積もり: 鍵を使わず手数料を返す。全額は、残高から
   const calls: unknown[] = [];
   const { cb } = fakeCb(new Set(), (method, params) => {
     if (method === 'get_assets_info') return params.assetsList.map((a: string) => ({ asset: a, divisible: true }));
+    // 入力 100,020,000 sat。1 MONA を送る tx の手数料は 20,000 sat
+    if (method === 'get_script_pub_key') return { value: '1.0002', scriptPubKey: { hex: Buffer.from(script(key)).toString('hex') } };
     if (method === 'proxy_to_counterpartyd') {
       calls.push(params.params.quantity);
       const q = BigInt(params.params.quantity);

@@ -32,6 +32,33 @@ function toPrevOut(result: unknown): PrevOut {
   return { script: hexToBytes(hex), value: sat };
 }
 
+/** 取得済みの前の出力（`<txid>:<vout>` → 前の出力）。前の出力は変わらないので、同じ入力を取り直さないために使う。 */
+export type PrevOutCache = Map<string, PrevOut>;
+
+/**
+ * tx の各入力の前の出力を取得する（入力ごとに `get_script_pub_key` を 1 回。`cache` にあるものは取らない）。
+ * 入力が `maxInputs` を超える tx は例外。
+ */
+export async function loadPrevOuts(
+  cb: Pick<Counterblock, 'getScriptPubKey'>,
+  tx: Tx,
+  maxInputs: number = MAX_RAW_INPUTS,
+  cache?: PrevOutCache,
+): Promise<PrevOut[]> {
+  if (tx.inputs.length > maxInputs) return fail('too many inputs');
+  const prevouts: PrevOut[] = [];
+  for (const input of tx.inputs) {
+    const key = `${input.txid}:${input.vout}`;
+    let prev = cache?.get(key);
+    if (prev === undefined) {
+      prev = toPrevOut(await cb.getScriptPubKey(input.txid, input.vout));
+      cache?.set(key, prev);
+    }
+    prevouts.push(prev);
+  }
+  return prevouts;
+}
+
 /** tx を読み、前の出力を取得して、判定する。形が不正な tx・API の失敗は例外。 */
 export async function inspectRaw(cb: Pick<Counterblock, 'getScriptPubKey'>, txHex: string, options: VerifyOptions): Promise<Inspected> {
   let tx: Tx;
@@ -40,10 +67,7 @@ export async function inspectRaw(cb: Pick<Counterblock, 'getScriptPubKey'>, txHe
   } catch {
     return fail('invalid transaction');
   }
-  if (tx.inputs.length > MAX_RAW_INPUTS) return fail('too many inputs');
-  const prevouts: PrevOut[] = [];
-  for (const input of tx.inputs) prevouts.push(toPrevOut(await cb.getScriptPubKey(input.txid, input.vout)));
-  return { tx, verdict: verifyTx(tx, prevouts, options) };
+  return { tx, verdict: verifyTx(tx, await loadPrevOuts(cb, tx), options) };
 }
 
 /** 判定が署名可のときだけ、すべての入力に署名する（署名できない入力が残れば例外）。署名済みの hex を返す。 */

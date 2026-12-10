@@ -8,6 +8,7 @@
 
 import {
   buildSend,
+  estimateSendFee,
   calibrateIterations,
   findMaxSendAmount,
   countUsedAccounts,
@@ -42,6 +43,7 @@ import {
   type Counterblock,
   type Inspected,
   type NetworkName,
+  type PrevOutCache,
   type SeedSpec,
   type SendParams,
   type TransferBundle,
@@ -103,6 +105,8 @@ const fail = (reason: string): never => {
 export class WalletService {
   /** 解錠中のアカウントの一覧（秘密ではない。ロックで空になる）。 */
   private infos: readonly AccountInfo[] = [];
+  /** 送金の検証で取った前の出力（公開情報）。確認の画面（見積もり）と送金で、同じ入力を取り直さない。 */
+  private readonly prevouts: PrevOutCache = new Map();
 
   private readonly deps: WalletDeps;
 
@@ -315,14 +319,23 @@ export class WalletService {
   async send(params: Omit<SendParams, 'network'>): Promise<{ txHash: string; fee: number }> {
     assertAllowed('spend', this.deps.gate());
     const full: SendParams = { ...params, network: this.deps.network };
-    return this.deps.session.withKey(params.source, (key) => sendAsset(this.deps.cb, full, key));
+    return this.deps.session.withKey(params.source, (key) => sendAsset(this.deps.cb, full, key, this.prevoutCache()));
   }
 
-  /** 送金の手数料の見積もり（`create_send` で試しの tx を作る。UTXO はロックしない）。鍵は使わない。 */
+  /**
+   * 送金の確認（`create_send` で試しの tx を作り、署名するときと同じ検証を通す。UTXO はロックしない）。鍵は使わない。
+   * 手数料は、tx の入力と出力から計算した値（サーバーの申告ではない）。
+   */
   async estimate(params: Omit<SendParams, 'network'>): Promise<{ fee: number }> {
     assertAllowed('spend', this.deps.gate());
-    const built = await buildSend(this.deps.cb, { ...params, network: this.deps.network });
+    const built = await buildSend(this.deps.cb, { ...params, network: this.deps.network }, true, this.prevoutCache());
     return { fee: built.fee };
+  }
+
+  /** 前の出力の保存先（増えすぎたら捨てる）。 */
+  private prevoutCache(): PrevOutCache {
+    if (this.prevouts.size > 1000) this.prevouts.clear();
+    return this.prevouts;
   }
 
   /** MONA を、手数料を払って最大いくら送れるか（satoshi）。`balanceSat` は MONA の残高。 */
@@ -331,7 +344,8 @@ export class WalletService {
     const rate = Number(params.feeRate);
     return findMaxSendAmount(balanceSat, rate, async (sat) => {
       const amount = `${Math.floor(sat / 1e8)}.${String(sat % 1e8).padStart(8, '0')}`;
-      return (await this.estimate({ ...params, asset: 'MONA', amount })).fee;
+      // 探索は見積もりだけ（何度も試すので、前の出力は取らない）。選んだ額は、確認の画面で `estimate` が検証する
+      return estimateSendFee(this.deps.cb, { ...params, asset: 'MONA', amount, network: this.deps.network });
     });
   }
 

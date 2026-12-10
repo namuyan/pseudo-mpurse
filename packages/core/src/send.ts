@@ -1,18 +1,26 @@
 // `sendAsset` の処理（05 章）: 数量の変換 → `create_send` → 署名 → `broadcast_tx`。
 //
 // `create_send` が返す tx は、サーバーが組み立てたもので、信用しない。署名の前に、
-//  - 入力がすべて自分の P2PKH であること（署名できた入力の数で確かめる）
-//  - 出力が、宛先・自分（おつり）・データ運搬（OP_RETURN・multisig。MONA だけの送金には無いはず）だけで、宛先への金額が依頼どおりであること
-// を確かめる（`checkSendOutputs`）。手数料は、前の出力の金額が tx に無いので、ここでは確かめない
-// （07 章の検証。Phase 5）。エラーは `sendAsset: <理由>` の Error。counterblock のエラーは `{ error }` のまま通す。
+//  1. 出力の形（`checkSendOutputs`）: 宛先・自分（おつり）・データ運搬（OP_RETURN・multisig）だけで、宛先への金額が依頼どおり
+//  2. 生の取引と同じ判定（`verifyTx`。07 章）: 入力がすべて自分の P2PKH、説明のつかない出力が無い、手数料が上限内
+//  3. 依頼との照合（`checkSendIntent`）: MONA の送金にデータが無い。アセットの送金は、埋め込まれた Monaparty のメッセージが
+//     依頼と同じアセット・数量・送り先・メモの送金で、ほかへは払わない
+// を確かめる（`buildSend`）。2 と 3 が無いと、サーバーは、形だけ合った別の中身（別のアセットを第三者へ送るメッセージ、
+// おつりを減らして手数料に回した取引）に署名させられる。
+// 前の出力（金額）は `get_script_pub_key` で取るので、入力ごとに API を 1 回呼ぶ。「全額」の探索のように何度も試すところは、
+// 1 だけを確かめる `estimateSendFee` を使う（**その結果には署名しない**）。
+// エラーは `sendAsset: <理由>` の Error。counterblock のエラーは `{ error }` のまま通す。
 
-import { address, decodeAddress, type DecodedAddress } from './address.ts';
+import { hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
+import { address, decodeAddress, encodeAddress, type DecodedAddress } from './address.ts';
 import { toFeePerKb, toQuantity } from './amount.ts';
 import type { Counterblock } from './counterblock.ts';
 import type { NetworkName } from './networks.ts';
+import { loadPrevOuts, type PrevOutCache } from './raw.ts';
 import { classifyScript } from './script.ts';
 import { parseTx, txid, type Tx } from './tx.ts';
 import { signP2pkhInputs } from './tx-sign.ts';
+import { verifyTx, type Verdict } from './verdict.ts';
 
 export type MemoType = 'no' | 'hex' | 'plain';
 
@@ -32,7 +40,7 @@ export interface SendParams {
 export interface BuiltSend {
   readonly tx: Tx;
   readonly txHex: string;
-  /** サーバーが見積もった手数料（satoshi）。 */
+  /** 手数料（satoshi）。`buildSend` は、入力の金額 − 出力の金額で計算した値（サーバーの申告ではない）。`estimateSendFee` はサーバーの見積もり。 */
   readonly fee: number;
   /** `create_send` に渡した数量（最小単位）。 */
   readonly quantity: number;
@@ -40,6 +48,10 @@ export interface BuiltSend {
 
 /** データ運搬の出力（multisig）と、トークン送信の宛先の出力に許す金額の上限（satoshi）。 */
 export const MAX_DATA_OUTPUT_SAT = 100_000n;
+/** 送金の tx の入力の上限（前の出力を、入力ごとに 1 回の API で取るので）。 */
+export const MAX_SEND_INPUTS = 100;
+/** 送金のデータ運搬の出力の合計の上限（satoshi）。送金のメッセージは 80 バイト以下で、multisig で運んでも出力は 2 つまで。 */
+export const MAX_SEND_DATA_TOTAL_SAT = 2n * MAX_DATA_OUTPUT_SAT;
 
 const fail = (reason: string): never => {
   throw new Error(`sendAsset: ${reason}`);
@@ -52,6 +64,22 @@ interface Checked {
   readonly feePerKb: number;
   readonly memo: string;
   readonly memoIsHex: boolean;
+  /** Monaparty のメッセージに入る、アセットの名前（サブアセットを表示名で指定したときは、`A…` の名前）。 */
+  readonly messageAsset: string;
+}
+
+/** サブアセットの、メッセージの中での名前（`A` + 数字）。 */
+const NUMERIC_ASSET = /^A\d{17,20}$/u;
+
+/**
+ * 依頼のアセットが、メッセージの中でどの名前になるか。ふつうは同じ名前。サブアセットを表示名（`PARENT.child`）で指定したときだけ、
+ * サーバーが答えた `A…` の名前（ノードは表示名を `A…` に直してから組み立てる）。それ以外の食い違いは受け付けない。
+ */
+function messageAssetOf(requested: string, info: { asset?: unknown; asset_longname?: unknown } | null): string {
+  const name = info?.asset;
+  if (typeof name !== 'string' || name === requested) return requested;
+  if (requested.includes('.') && info?.asset_longname === requested && NUMERIC_ASSET.test(name)) return name;
+  return fail('unexpected asset info');
 }
 
 async function checkParams(cb: Counterblock, p: SendParams): Promise<Checked> {
@@ -70,7 +98,7 @@ async function checkParams(cb: Counterblock, p: SendParams): Promise<Checked> {
   const info = await cb.getAsset(p.asset);
   const quantity = toQuantity(p.amount, info.divisible !== false);
   if (quantity === null) return fail('invalid amount');
-  return { source, destination, quantity, feePerKb, memo, memoIsHex: memoType === 'hex' };
+  return { source, destination, quantity, feePerKb, memo, memoIsHex: memoType === 'hex', messageAsset: messageAssetOf(p.asset, info) };
 }
 
 /**
@@ -105,11 +133,60 @@ export function checkSendOutputs(
   }
 }
 
+export interface SendIntent {
+  /** 送り先のアドレス（正規の表記）。 */
+  readonly destination: string;
+  /** 送り先が送り元と同じ（自分宛て）。 */
+  readonly toSelf: boolean;
+  /** `MONA`、または Monaparty のメッセージの中でのアセットの名前。 */
+  readonly asset: string;
+  /** 最小単位の数量。 */
+  readonly quantity: bigint;
+  /** メモのバイト列（無ければ空）。 */
+  readonly memo: Uint8Array;
+}
+
+const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
+
 /**
- * 未署名の送金 tx を作る（`create_send`）。画面での確認・手数料の表示・「全額」の探索に使う。
- * 既定では UTXO をロックしない（`disable_utxo_locks: true`）。
+ * 判定（`verifyTx`）の結果が、依頼した送金そのものか。違えば例外。判定が署名不可でも例外。
+ * - MONA: データの無い取引で、他人への出力は送り先だけ、合計が数量と等しい（自分宛ては、他人への出力が無い）。
+ * - アセット: Monaparty の enhanced_send（ノードが `create_send` で作る形）か、旧い send（送り先の出力が 1 つ）。
+ *   アセット・数量・送り先・メモが依頼と同じで、送り先のほかへは払わない。データ運搬の出力の合計は少額まで。
  */
-export async function buildSend(cb: Counterblock, params: SendParams, disableUtxoLocks = true): Promise<BuiltSend> {
+export function checkSendIntent(v: Verdict, intent: SendIntent): void {
+  if (!v.allowed) return fail(`rejected (${v.problems.join(', ')})`);
+  if (v.flow.toOthers.some((r) => r.address !== intent.destination)) return fail('pays others');
+  if (intent.asset === 'MONA') {
+    if (v.kind !== 'plain') return fail('unexpected data output in a MONA transfer');
+    const paid = v.flow.toOthers.reduce((n, r) => n + r.value, 0n);
+    if (!intent.toSelf && paid !== intent.quantity) return fail('unexpected amount to the destination');
+    return;
+  }
+  const m = v.mp;
+  if (v.kind !== 'mp' || m === undefined) return fail('not a Monaparty transaction');
+  const r = v.recipients;
+  if (r.length !== 1 || r[0]!.address !== intent.destination || r[0]!.asset !== intent.asset || r[0]!.quantity !== intent.quantity) {
+    return fail('unexpected recipient');
+  }
+  if (m.type === 'enhanced_send') {
+    // 送り先はデータの中にある。送り先への出力は要らない
+    if (m.asset !== intent.asset || m.quantity !== intent.quantity || !sameBytes(m.memo, intent.memo) || v.flow.toOthers.length !== 0) {
+      return fail('unexpected send');
+    }
+  } else if (m.type === 'send') {
+    // 旧い形: 送り先は出力（1 つ）。メモは運べない
+    if (m.asset !== intent.asset || m.quantity !== intent.quantity || intent.memo.length !== 0 || v.flow.toOthers.length > 1) {
+      return fail('unexpected send');
+    }
+  } else {
+    return fail('unexpected message');
+  }
+  if (v.flow.dataTotal > MAX_SEND_DATA_TOTAL_SAT) return fail('unexpected data outputs');
+}
+
+/** `create_send` を呼び、応答の形と、出力の形（`checkSendOutputs`）を確かめる。 */
+async function createChecked(cb: Counterblock, params: SendParams, disableUtxoLocks: boolean): Promise<BuiltSend & { readonly checked: Checked }> {
   const c = await checkParams(cb, params);
   const result = await cb.createSend(params.source, params.destination, params.asset, c.quantity, c.memo, c.memoIsHex, c.feePerKb, disableUtxoLocks);
   const txHex: unknown = result?.tx_hex;
@@ -119,13 +196,45 @@ export async function buildSend(cb: Counterblock, params: SendParams, disableUtx
   }
   const tx = parseTx(txHex);
   checkSendOutputs(tx, { source: c.source, destination: c.destination, asset: params.asset, quantity: c.quantity });
-  return { tx, txHex, fee, quantity: c.quantity };
+  return { tx, txHex, fee, quantity: c.quantity, checked: c };
 }
 
-/** 送金する: tx を作り、署名し、ブロードキャストする。送った tx の txid を返す。 */
-export async function sendAsset(cb: Counterblock, params: SendParams, privateKey: Uint8Array): Promise<{ txHash: string; fee: number }> {
+/**
+ * 手数料の見積もりだけを取る（`create_send` で試しの tx を作り、サーバーの見積もりを返す。UTXO はロックしない）。
+ * 「全額」の探索のように、何度も試すところで使う。前の出力を取らないので、**この結果の tx には署名しない**（署名するのは `buildSend` の結果だけ）。
+ */
+export async function estimateSendFee(cb: Counterblock, params: SendParams): Promise<number> {
+  return (await createChecked(cb, params, true)).fee;
+}
+
+/**
+ * 未署名の送金 tx を作り（`create_send`）、署名してよいかを確かめる。画面での確認・手数料の表示と、送金に使う。
+ * 既定では UTXO をロックしない（`disable_utxo_locks: true`）。`prevouts` を渡すと、取得済みの前の出力を取り直さない。
+ * 返す `fee` は、入力の金額 − 出力の金額（サーバーの申告は使わない）。
+ */
+export async function buildSend(cb: Counterblock, params: SendParams, disableUtxoLocks = true, prevouts?: PrevOutCache): Promise<BuiltSend> {
+  const { checked: c, tx, txHex, quantity } = await createChecked(cb, params, disableUtxoLocks);
+  const verdict = verifyTx(tx, await loadPrevOuts(cb, tx, MAX_SEND_INPUTS, prevouts), { network: params.network, selfHash: c.source.hash });
+  checkSendIntent(verdict, {
+    destination: encodeAddress(c.destination.hash, c.destination.type, params.network),
+    toSelf: c.source.type === c.destination.type && sameBytes(c.source.hash, c.destination.hash),
+    asset: params.asset === 'MONA' ? 'MONA' : c.messageAsset,
+    quantity: BigInt(quantity),
+    memo: c.memoIsHex ? hexToBytes(c.memo) : utf8ToBytes(c.memo),
+  });
+  const fee = Number(verdict.flow.fee); // 判定が通っているので、0 以上・上限（0.1 MONA）以下
+  return { tx, txHex, fee, quantity };
+}
+
+/** 送金する: tx を作って確かめ、署名し、ブロードキャストする。送った tx の txid を返す。 */
+export async function sendAsset(
+  cb: Counterblock,
+  params: SendParams,
+  privateKey: Uint8Array,
+  prevouts?: PrevOutCache,
+): Promise<{ txHash: string; fee: number }> {
   if (address(privateKey, params.network) !== params.source) return fail('the key does not match the source address');
-  const built = await buildSend(cb, params, false);
+  const built = await buildSend(cb, params, false, prevouts);
   const signed = signP2pkhInputs(built.tx, privateKey);
   if (signed.signed.length !== built.tx.inputs.length) return fail('could not sign all inputs');
   const sent = await cb.sendTx(signed.hex);

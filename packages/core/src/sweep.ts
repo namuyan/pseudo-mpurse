@@ -16,7 +16,7 @@ import type { Counterblock } from './counterblock.ts';
 import { findMaxSendAmount } from './max-send.ts';
 import type { NetworkName } from './networks.ts';
 import { inspectRaw, signInspected, type Inspected } from './raw.ts';
-import { buildSend } from './send.ts';
+import { buildSend, estimateSendFee } from './send.ts';
 import { signP2pkhInputs } from './tx-sign.ts';
 import { serializeTxHex, txid, type Tx } from './tx.ts';
 
@@ -249,7 +249,8 @@ export async function buildSweepStep(cb: Counterblock, step: SweepStep, ctx: Swe
     case 'mona': {
       if (monaSat === undefined) return fail('the MONA balance is required');
       const params = { network: ctx.network, source: ctx.source, destination: ctx.destination, asset: 'MONA', feeRate: ctx.feeRate };
-      const amountSat = await findMaxSendAmount(monaSat, ctx.feeRate, async (sat) => (await buildSend(cb, { ...params, amount: satToAmount(sat) })).fee);
+      // 額の探索は見積もりだけ（署名しない）。送る tx は、下の `buildSend` で確かめる
+      const amountSat = await findMaxSendAmount(monaSat, ctx.feeRate, (sat) => estimateSendFee(cb, { ...params, amount: satToAmount(sat) }));
       const built = await buildSend(cb, { ...params, amount: satToAmount(amountSat) }, false);
       return { step, tx: built.tx, amountSat };
     }

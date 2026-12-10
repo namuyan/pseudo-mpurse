@@ -72,6 +72,7 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
     if (image === null) return route.fulfill({ status: 404, headers, body: 'no' });
     return route.fulfill({ status: 200, headers, contentType: 'image/png', body: image });
   });
+  let lastSendInput: { script: Uint8Array; sat: bigint } | null = null;
   await context.route(API, async (route) => {
     const req = route.request();
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
@@ -123,6 +124,8 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
           const p = body.params.params as { source: string; destination: string; quantity: number };
           const src = decodeAddress(p.source)!;
           const dst = decodeAddress(p.destination)!;
+          // この tx の入力（下の `get_script_pub_key` が答える）: 出力の合計 + 手数料 22,600 sat
+          lastSendInput = { script: p2pkhScript(src.hash), sat: BigInt(p.quantity) + 50_000_000n + 22_600n };
           result = {
             btc_fee: 22_600,
             tx_hex: serializeTxHex({
@@ -135,6 +138,13 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
               ],
             }),
           };
+        }
+        break;
+      case 'get_script_pub_key':
+        // 送金の検証（前の出力）: 直前の `create_send` の tx の入力として答える。金額は MONA 単位
+        if (lastSendInput !== null) {
+          const sat = lastSendInput.sat;
+          result = { value: `${sat / 100_000_000n}.${String(sat % 100_000_000n).padStart(8, '0')}`, scriptPubKey: { hex: Buffer.from(lastSendInput.script).toString('hex') } };
         }
         break;
       case 'get_chain_txns_status':
