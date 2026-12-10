@@ -2,6 +2,8 @@
 //
 // 厳格に読む（07 章の検証は、読めた内容だけを信じるため）。次は例外にする:
 // - witness 付きの形式（マーカー 0x00 + フラグ）。入力が 0 個の tx も同じ形になるので、まとめて拒否する
+//   （`{ witness: true }` のときだけ読む。前の出力の元の取引（segwit の送り主から受け取った取引）を読むため。
+//   witness は読み飛ばし、結果は witness なしの tx。`txid` は witness を含まないので、そのまま照合に使える）
 // - 最短でない CompactSize、バイト列の欠け・余り、桁あふれする長さ
 // - 入力 0 個・出力 0 個、金額が 2^63 以上
 // 読んだ結果は、`serializeTx` で元のバイト列に戻る（往復で一致する）。
@@ -111,8 +113,8 @@ class Reader {
   }
 }
 
-/** 16 進（大小どちらも可）またはバイト列の tx を読む。 */
-export function parseTx(data: string | Uint8Array): Tx {
+/** 16 進（大小どちらも可）またはバイト列の tx を読む。`options.witness`: witness 付きの形式も読む（witness は捨てる）。 */
+export function parseTx(data: string | Uint8Array, options: { readonly witness?: boolean } = {}): Tx {
   let bytes: Uint8Array;
   if (typeof data === 'string') {
     const text = data.trim();
@@ -126,8 +128,14 @@ export function parseTx(data: string | Uint8Array): Tx {
 
   const r = new Reader(bytes);
   const version = r.u32();
-  const inputCount = r.compactSize();
-  if (inputCount === 0) return fail('segwit or empty inputs are not supported');
+  let inputCount = r.compactSize();
+  const witness = inputCount === 0;
+  if (witness) {
+    if (options.witness !== true) return fail('segwit or empty inputs are not supported');
+    if (r.u8() !== 1) return fail('invalid witness flag');
+    inputCount = r.compactSize();
+    if (inputCount === 0) return fail('no inputs');
+  }
   // 入力 1 つは最低 41 バイト。残りに収まらない個数は、確保する前に拒否する。
   if (inputCount * 41 > r.remaining) return fail('truncated');
   const inputs: TxInput[] = [];
@@ -146,6 +154,13 @@ export function parseTx(data: string | Uint8Array): Tx {
     const value = r.u64();
     if (value > MAX_VALUE) return fail('invalid amount');
     outputs.push({ value, script: r.varBytes() });
+  }
+  if (witness) {
+    for (let i = 0; i < inputCount; i++) {
+      const items = r.compactSize();
+      if (items > r.remaining) return fail('truncated');
+      for (let j = 0; j < items; j++) r.varBytes();
+    }
   }
   const lockTime = r.u32();
   r.done();

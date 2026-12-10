@@ -67,6 +67,23 @@ test('segwit の形式（マーカーとフラグ）と、入力 0 個は拒否�
   rejects(() => parseTx('01000000' + '00' + '01' + '00000000'), /segwit or empty inputs/);
 });
 
+test('witness 付きの形式は、{ witness: true } のときだけ読む。witness を捨て、txid は元の取引と一致する', () => {
+  // Monacoin mainnet の実取引（ブロック 4,184,968 のコインベース。witness 付き。2026-12-10 に esplora から取得）
+  const hex =
+    '010000000001010000000000000000000000000000000000000000000000000000000000000000ffffffff1d0388db3f04c8281a6b0090000002390000000a4d696e696e67636f726500000000020000000000000000266a24aa21a9ede2f61c3f71d1defd3fa999dfa36953755c690689799962b48bebd836974e8cf940be4025000000001976a914cd3f6ee0e4cf4a4a66c9144ea5a29308a55a138988ac0120000000000000000000000000000000000000000000000000000000000000000000000000';
+  rejects(() => parseTx(hex), /segwit or empty inputs/);
+  const tx = parseTx(hex, { witness: true });
+  assert.equal(txid(tx), 'e4c418be27bd9b7231670c337ef1397480a783035105eeb4a2c48bff471bf541');
+  assert.equal(tx.outputs[1]!.value, 625_000_000n);
+  // witness の無い形式も、そのまま読める
+  assert.equal(txid(parseTx(first.hex, { witness: true })), txid(parseTx(first.hex)));
+  // フラグが 1 でない・入力 0 個・witness の欠け・余りは拒否する
+  rejects(() => parseTx(hex.slice(0, 10) + '02' + hex.slice(12), { witness: true }), /invalid witness flag/);
+  rejects(() => parseTx('01000000' + '0001' + '00' + '00000000', { witness: true }), /no inputs/);
+  rejects(() => parseTx(hex.slice(0, -10) + hex.slice(-8), { witness: true }), /truncated/);
+  rejects(() => parseTx(hex + '00', { witness: true }), /trailing bytes/);
+});
+
 test('出力 0 個、最短でない CompactSize、巨大な個数・長さは拒否する', () => {
   const input = `${'11'.repeat(32)}00000000${'00'}ffffffff`;
   rejects(() => parseTx(`01000000${'01'}${input}${'00'}00000000`), /no outputs/);
