@@ -10,12 +10,19 @@
 // 前の出力（金額）は、元の取引を `getrawtransaction_batch` で取り、txid をハッシュで照合してから読む（`raw.ts` の `loadPrevOuts`。
 // 金額をサーバーの申告のまま使うと、2 の手数料の検査をすり抜けられる）。「全額」の探索のように何度も試すところは、
 // 1 だけを確かめる `estimateSendFee` を使う（**その結果には署名しない**）。
+//
+// 数量の換算（表示単位 → 最小単位）は、サーバーが答えるアセットの分割の可否で決まり、3 の照合もその数量で行う。分割できないアセットを
+// 「分割できる」と偽られると、「3」の送金が 300,000,000 単位の送金になる。そのため、アセットの送金では、
+//  - 分割の可否が真偽値で返ること、以前に見た分割の可否（`SendOptions.knownDivisible`。発行後に変わらない）と同じであること
+//  - 送る数量が、そのアドレスの残高（最小単位）以下であること（偽るなら、残高も同時に偽らなければならない）
+// も確かめる。分割の可否・サブアセットの `A…` の名前は、証明できる情報ではないので、サーバーへの信頼が残る（07 章）。
 // エラーは `sendAsset: <理由>` の Error。counterblock のエラーは `{ error }` のまま通す。
 
 import { hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 import { address, decodeAddress, encodeAddress, type DecodedAddress } from './address.ts';
 import { toFeePerKb, toQuantity } from './amount.ts';
 import type { Counterblock } from './counterblock.ts';
+import { parseDecimal, toBigInt } from './decimal.ts';
 import type { NetworkName } from './networks.ts';
 import { loadPrevOuts, type PrevOutCache } from './raw.ts';
 import { classifyScript } from './script.ts';
@@ -87,9 +94,22 @@ function messageAssetOf(requested: string, info: { asset?: unknown; asset_longna
 export interface SendOptions {
   /** 取得済みの前の出力（ハッシュを確かめたもの）。渡すと、同じ入力を取り直さない。 */
   readonly prevouts?: PrevOutCache;
+  /**
+   * 以前に見た、アセットの分割の可否（知らなければ undefined）。引数は Monaparty のメッセージの中の名前（サブアセットは `A…`）。
+   * 分割の可否は発行後に変わらないので、今回の応答と違えば送らない。
+   */
+  readonly knownDivisible?: (asset: string) => boolean | undefined;
 }
 
-async function checkParams(cb: Counterblock, p: SendParams): Promise<Checked> {
+/** 送る数量（最小単位）が、そのアドレスの残高以下か。残高が読めなければ送らない。 */
+async function checkAssetBalance(cb: Counterblock, source: string, asset: string, quantity: number): Promise<void> {
+  const held = (await cb.getAllBalances(source)).find((b) => b.asset === asset);
+  const d = parseDecimal(held?.quantity);
+  const balance = d === null ? null : toBigInt(d);
+  if (balance === null || balance < BigInt(quantity)) return fail('insufficient asset balance');
+}
+
+async function checkParams(cb: Counterblock, p: SendParams, options: SendOptions = {}): Promise<Checked> {
   const source = decodeAddress(p.source);
   if (!source || source.type !== 'p2pkh' || source.network !== p.network) return fail('invalid source address');
   const destination = decodeAddress(p.destination);
@@ -103,9 +123,14 @@ async function checkParams(cb: Counterblock, p: SendParams): Promise<Checked> {
   const feePerKb = toFeePerKb(p.feeRate);
   if (feePerKb === null) return fail('invalid fee rate');
   const info = await cb.getAsset(p.asset);
-  const quantity = toQuantity(p.amount, info.divisible !== false);
+  if (typeof info?.divisible !== 'boolean') return fail('unexpected asset info');
+  const messageAsset = messageAssetOf(p.asset, info);
+  const known = p.asset === 'MONA' ? undefined : options.knownDivisible?.(messageAsset);
+  if (known !== undefined && known !== info.divisible) return fail('unexpected asset info (divisibility changed)');
+  const quantity = toQuantity(p.amount, info.divisible);
   if (quantity === null) return fail('invalid amount');
-  return { source, destination, quantity, feePerKb, memo, memoIsHex: memoType === 'hex', messageAsset: messageAssetOf(p.asset, info) };
+  if (p.asset !== 'MONA') await checkAssetBalance(cb, p.source, messageAsset, quantity);
+  return { source, destination, quantity, feePerKb, memo, memoIsHex: memoType === 'hex', messageAsset };
 }
 
 /**
@@ -197,8 +222,9 @@ async function createChecked(
   cb: Counterblock,
   params: SendParams,
   disableUtxoLocks: boolean,
+  options: SendOptions = {},
 ): Promise<BuiltSend & { readonly checked: Checked }> {
-  const c = await checkParams(cb, params);
+  const c = await checkParams(cb, params, options);
   const result = await cb.createSend(params.source, params.destination, params.asset, c.quantity, c.memo, c.memoIsHex, c.feePerKb, disableUtxoLocks);
   const txHex: unknown = result?.tx_hex;
   const fee: unknown = result?.btc_fee;
@@ -224,7 +250,7 @@ export async function estimateSendFee(cb: Counterblock, params: SendParams): Pro
  * 返す `fee` は、入力の金額 − 出力の金額（入力の金額は、ハッシュを確かめた元の取引から読む。サーバーの申告は使わない）。
  */
 export async function buildSend(cb: Counterblock, params: SendParams, disableUtxoLocks = true, options: SendOptions = {}): Promise<BuiltSend> {
-  const { checked: c, tx, txHex, quantity } = await createChecked(cb, params, disableUtxoLocks);
+  const { checked: c, tx, txHex, quantity } = await createChecked(cb, params, disableUtxoLocks, options);
   const verdict = verifyTx(tx, await loadPrevOuts(cb, tx, MAX_SEND_INPUTS, options.prevouts), { network: params.network, selfHash: c.source.hash });
   checkSendIntent(verdict, {
     destination: encodeAddress(c.destination.hash, c.destination.type, params.network),

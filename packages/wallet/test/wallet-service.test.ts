@@ -231,6 +231,26 @@ test('見積もり: 鍵を使わず手数料を返す。全額は、残高から
   assert.ok(calls.length >= 2);
 });
 
+test('見積もり・送金: 保存したアセットの分割の可否と、サーバーの答えが違えば送らない', async () => {
+  const key = deriveAccountKey(spec, 0);
+  const src = address(key, 'mainnet');
+  const dst = address(deriveAccountKey(spec, 1), 'mainnet');
+  let created = 0;
+  const { cb } = fakeCb(new Set(), (method, params) => {
+    if (method === 'get_assets_info') return params.assetsList.map((a: string) => ({ asset: a, divisible: true })); // 分割できると偽る
+    if (method === 'proxy_to_counterpartyd') created++;
+    return undefined;
+  });
+  const asked: string[] = [];
+  const { service } = setup({ gate: BROWSER, cb, knownDivisible: (a) => (asked.push(a), false) });
+  await service.restoreFromSeed(spec, PASSWORD);
+  const params = { source: src, destination: dst, asset: 'INDIV', amount: '3', feeRate: 101 };
+  await assert.rejects(service.estimate(params), /divisibility changed/);
+  await assert.rejects(service.send(params), /divisibility changed/);
+  assert.deepEqual(asked, ['INDIV', 'INDIV']);
+  assert.equal(created, 0); // create_send を呼ぶ前に止める
+});
+
 test('Vault の削除（初期化）: ロックして保存を消す', async () => {
   const { service } = setup();
   await service.restoreFromWif(vectors.imported.wif, PASSWORD);

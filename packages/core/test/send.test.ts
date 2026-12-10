@@ -62,7 +62,16 @@ interface ServerOptions {
   /** `getrawtransaction_batch` の応答を差し替える。 */
   readonly rawTxs?: (ids: readonly string[]) => unknown;
   readonly assetInfo?: (asset: string) => unknown;
+  /** 送り元の残高（`get_normalized_balances`）。既定は `BALANCES`。 */
+  readonly balances?: readonly unknown[];
 }
+/** 既定の残高（最小単位）: 十分な XMP・INDIV・サブアセット。 */
+const SUB = 95_428_956_661_682_177n; // 26^12 + 1
+const BALANCES = [
+  { asset: 'XMP', quantity: 1_000_000_000_000 },
+  { asset: 'INDIV', quantity: 1000 },
+  { asset: `A${SUB}`, quantity: 1000 },
+];
 /** create_send は `createSendResult` を返し、broadcast_tx は受け取った tx の txid を返す偽のサーバー。 */
 function server(createSendResult: unknown, log: Rec[] = [], broadcast?: (hex: string) => unknown, options: ServerOptions = {}): Counterblock {
   const f: FetchLike = async (_u, init) => {
@@ -70,6 +79,7 @@ function server(createSendResult: unknown, log: Rec[] = [], broadcast?: (hex: st
     log.push({ method: body.method === 'proxy_to_counterpartyd' ? body.params.method : body.method, params: body.params });
     let result: unknown;
     if (body.method === 'get_assets_info') result = body.params.assetsList.map((a: string) => options.assetInfo?.(a) ?? { asset: a, divisible: a !== 'INDIV' });
+    else if (body.method === 'get_normalized_balances') result = options.balances ?? BALANCES;
     else if (body.method === 'proxy_to_counterpartyd' && body.params.method === 'getrawtransaction_batch') {
       const ids: string[] = body.params.params.txhash_list;
       const funds = new Map((options.funds ?? [FUND]).map((t) => [txid(t), serializeTxHex(t)]));
@@ -167,8 +177,33 @@ test('前の出力の金額を偽れない: 元の取引の txid を照合する
   await assert.rejects(buildSend(server({ tx_hex: monaTx(), btc_fee: 1 }, [], undefined, { funds: [] }), base), /previous transaction not found/);
 });
 
+test('アセットの数量: 分割の可否が真偽値でない・以前と違う・残高を超えるなら、送らない', async () => {
+  const send = (txHex: string, params: Partial<SendParams>, options: ServerOptions = {}, known?: (a: string) => boolean | undefined) =>
+    buildSend(server({ tx_hex: txHex, btc_fee: 1 }, [], undefined, options), { ...base, ...params }, true, known ? { knownDivisible: known } : {});
+  const indiv = tokenTx(enhanced(INDIV, 3n, K1));
+  await send(indiv, { asset: 'INDIV', amount: '3' }, {}, () => false); // 以前と同じ（分割できない）
+  // 分割できない INDIV を「分割できる」と偽ると、「3」は 300,000,000 単位になる: 以前に見た値と違うので送らない
+  const lieDivisible = (a: string) => ({ asset: a, divisible: true });
+  const amplified = tokenTx(enhanced(INDIV, 300_000_000n, K1));
+  await assert.rejects(send(amplified, { asset: 'INDIV', amount: '3' }, { assetInfo: lieDivisible }, () => false), /divisibility changed/);
+  // 以前に見ていなくても、残高（1000 単位）を超えるので送らない
+  await assert.rejects(send(amplified, { asset: 'INDIV', amount: '3' }, { assetInfo: lieDivisible }), /insufficient asset balance/);
+  // 分割の可否が無い応答は、分割できるとみなさない
+  await assert.rejects(send(indiv, { asset: 'INDIV', amount: '3' }, { assetInfo: (a) => ({ asset: a }) }), /unexpected asset info/);
+  // 残高が無い・足りない・読めない
+  const xmp = tokenTx(enhanced(XMP, 200_000_000n, K1));
+  await send(xmp, { asset: 'XMP', amount: 2 }, { balances: [{ asset: 'XMP', quantity: '200000000' }] }); // ちょうどは通る
+  for (const balances of [[], [{ asset: 'XMP', quantity: 199_999_999 }], [{ asset: 'XMP', normalized_quantity: 5 }], [{ asset: 'XMP', quantity: 'x' }]]) {
+    await assert.rejects(send(xmp, { asset: 'XMP', amount: 2 }, { balances }), /insufficient asset balance/);
+  }
+  // MONA の送金は、アセットの残高を見ない
+  const log: Rec[] = [];
+  await buildSend(server({ tx_hex: monaTx(), btc_fee: 1 }, log), base, true, { knownDivisible: () => false });
+  assert.equal(log.some((l) => l.method === 'get_normalized_balances'), false);
+});
+
 test('サブアセットを表示名で指定したときだけ、サーバーが答えた A… の名前で照合する', async () => {
-  const numeric = 95_428_956_661_682_177n; // 26^12 + 1
+  const numeric = SUB;
   const info = (asset: string) => ({ asset: `A${numeric}`, asset_longname: asset, divisible: false });
   const tx = tokenTx(enhanced(numeric, 3n, K1));
   await buildSend(server({ tx_hex: tx, btc_fee: 1 }, [], undefined, { assetInfo: info }), { ...base, asset: 'PARENT.child', amount: '3' });

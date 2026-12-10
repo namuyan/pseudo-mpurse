@@ -23,6 +23,7 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^sendAsset: invalid fee rate$/u, 'error.invalidFee'],
   [/^sendAsset: unexpected /u, 'error.suspiciousTx'],
   [/^sendAsset: (could not sign|the key does not match|txid mismatch|rejected|pays others|not a Monaparty transaction)/u, 'error.suspiciousTx'],
+  [/^sendAsset: insufficient asset balance$/u, 'error.insufficientFunds'],
   // 前の出力の元の取引が、txid と合わない・読めない（サーバーが中身を偽った）
   [/^raw: (previous transaction mismatch|invalid previous transaction|previous output not found|unexpected previous transactions|previous transaction not found)$/u, 'error.suspiciousTx'],
   [/^transfer: invalid format$/u, 'error.transferFormat'],

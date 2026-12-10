@@ -32,9 +32,11 @@ test('api dead・サービス層の例外', () => {
   assert.deepEqual(describeError(new Error('gate: generate-seed is not allowed (context)')), { key: 'error.gateDenied' });
   assert.deepEqual(describeError(new Error('sendAsset: invalid amount')), { key: 'error.invalidAmount' });
   assert.deepEqual(describeError(new Error('sendAsset: unexpected output')), { key: 'error.suspiciousTx' });
+  assert.deepEqual(describeError(new Error('sendAsset: unexpected asset info (divisibility changed)')), { key: 'error.suspiciousTx' });
   assert.deepEqual(describeError(new Error('sendAsset: rejected (fee-too-high)')), { key: 'error.suspiciousTx' });
   assert.deepEqual(describeError(new Error('sendAsset: pays others')), { key: 'error.suspiciousTx' });
   assert.deepEqual(describeError(new Error('sendAsset: not a Monaparty transaction')), { key: 'error.suspiciousTx' });
   assert.deepEqual(describeError(new Error('raw: previous transaction mismatch')), { key: 'error.suspiciousTx' });
+  assert.deepEqual(describeError(new Error('sendAsset: insufficient asset balance')), { key: 'error.insufficientFunds' });
   assert.deepEqual(describeError(new Error('transfer: code mismatch')), { key: 'error.transferMismatch' });
 });

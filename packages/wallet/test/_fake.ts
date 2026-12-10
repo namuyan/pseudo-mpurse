@@ -25,7 +25,17 @@ export function fakeCb(used: ReadonlySet<string> = new Set(), handler?: (method:
   return { cb: new Counterblock('http://fake', f), calls };
 }
 
-export function setup(opts: { gate?: GateState; network?: NetworkName; store?: MemoryVaultStore; cb?: Counterblock; persist?: () => Promise<unknown>; other?: { network: NetworkName; store: MemoryVaultStore } } = {}) {
+export function setup(
+  opts: {
+    gate?: GateState;
+    network?: NetworkName;
+    store?: MemoryVaultStore;
+    cb?: Counterblock;
+    persist?: () => Promise<unknown>;
+    other?: { network: NetworkName; store: MemoryVaultStore };
+    knownDivisible?: (asset: string) => boolean | undefined;
+  } = {},
+) {
   const state = { gate: opts.gate ?? APP };
   const store = opts.store ?? new MemoryVaultStore();
   const session = new UnlockSession();
@@ -38,6 +48,7 @@ export function setup(opts: { gate?: GateState; network?: NetworkName; store?: M
     iterations: async () => 600_000,
     ...(opts.other ? { other: opts.other } : {}),
     ...(opts.persist ? { persist: opts.persist } : {}),
+    ...(opts.knownDivisible ? { knownDivisible: opts.knownDivisible } : {}),
   });
   return { service, store, session, state };
 }

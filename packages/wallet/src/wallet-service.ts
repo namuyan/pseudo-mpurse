@@ -87,6 +87,8 @@ export interface WalletDeps {
   readonly announce?: () => void;
   /** Vault の反復回数（保存のたびの再暗号化では、既存の回数を使う）。テストでは固定値を渡す。 */
   readonly iterations?: () => Promise<number>;
+  /** 以前に見たアセットの分割の可否（保存したアセットの情報。知らなければ undefined）。送金で、今回の応答と食い違えば送らない。 */
+  readonly knownDivisible?: (asset: string) => boolean | undefined;
 }
 
 export type VaultStatus = 'none' | 'locked' | 'unlocked';
@@ -333,10 +335,11 @@ export class WalletService {
     return { fee: built.fee };
   }
 
-  /** 送金の検証の追加の指定: 前の出力の保存先（増えすぎたら捨てる）。 */
+  /** 送金の検証の追加の指定: 前の出力の保存先（増えすぎたら捨てる）と、以前に見た分割の可否。 */
   private sendOptions(): SendOptions {
     if (this.prevouts.size > 1000) this.prevouts.clear();
-    return { prevouts: this.prevouts };
+    const known = this.deps.knownDivisible;
+    return known ? { prevouts: this.prevouts, knownDivisible: known } : { prevouts: this.prevouts };
   }
 
   /** MONA を、手数料を払って最大いくら送れるか（satoshi）。`balanceSat` は MONA の残高。 */

@@ -30,6 +30,9 @@ test('AssetInfoDb: 期限（7 日）が切れた情報は get で返さないが
   assert.equal(db.get(info.asset), undefined); // 取り直す
   assert.equal(db.longname(info.asset), 'MAGIC.POINT'); // 表示名は変わらない
   assert.equal(db.longname('NOPE'), undefined);
+  // 分割の可否も変わらないので、期限を見ずに返す（送金の検証で、サーバーの答えと照らし合わせる）
+  assert.equal(db.divisible(info.asset), true);
+  assert.equal(db.divisible('NOPE'), undefined);
 });
 
 test('AssetInfoDb: 保存先の読み込み・書き込みが失敗しても、投げずにメモリだけで動く', async () => {

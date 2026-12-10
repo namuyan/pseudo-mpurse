@@ -55,6 +55,8 @@ function createServices() {
   const broker = new RequestBroker(readEnvironment().entry === 'connect' ? window.opener : null);
   const session = new UnlockSession(settings.autoLockMs);
   const cb = new Counterblock(API_URL, rateLimited(counterblockLimiter, (url, init) => fetch(url, { ...init, credentials: 'omit', referrerPolicy: 'no-referrer' })));
+  // アセットの情報（公開情報）は、両方の文脈で保存する。API の呼び出しを減らすため。送金の検証では、分割の可否の照合にも使う
+  const assetInfo = new AssetInfoDb(new IdbAssetInfoStore(NETWORK));
   const service = new WalletService({
     store: new IdbVaultStore(NETWORK),
     other: { network: NETWORK === 'mainnet' ? ('testnet' as const) : ('mainnet' as const), store: new IdbVaultStore(NETWORK === 'mainnet' ? 'testnet' : 'mainnet') },
@@ -64,6 +66,7 @@ function createServices() {
     cb,
     persist: async () => navigator.storage?.persist?.(), // 保存した時点で、永続化を要求する（Firefox は許可を求める）
     announce: announceVault,
+    knownDivisible: (asset) => assetInfo.divisible(asset),
   });
   // モナカードのサムネイルは、アプリの文脈だけ（ブラウザ（複製）側の記憶容量は増やさない）
   const store = new IdbThumbnailStore(NETWORK);
@@ -71,8 +74,6 @@ function createServices() {
     gateStateOf(readEnvironment()).context === 'app'
       ? { store, service: new ThumbnailService({ store, baseUrl: () => IPFS_IMAGE_URL, fetchImage: rateLimited(ipfsLimiter, (url, init) => fetch(url, init)), shrink: shrinkImage }) }
       : null;
-  // アセットの情報（公開情報）は、両方の文脈で保存する。API の呼び出しを減らすため
-  const assetInfo = new AssetInfoDb(new IdbAssetInfoStore(NETWORK));
   return { settings, session, cb, thumbs, assetInfo, service, broker, approved };
 }
 
