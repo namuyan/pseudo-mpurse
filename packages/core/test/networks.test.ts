@@ -9,10 +9,10 @@ import { vectors } from './_vectors.ts';
 // 06 章 2.4 の表の全項目を固定する。
 test('ネットワーク定数（06 章 2.4）', () => {
   assert.deepEqual({ ...MAINNET }, {
-    name: 'mainnet', pubkeyhash: 50, scripthash: 55, wif: 176, xprv: 76066276, xpub: 76067358,
+    name: 'mainnet', pubkeyhash: 50, scripthash: 55, wif: 176, xprv: 76066276, xpub: 76067358, bech32: 'mona',
   });
   assert.deepEqual({ ...TESTNET }, {
-    name: 'testnet', pubkeyhash: 111, scripthash: 117, wif: 239, xprv: 70615956, xpub: 70617039,
+    name: 'testnet', pubkeyhash: 111, scripthash: 117, wif: 239, xprv: 70615956, xpub: 70617039, bech32: 'tmona',
   });
   assert.equal(getNetwork('mainnet'), MAINNET);
   assert.equal(getNetwork('testnet'), TESTNET);

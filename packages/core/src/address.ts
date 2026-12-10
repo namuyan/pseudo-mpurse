@@ -1,12 +1,14 @@
 // 公開鍵・アドレス・WIF（06 章 2.4）。公開鍵は常に圧縮形式。WIF は圧縮フラグ付きで出力する。
+// アカウントのアドレスの種類は 2 つ: 従来（P2PKH、`M…`）と segwit（P2WPKH、`mona1q…`。06 章 2.6）。同じ鍵から両方を作れるが、
+// 別のアドレス（別の残高・別の投稿者）である。読み取るアドレスは、ほかに P2SH（`P…`）。
 
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { ripemd160 } from '@noble/hashes/legacy.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, concatBytes } from '@noble/hashes/utils.js';
-import { createBase58check } from '@scure/base';
+import { bech32, createBase58check } from '@scure/base';
 import { getNetwork, MAINNET, TESTNET, type NetworkName } from './networks.ts';
-import { OP_EQUAL, OP_HASH160, p2pkhScript } from './script.ts';
+import { p2pkhScript, p2shScript, p2wpkhScript } from './script.ts';
 
 const base58check = createBase58check(sha256);
 
@@ -19,17 +21,21 @@ export function hash160(data: Uint8Array): Uint8Array {
   return ripemd160(sha256(data));
 }
 
-/** P2PKH アドレス（mainnet は `M…`）。 */
-export function address(privateKey: Uint8Array, network: NetworkName): string {
-  return base58check.encode(
-    concatBytes(Uint8Array.of(getNetwork(network).pubkeyhash), hash160(publicKey(privateKey))),
-  );
+/** アカウントのアドレスの種類。 */
+export type AccountType = 'p2pkh' | 'p2wpkh';
+/** 読み書きできるアドレスの種類。 */
+export type AddressType = AccountType | 'p2sh';
+
+/** アカウントのアドレス（既定は P2PKH。mainnet は `M…`。`p2wpkh` は `mona1q…`）。 */
+export function address(privateKey: Uint8Array, network: NetworkName, type: AccountType = 'p2pkh'): string {
+  return encodeAddress(hash160(publicKey(privateKey)), type, network);
 }
 
-/** hash160 から、アドレスの文字列を作る（P2PKH・P2SH）。 */
-export function encodeAddress(hash: Uint8Array, type: 'p2pkh' | 'p2sh', network: NetworkName): string {
+/** hash160 から、アドレスの文字列を作る（P2PKH・P2SH は Base58Check、P2WPKH は bech32 の witness v0）。 */
+export function encodeAddress(hash: Uint8Array, type: AddressType, network: NetworkName): string {
   if (hash.length !== 20) throw new Error('address: invalid hash length');
   const n = getNetwork(network);
+  if (type === 'p2wpkh') return bech32.encode(n.bech32, [0, ...bech32.toWords(hash)]);
   return base58check.encode(concatBytes(Uint8Array.of(type === 'p2pkh' ? n.pubkeyhash : n.scripthash), hash));
 }
 
@@ -55,16 +61,20 @@ export function privateKeyFromWif(text: string, network: NetworkName): Uint8Arra
 
 export interface DecodedAddress {
   readonly network: NetworkName;
-  readonly type: 'p2pkh' | 'p2sh';
-  /** hash160（20 バイト）。 */
+  readonly type: AddressType;
+  /** hash160（20 バイト）。P2WPKH は witness program。 */
   readonly hash: Uint8Array;
 }
 
 /**
- * Base58Check のアドレス（P2PKH・P2SH）を読む。バージョンバイトからネットワークを決める。
- * チェックサム・長さ・バージョンバイトが合わなければ null（segwit の bech32 は v2）。
+ * アドレスを読む。P2PKH・P2SH（Base58Check。バージョンバイトからネットワークを決める）と、P2WPKH（bech32 の witness v0、
+ * 20 バイト。人間可読部からネットワークを決める）。チェックサム・長さ・バージョンが合わないもの、大文字と小文字が混ざった bech32、
+ * P2WSH・witness v1 以降（bech32m）は null。
  */
 export function decodeAddress(text: string): DecodedAddress | null {
+  if (typeof text !== 'string') return null;
+  const segwit = decodeSegwit(text);
+  if (segwit !== undefined) return segwit;
   let payload: Uint8Array;
   try {
     payload = base58check.decode(text);
@@ -80,6 +90,29 @@ export function decodeAddress(text: string): DecodedAddress | null {
   return null;
 }
 
+/** bech32 の形（`<hrp>1…`）なら読む（読めなければ null）。bech32 の形でなければ undefined（Base58Check として読む）。 */
+function decodeSegwit(text: string): DecodedAddress | null | undefined {
+  const lower = text.toLowerCase();
+  const net = [MAINNET, TESTNET].find((n) => lower.startsWith(`${n.bech32}1`));
+  if (net === undefined) return undefined;
+  if (text !== lower && text !== text.toUpperCase()) return null; // 大文字と小文字が混ざったものは不正（BIP173）
+  try {
+    const { prefix, words } = bech32.decode(lower as `${string}1${string}`);
+    if (prefix !== net.bech32 || words[0] !== 0) return null; // witness v1 以降は bech32m で、ここでは受け付けない
+    const program = bech32.fromWords(words.slice(1));
+    return program.length === 20 ? { network: net.name, type: 'p2wpkh', hash: program } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** アドレスの scriptPubKey。 */
+export function addressScript(d: Pick<DecodedAddress, 'type' | 'hash'>): Uint8Array {
+  if (d.type === 'p2pkh') return p2pkhScript(d.hash);
+  if (d.type === 'p2wpkh') return p2wpkhScript(d.hash);
+  return p2shScript(d.hash);
+}
+
 /**
  * アドレスの目印の色（`#rrggbb`）。DeAskMona と同じ規則: scriptPubKey の SHA-256 の先頭 3 バイト（WEB_API 2.1）。
  * 色は目印で、本人確認には使えない（同じ色のアドレスは容易に作れる）。読めないアドレスは null。
@@ -87,6 +120,5 @@ export function decodeAddress(text: string): DecodedAddress | null {
 export function addressColor(text: string): string | null {
   const d = decodeAddress(text);
   if (d === null) return null;
-  const script = d.type === 'p2pkh' ? p2pkhScript(d.hash) : concatBytes(Uint8Array.of(OP_HASH160, 20), d.hash, Uint8Array.of(OP_EQUAL));
-  return `#${bytesToHex(sha256(script).slice(0, 3))}`;
+  return `#${bytesToHex(sha256(addressScript(d)).slice(0, 3))}`;
 }

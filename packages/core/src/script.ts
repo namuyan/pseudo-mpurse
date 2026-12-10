@@ -104,3 +104,15 @@ export function p2pkhScript(hash: Uint8Array): Uint8Array {
   out.set([OP_EQUALVERIFY, OP_CHECKSIG], 23);
   return out;
 }
+
+/** P2SH の scriptPubKey を作る。 */
+export function p2shScript(hash: Uint8Array): Uint8Array {
+  if (hash.length !== 20) throw new Error('script: invalid hash length');
+  return Uint8Array.of(OP_HASH160, 20, ...hash, OP_EQUAL);
+}
+
+/** P2WPKH（witness v0）の scriptPubKey を作る（`OP_0 <20>`）。 */
+export function p2wpkhScript(hash: Uint8Array): Uint8Array {
+  if (hash.length !== 20) throw new Error('script: invalid hash length');
+  return Uint8Array.of(0, 20, ...hash);
+}
