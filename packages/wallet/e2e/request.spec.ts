@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { decodeAddress, p2pkhScript, parseTx, serializeTxHex } from '@pseudo-mpurse/core';
-import { ADDRESS_1, createWallet, newContext, PASSWORD } from './helpers.ts';
+import { acceptTerms, ADDRESS_0, ADDRESS_1, BROWSER_PASSWORD, createWallet, newContext, PASSWORD, pickWord, wallet } from './helpers.ts';
 
 const SITE = 'http://localhost:4174';
 const SHIM = readFileSync(new URL('../../shim/dist/pseudo-mpurse.js', import.meta.url), 'utf8');
@@ -311,4 +311,37 @@ test('ネットワークの食い違い: 承認済みでも処理せず、拒否
   await second.getByRole('button', { name: 'Testnet に切り替える' }).click();
   await expect(second.getByRole('heading', { name: 'ウォレットを待っています' })).toBeVisible();
   await second.close();
+});
+
+// Q22: Vault が無いブラウザで要求されたら、待機の画面。別のタブでウォレットを用意すると、ポップアップがそのまま続ける。
+// 待機中の渦巻きが画面を覆い、「別のタブで開く」が押せなかった不具合の回帰の確認も兼ねる。
+test('待機: Vault が無いと待機の画面。「別のタブで開く」が押せ、そのタブで復元すると、ポップアップがロック解除から要求を続ける', async ({ browser }) => {
+  const { context } = await newContext(browser, 'browser');
+  await context.route(`${SITE}/**`, (route) =>
+    new URL(route.request().url()).pathname === '/pseudo-mpurse.js'
+      ? route.fulfill({ contentType: 'text/javascript', body: SHIM })
+      : route.fulfill({ contentType: 'text/html', body: PAGE }));
+  const site = await context.newPage();
+  await site.goto(`${SITE}/`);
+  const popup = await openPopup(site, 'addr');
+  await acceptTerms(popup);
+  await expect(popup.getByRole('heading', { name: 'ウォレットを待っています' })).toBeVisible();
+  await expect(popup.locator('.overlay')).toHaveCount(0); // 画面を覆う渦巻きは出さない
+
+  const [tab] = await Promise.all([context.waitForEvent('page'), popup.getByRole('link', { name: 'ウォレットを別のタブで開く' }).click()]);
+  await tab.waitForLoadState();
+  expect(new URL(tab.url()).pathname).toBe('/');
+  await tab.getByRole('button', { name: 'シードまたは秘密鍵で復元する' }).click();
+  await tab.locator('select').first().selectOption('Electrum1');
+  for (const w of wallet.mnemonic.split(' ')) await pickWord(tab, w);
+  await tab.locator('input[type=password]').nth(0).fill(BROWSER_PASSWORD);
+  await tab.locator('input[type=password]').nth(1).fill(BROWSER_PASSWORD);
+  await tab.getByRole('button', { name: '復元する' }).click();
+  await expect(tab.locator('.addr-block .addr')).toBeVisible({ timeout: 30_000 });
+
+  // ポップアップは、別のタブの Vault に気づいてロック解除へ進み、保持していた要求を処理する
+  await popup.locator('input[type=password]').fill(BROWSER_PASSWORD);
+  await popup.getByRole('button', { name: 'ロック解除' }).click();
+  await popup.getByRole('button', { name: '承認' }).click();
+  await expect(site.locator('#out')).toHaveText(`ok:"${ADDRESS_0}"`);
 });

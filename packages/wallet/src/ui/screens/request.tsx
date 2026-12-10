@@ -223,7 +223,8 @@ export function Wait() {
       <p>{t('wait.message')}</p>
       {/* 別のタブで開く。ポップアップとは別の文脈なので opener は渡さない。アプリのスコープの外の URL（04 章）。 */}
       <a class="btn" href={walletUrl} target="_blank" rel="noopener noreferrer">{t('wait.open')}</a>
-      <Spinner />
+      {/* 画面を覆う渦巻きにすると、上のリンクが押せなくなる（待ったまま先へ進めない） */}
+      <Spinner inline />
     </Screen>
   );
 }

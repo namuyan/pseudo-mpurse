@@ -223,8 +223,10 @@ export function ExternalLink(props: { href: string; children: ComponentChildren 
   );
 }
 
-/** 渦巻きを画面全体に出して、操作をロックする（アカウントの切り替えなど、待つ間）。`progress` があれば、進み具合も出す（progress.tsx）。 */
-export function Spinner(props: { progress?: ProgressInfo | null; limiters?: readonly RateLimiter[] } = {}) {
+/** 渦巻きを画面全体に出して、操作をロックする（アカウントの切り替えなど、待つ間）。`progress` があれば、進み具合も出す（progress.tsx）。
+ * `inline` は、画面を覆わず、その場に渦巻きだけを出す（待つ間も、同じ画面のボタン・リンクを操作できるとき。待機の画面など）。 */
+export function Spinner(props: { progress?: ProgressInfo | null; limiters?: readonly RateLimiter[]; inline?: boolean } = {}) {
+  if (props.inline) return <div class="spinner-inline" role="status" aria-busy="true"><div class="spinner" /></div>;
   return (
     <div class="overlay" role="status" aria-busy="true">
       <div class="overlay-box">
