@@ -412,6 +412,6 @@ export function mpAddress(version: number, hash: Uint8Array, network: NetworkNam
   const n = getNetwork(network);
   if (version === n.pubkeyhash) return encodeAddress(hash, 'p2pkh', network);
   if (version === n.scripthash) return encodeAddress(hash, 'p2sh', network);
-  if (version === 0x80) return `p2wpkh:${bytesToHex(hash)}`;
+  if (version === 0x80) return encodeAddress(hash, 'p2wpkh', network); // counterparty の短い形: 0x80 + witness のバージョン（0）
   return null;
 }

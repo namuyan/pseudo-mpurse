@@ -2,6 +2,7 @@
 // デコードと、署名の判定。バイト構造は `MONAPARTY_PROTO.md`。ノード（counterparty-lib の `monaparty` ブランチ）の
 // `pack` / `unpack` と同じ並びで組み立てる。
 import { test } from 'node:test';
+import { encodeAddress } from '../src/address.ts';
 import assert from 'node:assert/strict';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { arc4 } from '../src/arc4.ts';
@@ -183,7 +184,8 @@ test('mpAddress: そのネットワークの P2PKH・P2SH と segwit v0（0x80�
   const hash = new Uint8Array(20).fill(0xa1);
   assert.match(mpAddress(50, hash, 'mainnet')!, /^M/u);
   assert.match(mpAddress(55, hash, 'mainnet')!, /^[P3]/u);
-  assert.equal(mpAddress(0x80, hash, 'mainnet'), `p2wpkh:${'a1'.repeat(20)}`);
+  assert.equal(mpAddress(0x80, hash, 'mainnet'), encodeAddress(hash, 'p2wpkh', 'mainnet'));
+  assert.ok(mpAddress(0x80, hash, 'mainnet')!.startsWith('mona1q'));
   for (const v of [0, 5, 111, 117, 0x81, 0xff]) assert.equal(mpAddress(v, hash, 'mainnet'), null, String(v));
   assert.match(mpAddress(111, hash, 'testnet')!, /^[mn]/u);
   assert.equal(mpAddress(50, hash, 'testnet'), null);

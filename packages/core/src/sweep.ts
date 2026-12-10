@@ -10,14 +10,15 @@
 // - 発行権の移転（issuance、数量 0、移転先あり）は再発行なので XMP は要らない。divisible・listed・reassignable・vendable を
 //   現在と同じにする。説明は上書きされるので現在の説明を渡す。非代替（fungible = 0）は issuance では移せない。
 
-import { decodeAddress } from './address.ts';
+import { decodeAddress, type AccountType } from './address.ts';
 import { toFeePerKb } from './amount.ts';
 import type { Counterblock } from './counterblock.ts';
 import { findMaxSendAmount } from './max-send.ts';
 import type { NetworkName } from './networks.ts';
 import { inspectRaw, signInspected, type Inspected } from './raw.ts';
 import { buildSend, estimateSendFee } from './send.ts';
-import { signP2pkhInputs } from './tx-sign.ts';
+import { signInputs } from './tx-sign.ts';
+import type { PrevOut } from './verdict.ts';
 import { serializeTxHex, txid, type Tx } from './tx.ts';
 
 /** MP の sweep に要る XMP（最小単位）。 */
@@ -224,24 +225,26 @@ export interface BuiltStep {
   readonly inspected?: Inspected;
   /** MONA の段階: 送る額（satoshi）。 */
   readonly amountSat?: number;
+  /** MONA の段階: 照合済みの前の出力（署名で使う）。 */
+  readonly prevouts?: readonly PrevOut[];
 }
 
-function checkContext(ctx: SweepContext): { selfHash: Uint8Array; feePerKb: number } {
+function checkContext(ctx: SweepContext): { selfHash: Uint8Array; selfType: AccountType; feePerKb: number } {
   const source = decodeAddress(ctx.source);
-  if (!source || source.type !== 'p2pkh' || source.network !== ctx.network) return fail('invalid source address');
+  if (!source || (source.type !== 'p2pkh' && source.type !== 'p2wpkh') || source.network !== ctx.network) return fail('invalid source address');
   const destination = decodeAddress(ctx.destination);
   if (!destination || destination.network !== ctx.network) return fail('invalid destination address');
   if (ctx.source === ctx.destination) return fail('the destination is the source');
   const feePerKb = toFeePerKb(ctx.feeRate);
   if (feePerKb === null) return fail('invalid fee rate');
-  return { selfHash: source.hash, feePerKb };
+  return { selfHash: source.hash, selfType: source.type, feePerKb };
 }
 
 const satToAmount = (sat: number): string => `${Math.floor(sat / 1e8)}.${String(sat % 1e8).padStart(8, '0')}`;
 
 /** 1 件の取引を作り、確かめる（署名はしない。UTXO はロックする）。 */
 export async function buildSweepStep(cb: Counterblock, step: SweepStep, ctx: SweepContext, monaSat?: number): Promise<BuiltStep> {
-  const { selfHash, feePerKb } = checkContext(ctx);
+  const { selfHash, selfType, feePerKb } = checkContext(ctx);
   if (step.kind === 'send' && (step.quantity <= 0n || step.quantity > BigInt(Number.MAX_SAFE_INTEGER))) return fail('invalid quantity');
   const common = { fee_per_kb: feePerKb, allow_unconfirmed_inputs: true, extended_tx_info: true, disable_utxo_locks: false };
   let created: unknown;
@@ -252,7 +255,7 @@ export async function buildSweepStep(cb: Counterblock, step: SweepStep, ctx: Swe
       // 額の探索は見積もりだけ（署名しない）。送る tx は、下の `buildSend` で確かめる
       const amountSat = await findMaxSendAmount(monaSat, ctx.feeRate, (sat) => estimateSendFee(cb, { ...params, amount: satToAmount(sat) }));
       const built = await buildSend(cb, { ...params, amount: satToAmount(amountSat) }, false);
-      return { step, tx: built.tx, amountSat };
+      return { step, tx: built.tx, amountSat, prevouts: built.prevouts ?? [] };
     }
     case 'mp-sweep':
       created = await cb.cp('create_sweep', { source: ctx.source, destination: ctx.destination, flags: SWEEP_FLAGS, memo: null, ...common });
@@ -288,7 +291,7 @@ export async function buildSweepStep(cb: Counterblock, step: SweepStep, ctx: Swe
   }
   const hex = (created as { tx_hex?: unknown } | null)?.tx_hex;
   if (typeof hex !== 'string') return fail('unexpected create response');
-  const inspected = await inspectRaw(cb, hex, { network: ctx.network, selfHash, allowSweep: step.kind === 'mp-sweep' });
+  const inspected = await inspectRaw(cb, hex, { network: ctx.network, selfHash, selfType, allowSweep: step.kind === 'mp-sweep' });
   checkSweepIntent(inspected, step, ctx.destination);
   return { step, tx: inspected.tx, inspected };
 }
@@ -300,7 +303,8 @@ export function signSweepStep(built: BuiltStep, privateKey: Uint8Array, ctx: Swe
     const signed = signInspected(built.inspected, privateKey, { selfHash });
     return { txid: txid(signed.tx), hex: signed.hex };
   }
-  const signed = signP2pkhInputs(built.tx, privateKey);
+  if (built.prevouts === undefined) return fail('the previous outputs are required');
+  const signed = signInputs(built.tx, built.prevouts, privateKey);
   if (signed.signed.length !== built.tx.inputs.length) return fail('could not sign all inputs');
   return { txid: txid(signed.tx), hex: serializeTxHex(signed.tx) };
 }
