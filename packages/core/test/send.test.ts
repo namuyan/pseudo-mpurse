@@ -17,8 +17,16 @@ const SRC = address(K0, 'mainnet');
 const DST = address(K1, 'mainnet');
 const out = (k: Uint8Array, value: bigint): TxOutput => ({ value, script: p2pkhScript(hash160(publicKey(k))) });
 const data = (value = 0n): TxOutput => ({ value, script: Uint8Array.of(0x6a, 4, 1, 2, 3, 4) });
+/** 送り元の UTXO を作った元の取引（出力 4 つ。各 `sat`、送り元（K0）の P2PKH）。`unsigned()` の入力 i は、この取引の vout i を使う。 */
+const funding = (sat: bigint): Tx => ({
+  version: 1, lockTime: 0,
+  inputs: [{ txid: '99'.repeat(32), vout: 0, script: Uint8Array.of(0x51), sequence: 0xffffffff }],
+  outputs: Array.from({ length: 4 }, () => ({ value: sat, script: p2pkhScript(hash160(publicKey(K0))) })),
+});
+/** 既定の元の取引（各 1.240113 MONA。入力 2 つで 2.480226 MONA）。 */
+const FUND = funding(124_011_300n);
 /** `unsigned()` の最初の入力の txid（MP のデータの ARC4 の鍵）。 */
-const FIRST_TXID = 'ab'.repeat(31) + '10';
+const FIRST_TXID = txid(FUND);
 const hex = (s: string): Uint8Array => Uint8Array.from(s.match(/../gu) ?? [], (x) => parseInt(x, 16));
 const u64 = (n: bigint): number[] => Array.from({ length: 8 }, (_, i) => Number((n >> BigInt(56 - 8 * i)) & 0xffn));
 const XMP = 1n;
@@ -41,16 +49,18 @@ function emptyDataMultisig(value: bigint): TxOutput {
   const keys = [Uint8Array.from([2, ...enc.slice(0, 31), 0]), Uint8Array.from([2, ...enc.slice(31), 0]), publicKey(K2)];
   return { value, script: Uint8Array.from([0x51, ...keys.flatMap((k) => [33, ...k]), 0x53, 0xae]) };
 }
-const unsigned = (outputs: TxOutput[], inputKeys: Uint8Array[] = [K0, K0]): string =>
+const unsigned = (outputs: TxOutput[], inputKeys: Uint8Array[] = [K0, K0], fund: Tx = FUND): string =>
   serializeTxHex({
     version: 1, lockTime: 0, outputs,
-    inputs: inputKeys.map((k, i) => ({ txid: 'ab'.repeat(31) + (i + 16).toString(16), vout: i, script: p2pkhScript(hash160(publicKey(k))), sequence: 0xffffffff })),
+    inputs: inputKeys.map((k, i) => ({ txid: txid(fund), vout: i, script: p2pkhScript(hash160(publicKey(k))), sequence: 0xffffffff })),
   });
 
 interface Rec { method: string; params: any }
 interface ServerOptions {
-  /** 入力 1 つの金額（MONA）。既定は 1.240113（入力 2 つで 2.480226 MONA）。前の出力の scriptPubKey は、常に送り元（K0）の P2PKH。 */
-  readonly inputValue?: string;
+  /** `getrawtransaction_batch` が答える元の取引。既定は `FUND`。 */
+  readonly funds?: readonly Tx[];
+  /** `getrawtransaction_batch` の応答を差し替える。 */
+  readonly rawTxs?: (ids: readonly string[]) => unknown;
   readonly assetInfo?: (asset: string) => unknown;
 }
 /** create_send は `createSendResult` を返し、broadcast_tx は受け取った tx の txid を返す偽のサーバー。 */
@@ -60,8 +70,11 @@ function server(createSendResult: unknown, log: Rec[] = [], broadcast?: (hex: st
     log.push({ method: body.method === 'proxy_to_counterpartyd' ? body.params.method : body.method, params: body.params });
     let result: unknown;
     if (body.method === 'get_assets_info') result = body.params.assetsList.map((a: string) => options.assetInfo?.(a) ?? { asset: a, divisible: a !== 'INDIV' });
-    else if (body.method === 'get_script_pub_key') result = { value: options.inputValue ?? '1.240113', scriptPubKey: { hex: bytesToHex(p2pkhScript(hash160(publicKey(K0)))) } };
-    else if (body.method === 'proxy_to_counterpartyd') result = createSendResult;
+    else if (body.method === 'proxy_to_counterpartyd' && body.params.method === 'getrawtransaction_batch') {
+      const ids: string[] = body.params.params.txhash_list;
+      const funds = new Map((options.funds ?? [FUND]).map((t) => [txid(t), serializeTxHex(t)]));
+      result = options.rawTxs ? options.rawTxs(ids) : Object.fromEntries(ids.filter((id) => funds.has(id)).map((id) => [id, funds.get(id)]));
+    } else if (body.method === 'proxy_to_counterpartyd') result = createSendResult;
     else if (body.method === 'broadcast_tx') result = broadcast ? broadcast(body.params.signed_tx_hex) : txid(parseTx(body.params.signed_tx_hex));
     return { json: async () => ({ jsonrpc: '2.0', id: 0, result }) };
   };
@@ -133,13 +146,25 @@ test('アセットの送金: 埋め込まれたメッセージが依頼と違え
     await assert.rejects(buildSend(server({ tx_hex: txHex, btc_fee: 15000 }), { ...token, ...patch }), m, `${name}（見積もり）`);
   }
   // 入力の金額が合わない（出力のほうが多い）
-  await assert.rejects(buildSend(server({ tx_hex: tokenTx(enhanced(XMP, q, K1)), btc_fee: 1 }, [], undefined, { inputValue: '1' }), token), /rejected \(.*fee-negative/);
+  const small = funding(100_000_000n);
+  const over = unsigned([out(K1, 150_000_000n), out(K0, 98_000_000n)], [K0, K0], small);
+  await assert.rejects(buildSend(server({ tx_hex: over, btc_fee: 1 }, [], undefined, { funds: [small] }), base), /rejected \(.*fee-negative/);
 });
 
 test('MONA の送金: おつりを減らして手数料に回した tx には署名しない', async () => {
   const burn = unsigned([out(K1, 150_000_000n), out(K0, 1000n)]); // 約 0.98 MONA が手数料になる
   await assert.rejects(sendAsset(server({ tx_hex: burn, btc_fee: 22600 }), base, K0), /rejected \(.*fee-too-high/);
   await assert.rejects(buildSend(server({ tx_hex: burn, btc_fee: 22600 }), base), /rejected \(.*fee-too-high/);
+});
+
+test('前の出力の金額を偽れない: 元の取引の txid を照合する（おつりを手数料に回し、入力を少なく申告しても見破る）', async () => {
+  const burn = unsigned([out(K1, 150_000_000n), out(K0, 1000n)]); // 本当は約 0.98 MONA が手数料になる
+  // 入力を 0.75 MONA ずつと申告すれば、手数料はふつうに見える。しかし、その取引の txid は入力が指す txid と違う
+  const lie = funding(75_011_300n);
+  const rawTxs = (ids: readonly string[]) => Object.fromEntries(ids.map((id) => [id, serializeTxHex(lie)]));
+  await assert.rejects(sendAsset(server({ tx_hex: burn, btc_fee: 22600 }, [], undefined, { rawTxs }), base, K0), /previous transaction mismatch/);
+  // 元の取引が取れなければ、送らない
+  await assert.rejects(buildSend(server({ tx_hex: monaTx(), btc_fee: 1 }, [], undefined, { funds: [] }), base), /previous transaction not found/);
 });
 
 test('サブアセットを表示名で指定したときだけ、サーバーが答えた A… の名前で照合する', async () => {
@@ -158,17 +183,17 @@ test('サブアセットを表示名で指定したときだけ、サーバー�
 });
 
 test('estimateSendFee は前の出力を取らない。buildSend は、取得済みの前の出力を取り直さない。入力が多すぎる tx は拒否する', async () => {
-  const count = (log: Rec[]): number => log.filter((l) => l.method === 'get_script_pub_key').length;
+  const count = (log: Rec[]): number => log.filter((l) => l.method === 'getrawtransaction_batch').length;
   const log: Rec[] = [];
   assert.equal(await estimateSendFee(server({ tx_hex: monaTx(), btc_fee: 22600 }, log), base), 22600);
   assert.equal(count(log), 0);
   const cache: PrevOutCache = new Map();
   const log2: Rec[] = [];
   const cb = server({ tx_hex: monaTx(), btc_fee: 1 }, log2);
-  await buildSend(cb, base, true, cache);
-  assert.equal(count(log2), 2);
-  await sendAsset(cb, base, K0, cache);
-  assert.equal(count(log2), 2);
+  await buildSend(cb, base, true, { prevouts: cache });
+  assert.equal(count(log2), 1); // 入力 2 つは同じ元の取引なので、1 回で取る
+  await sendAsset(cb, base, K0, { prevouts: cache });
+  assert.equal(count(log2), 1);
   const many = unsigned([out(K1, 150_000_000n), out(K0, 1n)], Array.from({ length: MAX_SEND_INPUTS + 1 }, () => K0));
   await assert.rejects(buildSend(server({ tx_hex: many, btc_fee: 1 }), base), /too many inputs/);
 });

@@ -2,7 +2,7 @@
 //   ウォレット: http://localhost:4173（`vite preview`）／ サイト: http://localhost:4174（`context.route` で配る）
 import { readFileSync } from 'node:fs';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { decodeAddress, p2pkhScript, parseTx, serializeTxHex } from '@pseudo-mpurse/core';
+import { arc4, decodeAddress, p2pkhScript, parseTx, serializeTxHex, txid, type Tx } from '@pseudo-mpurse/core';
 import { acceptTerms, ADDRESS_0, ADDRESS_1, BROWSER_PASSWORD, createWallet, newContext, PASSWORD, pickWord, wallet } from './helpers.ts';
 
 const SITE = 'http://localhost:4174';
@@ -145,14 +145,24 @@ test('直接開いた /connect/ は案内だけ（opener が無い）', async ({
   await expect(page.getByText('ここはサイトから開く入口です')).toBeVisible();
 });
 
-/** 自分のアドレスの入力 1 つ（0.5 MONA）から、他人へ 0.1 MONA・自分へ 0.39 MONA を払う、データなしの未署名 tx。 */
-function plainTx(address: string, to: string): string {
+/** 前の出力を作った元の取引: vout 1 が `owner` への 0.5 MONA。 */
+function funding(owner: string): Tx {
+  return {
+    version: 1,
+    lockTime: 0,
+    inputs: [{ txid: '99'.repeat(32), vout: 0, script: Uint8Array.of(0x51), sequence: 0xffffffff }],
+    outputs: [{ value: 1n, script: p2pkhScript(new Uint8Array(20)) }, { value: 50_000_000n, script: p2pkhScript(decodeAddress(owner)!.hash) }],
+  };
+}
+
+/** 自分のアドレスの入力 1 つ（`fund` の vout 1、0.5 MONA）から、他人へ 0.1 MONA・自分へ 0.39 MONA を払う、データなしの未署名 tx。 */
+function plainTx(address: string, to: string, fund: Tx): string {
   const me = decodeAddress(address)!;
   const other = decodeAddress(to)!;
   return serializeTxHex({
     version: 1,
     lockTime: 0,
-    inputs: [{ txid: 'cd'.repeat(32), vout: 1, script: p2pkhScript(me.hash), sequence: 0xffffffff }],
+    inputs: [{ txid: txid(fund), vout: 1, script: p2pkhScript(me.hash), sequence: 0xffffffff }],
     outputs: [
       { value: 10_000_000n, script: p2pkhScript(other.hash) },
       { value: 39_990_000n, script: p2pkhScript(me.hash) },
@@ -160,21 +170,22 @@ function plainTx(address: string, to: string): string {
   });
 }
 
-/** 前の出力を答えるモック（後から登録したものが先に使われる）。`owner` のアドレスの出力として答える。 */
-async function mockPrevout(context: BrowserContext, owner: string): Promise<void> {
+/** 前の出力の元の取引を答えるモック（`getrawtransaction_batch`。後から登録したものが先に使われる）。`fund` を返す。 */
+async function mockPrevout(context: BrowserContext, fund: Tx): Promise<void> {
   await context.route(/\/_t?_?api$/u, async (route) => {
     const req = route.request();
-    const body = JSON.parse(req.postData() ?? '{}') as { method: string };
-    if (req.method() === 'OPTIONS' || body.method !== 'get_script_pub_key') return route.fallback();
-    const result = { n: 1, value: 0.5, scriptPubKey: { hex: Buffer.from(p2pkhScript(decodeAddress(owner)!.hash)).toString('hex') } };
+    const body = JSON.parse(req.postData() ?? '{}') as { method: string; params?: { method?: string } };
+    if (req.method() === 'OPTIONS' || body.method !== 'proxy_to_counterpartyd' || body.params?.method !== 'getrawtransaction_batch') return route.fallback();
+    const result = { [txid(fund)]: serializeTxHex(fund) };
     return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: 0, result }) });
   });
 }
 
 test('signRawTransaction: 自分の入力だけの取引は、宛先と手数料が見え、署名した hex が返る', async ({ browser }) => {
   const { context, site, address } = await setup(browser);
-  await mockPrevout(context, address);
-  await site.evaluate((hex) => ((window as unknown as { RAW: string }).RAW = hex), plainTx(address, ADDRESS_1));
+  const fund = funding(address);
+  await mockPrevout(context, fund);
+  await site.evaluate((hex) => ((window as unknown as { RAW: string }).RAW = hex), plainTx(address, ADDRESS_1, fund));
   const popup = await openPopup(site, 'raw');
   await unlock(popup);
   await popup.getByRole('button', { name: '承認' }).click();
@@ -189,8 +200,9 @@ test('signRawTransaction: 自分の入力だけの取引は、宛先と手数料
 
 test('signRawTransaction: 他人の入力を含む取引は、理由が出て、拒否して返すと Rejected: unverifiable transaction', async ({ browser }) => {
   const { context, site, address } = await setup(browser);
-  await mockPrevout(context, ADDRESS_1); // 前の出力が自分のものではない
-  await site.evaluate((hex) => ((window as unknown as { RAW: string }).RAW = hex), plainTx(address, ADDRESS_1));
+  const fund = funding(ADDRESS_1); // 前の出力が自分のものではない
+  await mockPrevout(context, fund);
+  await site.evaluate((hex) => ((window as unknown as { RAW: string }).RAW = hex), plainTx(address, ADDRESS_1, fund));
   const popup = await openPopup(site, 'raw');
   await unlock(popup);
   await popup.getByRole('button', { name: '承認' }).click();
@@ -267,20 +279,26 @@ test('アカウント: 承認のあとウォレットで Account 2 を選ぶと�
 });
 
 // Phase 5 の実機確認用の tx（`create_send` で作った XMP 0.01 の enhanced send。送り先はデータの中にあり、出力には無い）。
-// 入力とおつりを、この試験のアカウントのものに差し替える（データの ARC4 の鍵は vin[0] の txid なので、変わらない）。
+// 入力とおつりを、この試験のアカウントのものに差し替える。入力は元の取引（`funding`）の vout 1 にするので、
+// データ（ARC4 の鍵は vin[0] の txid）は、元の鍵で復号して、新しい txid で暗号化し直す。
 const ENHANCED_SEND =
   '0100000001bfc9bb0e41b1fb16983ed7c7ef6019aa516e60bff1f77948536b8dc8cfc41cbf010000001976a914bb630bd2fdfebf50acee6ecd8f1b79f40447d7a788acffffffff020000000000000000306a2ea61c48494df3179cb1da9f89d7e156bfdc4282704dd23ecf53a55a624181109844f1d83b829a6c1a818485fe39ea3998c304000000001976a914bb630bd2fdfebf50acee6ecd8f1b79f40447d7a788ac00000000';
 const ENHANCED_TO = 'MMqUwRJbAUA7UVybDederPLthcyXzZMQT2';
 
 test('signRawTransaction: enhanced send の送り先（データの中）と数量が、承認画面に出る。署名した hex が返る', async ({ browser }) => {
   const { context, site, address } = await setup(browser);
-  await mockPrevout(context, address);
+  const fund = funding(address);
+  await mockPrevout(context, fund);
   const me = decodeAddress(address)!;
   const t = parseTx(ENHANCED_SEND);
+  const key = (id: string): Uint8Array => Uint8Array.from(Buffer.from(id, 'hex'));
+  const reencrypt = (script: Uint8Array): Uint8Array =>
+    Uint8Array.from([...script.slice(0, 2), ...arc4(key(txid(fund)), arc4(key(t.inputs[0]!.txid), script.slice(2)))]); // OP_RETURN <push> <データ>
   const hex = serializeTxHex({
     ...t,
-    inputs: [{ ...t.inputs[0]!, script: p2pkhScript(me.hash) }],
-    outputs: t.outputs.map((o, i) => (i === 1 ? { ...o, value: 49_975_000n, script: p2pkhScript(me.hash) } : o)), // 前の出力は 0.5 MONA、手数料 0.00025
+    inputs: [{ ...t.inputs[0]!, txid: txid(fund), vout: 1, script: p2pkhScript(me.hash) }],
+    // 前の出力は 0.5 MONA、手数料 0.00025
+    outputs: t.outputs.map((o, i) => (i === 0 ? { ...o, script: reencrypt(o.script) } : { ...o, value: 49_975_000n, script: p2pkhScript(me.hash) })),
   });
   await site.evaluate((h) => ((window as unknown as { RAW: string }).RAW = h), hex);
   const popup = await openPopup(site, 'raw');

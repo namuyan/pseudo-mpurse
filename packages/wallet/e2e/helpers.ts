@@ -72,7 +72,8 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
     if (image === null) return route.fulfill({ status: 404, headers, body: 'no' });
     return route.fulfill({ status: 200, headers, contentType: 'image/png', body: image });
   });
-  let lastSendInput: { script: Uint8Array; sat: bigint } | null = null;
+  /** `create_send` の tx の入力が使う UTXO の、元の取引（txid → 16 進）。送金の検証（`getrawtransaction_batch`、verbose なし）が取る。 */
+  const funds = new Map<string, string>();
   await context.route(API, async (route) => {
     const req = route.request();
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
@@ -107,7 +108,10 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
         }));
         break;
       case 'proxy_to_counterpartyd':
-        if (body.params.method === 'getrawtransaction_batch' && opts.history) {
+        if (body.params.method === 'getrawtransaction_batch' && body.params.params.verbose === false) {
+          // 送金の検証: 前の出力の元の取引（`create_send` で作ったもの）
+          result = Object.fromEntries((body.params.params.txhash_list as string[]).filter((id) => funds.has(id)).map((id) => [id, funds.get(id)]));
+        } else if (body.params.method === 'getrawtransaction_batch' && opts.history) {
           const h = opts.history(historyAddress);
           result = Object.fromEntries((body.params.params.txhash_list as string[]).filter((id) => id in h.txs).map((id) => [id, h.txs[id]]));
         } else if (body.params.method === 'get_sends' && opts.history) {
@@ -124,27 +128,26 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
           const p = body.params.params as { source: string; destination: string; quantity: number };
           const src = decodeAddress(p.source)!;
           const dst = decodeAddress(p.destination)!;
-          // この tx の入力（下の `get_script_pub_key` が答える）: 出力の合計 + 手数料 22,600 sat
-          lastSendInput = { script: p2pkhScript(src.hash), sat: BigInt(p.quantity) + 50_000_000n + 22_600n };
+          // この tx の入力の元の取引（上の `getrawtransaction_batch` が答える）: 出力の合計 + 手数料 22,600 sat
+          const fund = {
+            version: 1,
+            lockTime: 0,
+            inputs: [{ txid: '99'.repeat(32), vout: 0, script: Uint8Array.of(0x51), sequence: 0xffffffff }],
+            outputs: [{ value: BigInt(p.quantity) + 50_000_000n + 22_600n, script: p2pkhScript(src.hash) }],
+          };
+          funds.set(txid(fund), serializeTxHex(fund));
           result = {
             btc_fee: 22_600,
             tx_hex: serializeTxHex({
               version: 1,
               lockTime: 0,
-              inputs: [{ txid: 'ab'.repeat(32), vout: 0, script: p2pkhScript(src.hash), sequence: 0xffffffff }],
+              inputs: [{ txid: txid(fund), vout: 0, script: p2pkhScript(src.hash), sequence: 0xffffffff }],
               outputs: [
                 { value: BigInt(p.quantity), script: p2pkhScript(dst.hash) },
                 { value: 50_000_000n, script: p2pkhScript(src.hash) },
               ],
             }),
           };
-        }
-        break;
-      case 'get_script_pub_key':
-        // 送金の検証（前の出力）: 直前の `create_send` の tx の入力として答える。金額は MONA 単位
-        if (lastSendInput !== null) {
-          const sat = lastSendInput.sat;
-          result = { value: `${sat / 100_000_000n}.${String(sat % 100_000_000n).padStart(8, '0')}`, scriptPubKey: { hex: Buffer.from(lastSendInput.script).toString('hex') } };
         }
         break;
       case 'get_chain_txns_status':

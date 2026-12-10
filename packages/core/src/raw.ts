@@ -1,17 +1,20 @@
-// 生の取引（`signRawTransaction` / `sendRawTransaction`）の検証と署名（07 章）。
-// 前の出力（scriptPubKey と金額）を counterblock の `get_script_pub_key` で取得し、`verifyTx` の判定が「署名可」のときだけ署名する。
+// 生の取引（`signRawTransaction` / `sendRawTransaction`）の検証と署名（07 章）。送金（`send.ts`）も、同じ前の出力の取得と判定を使う。
+// 前の出力（scriptPubKey と金額）は、その出力を作った取引の生データを `getrawtransaction_batch` で取り、
+// **txid がハッシュで一致することを確かめてから**、その取引の出力から読む。P2PKH の署名（旧来の sighash）は入力の金額を含まないので、
+// 金額を API の申告のまま使うと、サーバーは「入力を少なく申告して、手数料に回した分を隠す」ことができる。ハッシュで確かめれば、
+// どのサーバーから取っても中身は改ざんできない。`verifyTx` の判定が「署名可」のときだけ署名する。
 
 import { equalBytes } from '@noble/curves/utils.js';
-import { hexToBytes } from '@noble/hashes/utils.js';
 import { hash160, publicKey } from './address.ts';
 import type { Counterblock } from './counterblock.ts';
-import { parseDecimal, toBigInt } from './decimal.ts';
 import { signP2pkhInputs } from './tx-sign.ts';
 import { parseTx, serializeTxHex, txid, type Tx } from './tx.ts';
 import { verifyTx, type PrevOut, type Verdict, type VerifyOptions } from './verdict.ts';
 
-/** 前の出力を取得する入力の上限（counterblock への呼び出しが入力ごとに 1 回なので）。 */
+/** 前の出力を取得する入力の上限（入力ごとに元の取引を取るので）。 */
 export const MAX_RAW_INPUTS = 20;
+/** `getrawtransaction_batch` の 1 回で取る取引の数。 */
+export const PREV_TX_BATCH = 20;
 
 export interface Inspected {
   readonly tx: Tx;
@@ -22,45 +25,59 @@ const fail = (reason: string): never => {
   throw new Error(`raw: ${reason}`);
 };
 
-/** `get_script_pub_key` の応答 `{ value（MONA 単位）, scriptPubKey: { hex } }` を、scriptPubKey と satoshi にする。 */
-function toPrevOut(result: unknown): PrevOut {
-  const r = result as { value?: unknown; scriptPubKey?: { hex?: unknown } } | null;
-  const hex = r?.scriptPubKey?.hex;
-  const dec = parseDecimal(r?.value);
-  const sat = dec === null ? null : toBigInt({ n: dec.n * 100_000_000n, scale: dec.scale }); // MONA → satoshi（小数部が残れば null）
-  if (typeof hex !== 'string' || !/^(?:[0-9a-f]{2})*$/u.test(hex) || sat === null || sat < 0n) return fail('unexpected previous output');
-  return { script: hexToBytes(hex), value: sat };
-}
-
-/** 取得済みの前の出力（`<txid>:<vout>` → 前の出力）。前の出力は変わらないので、同じ入力を取り直さないために使う。 */
+/** 取得済みの前の出力（`<txid>:<vout>` → 前の出力）。ハッシュを確かめたものだけを入れる。前の出力は変わらないので、同じ入力を取り直さないために使う。 */
 export type PrevOutCache = Map<string, PrevOut>;
 
+/** 応答の 1 件（16 進の生データ）を読み、txid が `id` と一致することを確かめる。witness 付きの取引（segwit の送り主）も読む。 */
+function verifiedTx(id: string, hex: unknown): Tx {
+  if (typeof hex !== 'string') return fail('previous transaction not found');
+  let tx: Tx;
+  try {
+    tx = parseTx(hex, { witness: true });
+  } catch {
+    return fail('invalid previous transaction');
+  }
+  if (txid(tx) !== id) return fail('previous transaction mismatch');
+  return tx;
+}
+
 /**
- * tx の各入力の前の出力を取得する（入力ごとに `get_script_pub_key` を 1 回。`cache` にあるものは取らない）。
- * 入力が `maxInputs` を超える tx は例外。
+ * tx の各入力の前の出力を取得する（元の取引を `getrawtransaction_batch` で `PREV_TX_BATCH` 件ずつ取り、txid を照合する。`cache` にあるものは取らない）。
+ * 入力が `maxInputs` を超える tx・元の取引が取れない・txid が合わない・その番号の出力が無いときは例外。
  */
 export async function loadPrevOuts(
-  cb: Pick<Counterblock, 'getScriptPubKey'>,
+  cb: Pick<Counterblock, 'getRawTransactions'>,
   tx: Tx,
   maxInputs: number = MAX_RAW_INPUTS,
   cache?: PrevOutCache,
 ): Promise<PrevOut[]> {
   if (tx.inputs.length > maxInputs) return fail('too many inputs');
-  const prevouts: PrevOut[] = [];
+  const key = (i: { txid: string; vout: number }): string => `${i.txid}:${i.vout}`;
+  const found = new Map<string, PrevOut>();
   for (const input of tx.inputs) {
-    const key = `${input.txid}:${input.vout}`;
-    let prev = cache?.get(key);
-    if (prev === undefined) {
-      prev = toPrevOut(await cb.getScriptPubKey(input.txid, input.vout));
-      cache?.set(key, prev);
-    }
-    prevouts.push(prev);
+    const hit = cache?.get(key(input));
+    if (hit !== undefined) found.set(key(input), hit);
   }
-  return prevouts;
+  const ids = [...new Set(tx.inputs.filter((i) => !found.has(key(i))).map((i) => i.txid))];
+  for (let n = 0; n < ids.length; n += PREV_TX_BATCH) {
+    const batch = ids.slice(n, n + PREV_TX_BATCH);
+    const result: unknown = await cb.getRawTransactions(batch);
+    if (result === null || typeof result !== 'object' || Array.isArray(result)) return fail('unexpected previous transactions');
+    for (const id of batch) {
+      const prev = verifiedTx(id, Object.hasOwn(result, id) ? (result as Record<string, unknown>)[id] : undefined);
+      for (const input of tx.inputs) {
+        if (input.txid !== id) continue;
+        const out = prev.outputs[input.vout] ?? fail('previous output not found');
+        found.set(key(input), out);
+        cache?.set(key(input), out);
+      }
+    }
+  }
+  return tx.inputs.map((i) => found.get(key(i)) ?? fail('previous output not found'));
 }
 
 /** tx を読み、前の出力を取得して、判定する。形が不正な tx・API の失敗は例外。 */
-export async function inspectRaw(cb: Pick<Counterblock, 'getScriptPubKey'>, txHex: string, options: VerifyOptions): Promise<Inspected> {
+export async function inspectRaw(cb: Pick<Counterblock, 'getRawTransactions'>, txHex: string, options: VerifyOptions): Promise<Inspected> {
   let tx: Tx;
   try {
     tx = parseTx(txHex);

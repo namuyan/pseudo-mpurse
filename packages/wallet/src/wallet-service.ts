@@ -45,6 +45,7 @@ import {
   type NetworkName,
   type PrevOutCache,
   type SeedSpec,
+  type SendOptions,
   type SendParams,
   type TransferBundle,
   type VaultPlain,
@@ -319,7 +320,7 @@ export class WalletService {
   async send(params: Omit<SendParams, 'network'>): Promise<{ txHash: string; fee: number }> {
     assertAllowed('spend', this.deps.gate());
     const full: SendParams = { ...params, network: this.deps.network };
-    return this.deps.session.withKey(params.source, (key) => sendAsset(this.deps.cb, full, key, this.prevoutCache()));
+    return this.deps.session.withKey(params.source, (key) => sendAsset(this.deps.cb, full, key, this.sendOptions()));
   }
 
   /**
@@ -328,14 +329,14 @@ export class WalletService {
    */
   async estimate(params: Omit<SendParams, 'network'>): Promise<{ fee: number }> {
     assertAllowed('spend', this.deps.gate());
-    const built = await buildSend(this.deps.cb, { ...params, network: this.deps.network }, true, this.prevoutCache());
+    const built = await buildSend(this.deps.cb, { ...params, network: this.deps.network }, true, this.sendOptions());
     return { fee: built.fee };
   }
 
-  /** 前の出力の保存先（増えすぎたら捨てる）。 */
-  private prevoutCache(): PrevOutCache {
+  /** 送金の検証の追加の指定: 前の出力の保存先（増えすぎたら捨てる）。 */
+  private sendOptions(): SendOptions {
     if (this.prevouts.size > 1000) this.prevouts.clear();
-    return this.prevouts;
+    return { prevouts: this.prevouts };
   }
 
   /** MONA を、手数料を払って最大いくら送れるか（satoshi）。`balanceSat` は MONA の残高。 */

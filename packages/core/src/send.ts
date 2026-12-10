@@ -7,7 +7,8 @@
 //     依頼と同じアセット・数量・送り先・メモの送金で、ほかへは払わない
 // を確かめる（`buildSend`）。2 と 3 が無いと、サーバーは、形だけ合った別の中身（別のアセットを第三者へ送るメッセージ、
 // おつりを減らして手数料に回した取引）に署名させられる。
-// 前の出力（金額）は `get_script_pub_key` で取るので、入力ごとに API を 1 回呼ぶ。「全額」の探索のように何度も試すところは、
+// 前の出力（金額）は、元の取引を `getrawtransaction_batch` で取り、txid をハッシュで照合してから読む（`raw.ts` の `loadPrevOuts`。
+// 金額をサーバーの申告のまま使うと、2 の手数料の検査をすり抜けられる）。「全額」の探索のように何度も試すところは、
 // 1 だけを確かめる `estimateSendFee` を使う（**その結果には署名しない**）。
 // エラーは `sendAsset: <理由>` の Error。counterblock のエラーは `{ error }` のまま通す。
 
@@ -80,6 +81,12 @@ function messageAssetOf(requested: string, info: { asset?: unknown; asset_longna
   if (typeof name !== 'string' || name === requested) return requested;
   if (requested.includes('.') && info?.asset_longname === requested && NUMERIC_ASSET.test(name)) return name;
   return fail('unexpected asset info');
+}
+
+/** `buildSend`・`sendAsset` の追加の指定。 */
+export interface SendOptions {
+  /** 取得済みの前の出力（ハッシュを確かめたもの）。渡すと、同じ入力を取り直さない。 */
+  readonly prevouts?: PrevOutCache;
 }
 
 async function checkParams(cb: Counterblock, p: SendParams): Promise<Checked> {
@@ -186,7 +193,11 @@ export function checkSendIntent(v: Verdict, intent: SendIntent): void {
 }
 
 /** `create_send` を呼び、応答の形と、出力の形（`checkSendOutputs`）を確かめる。 */
-async function createChecked(cb: Counterblock, params: SendParams, disableUtxoLocks: boolean): Promise<BuiltSend & { readonly checked: Checked }> {
+async function createChecked(
+  cb: Counterblock,
+  params: SendParams,
+  disableUtxoLocks: boolean,
+): Promise<BuiltSend & { readonly checked: Checked }> {
   const c = await checkParams(cb, params);
   const result = await cb.createSend(params.source, params.destination, params.asset, c.quantity, c.memo, c.memoIsHex, c.feePerKb, disableUtxoLocks);
   const txHex: unknown = result?.tx_hex;
@@ -209,12 +220,12 @@ export async function estimateSendFee(cb: Counterblock, params: SendParams): Pro
 
 /**
  * 未署名の送金 tx を作り（`create_send`）、署名してよいかを確かめる。画面での確認・手数料の表示と、送金に使う。
- * 既定では UTXO をロックしない（`disable_utxo_locks: true`）。`prevouts` を渡すと、取得済みの前の出力を取り直さない。
- * 返す `fee` は、入力の金額 − 出力の金額（サーバーの申告は使わない）。
+ * 既定では UTXO をロックしない（`disable_utxo_locks: true`）。
+ * 返す `fee` は、入力の金額 − 出力の金額（入力の金額は、ハッシュを確かめた元の取引から読む。サーバーの申告は使わない）。
  */
-export async function buildSend(cb: Counterblock, params: SendParams, disableUtxoLocks = true, prevouts?: PrevOutCache): Promise<BuiltSend> {
+export async function buildSend(cb: Counterblock, params: SendParams, disableUtxoLocks = true, options: SendOptions = {}): Promise<BuiltSend> {
   const { checked: c, tx, txHex, quantity } = await createChecked(cb, params, disableUtxoLocks);
-  const verdict = verifyTx(tx, await loadPrevOuts(cb, tx, MAX_SEND_INPUTS, prevouts), { network: params.network, selfHash: c.source.hash });
+  const verdict = verifyTx(tx, await loadPrevOuts(cb, tx, MAX_SEND_INPUTS, options.prevouts), { network: params.network, selfHash: c.source.hash });
   checkSendIntent(verdict, {
     destination: encodeAddress(c.destination.hash, c.destination.type, params.network),
     toSelf: c.source.type === c.destination.type && sameBytes(c.source.hash, c.destination.hash),
@@ -231,10 +242,10 @@ export async function sendAsset(
   cb: Counterblock,
   params: SendParams,
   privateKey: Uint8Array,
-  prevouts?: PrevOutCache,
+  options: SendOptions = {},
 ): Promise<{ txHash: string; fee: number }> {
   if (address(privateKey, params.network) !== params.source) return fail('the key does not match the source address');
-  const built = await buildSend(cb, params, false, prevouts);
+  const built = await buildSend(cb, params, false, options);
   const signed = signP2pkhInputs(built.tx, privateKey);
   if (signed.signed.length !== built.tx.inputs.length) return fail('could not sign all inputs');
   const sent = await cb.sendTx(signed.hex);

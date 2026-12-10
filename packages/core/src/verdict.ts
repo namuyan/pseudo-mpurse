@@ -1,5 +1,5 @@
 // 生の取引（`signRawTransaction` / `sendRawTransaction`）に署名してよいかの判定（07 章。段階 A・B・C）。
-// 純関数: 前の出力（`get_script_pub_key` で取得した scriptPubKey と金額）は、呼び出し側が渡す。**判定できないものは署名不可。**
+// 純関数: 前の出力（scriptPubKey と金額。元の取引の txid を照合して読んだもの。`raw.ts` の `loadPrevOuts`）は、呼び出し側が渡す。**判定できないものは署名不可。**
 //
 // 規則（07 章の推奨を、Q10・Q13・Q14 の既定として採用）
 // - 入力はすべて「自分の P2PKH」で、tx の scriptSig 欄が前の出力の scriptPubKey と一致する（Q10: 他人・multisig の入力は v1 では不可）

@@ -1,7 +1,7 @@
 // 引っ越し（13 章）: 計画、依頼との一致の確認、取引の作成、状態の読み取り。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
+import { hexToBytes } from '@noble/hashes/utils.js';
 import { address, hash160, publicKey } from '../src/address.ts';
 import { arc4 } from '../src/arc4.ts';
 import type { Counterblock } from '../src/counterblock.ts';
@@ -20,7 +20,7 @@ import {
   type SweepState,
   type SweepStep,
 } from '../src/sweep.ts';
-import { parseTx, serializeTxHex, type Tx } from '../src/tx.ts';
+import { parseTx, serializeTxHex, txid, type Tx } from '../src/tx.ts';
 import { verifyTx } from '../src/verdict.ts';
 
 const KEY = hexToBytes('11'.repeat(32));
@@ -29,8 +29,15 @@ const SOURCE = address(KEY, 'mainnet');
 const DEST_HASH = new Uint8Array(20).fill(0x77);
 const DEST = mpAddress(50, DEST_HASH, 'mainnet')!;
 const OTHER = mpAddress(50, new Uint8Array(20).fill(0x55), 'mainnet')!;
-const KEY_TXID = 'ab'.repeat(32);
 const p2pkh = (h: Uint8Array): Uint8Array => Uint8Array.from([0x76, 0xa9, 20, ...h, 0x88, 0xac]);
+/** 入力が使う UTXO（自分の 0.01 MONA）を作った元の取引。 */
+const FUND: Tx = {
+  version: 1, lockTime: 0,
+  inputs: [{ txid: '99'.repeat(32), vout: 0, script: Uint8Array.of(0x51), sequence: 0xffffffff }],
+  outputs: [{ value: 1_000_000n, script: p2pkh(SELF) }],
+};
+/** 入力の txid（MP のデータの ARC4 の鍵）。 */
+const KEY_TXID = txid(FUND);
 const u64 = (n: bigint): number[] => Array.from({ length: 8 }, (_, i) => Number((n >> BigInt(56 - 8 * i)) & 0xffn));
 const B26 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const assetId = (name: string): bigint => [...name].reduce((n, c) => n * 26n + BigInt(B26.indexOf(c)), 0n);
@@ -164,8 +171,8 @@ const fakeCb = (txHex: string, calls: unknown[][] = []) =>
       calls.push([method, params]);
       return { tx_hex: txHex, btc_fee: 1000 };
     },
-    async getScriptPubKey() {
-      return { value: 0.01, scriptPubKey: { hex: bytesToHex(p2pkh(SELF)) } };
+    async getRawTransactions(ids: readonly string[]) {
+      return Object.fromEntries(ids.filter((id) => id === KEY_TXID).map((id) => [id, serializeTxHex(FUND)]));
     },
   }) as unknown as Counterblock;
 const CTX = { network: 'mainnet', source: SOURCE, destination: DEST, feeRate: 101 } as const;

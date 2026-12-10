@@ -293,8 +293,12 @@ export class Counterblock {
     });
   }
 
-  getScriptPubKey(txHash: string, voutIndex: number): Promise<any> {
-    return this.cb('get_script_pub_key', { tx_hash: txHash, vout_index: voutIndex });
+  /**
+   * 取引の生データ（16 進）をまとめて取る（`getrawtransaction_batch`、verbose なし）。応答は `{ <txid>: <16 進> }`。
+   * 無い txid が 1 つでもあると、全体がエラーになる（2026-12-10 に実 API で確認）。中身は信用せず、呼び出し側が txid を照合する。
+   */
+  getRawTransactions(txids: readonly string[]): Promise<any> {
+    return this.cp('getrawtransaction_batch', { txhash_list: [...txids], verbose: false });
   }
 
   private async getNormalizedBalances(address: string): Promise<Balance[]> {

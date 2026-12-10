@@ -110,9 +110,9 @@ test('api の失敗: JSON でない・null・ネットワーク例外は { error
   await assert.rejects(new Counterblock('http://x', raw({ code: 1 })).cb('m', {}), { code: 1 });
 });
 
-test('cb / cp / createSend / getScriptPubKey: 送る要求の形', async () => {
+test('cb / cp / createSend / getRawTransactions: 送る要求の形', async () => {
   const log: any[] = [];
-  const cb = new Counterblock('http://x', server({ 'cp:create_send': { tx_hex: '01', btc_fee: 22600 }, get_script_pub_key: { value: 1 } }, log));
+  const cb = new Counterblock('http://x', server({ 'cp:create_send': { tx_hex: '01', btc_fee: 22600 }, 'cp:getrawtransaction_batch': {} }, log));
   await cb.createSend('MA', 'MB', 'XMP', 150_000_000, 'memo', false, 101_000, true);
   assert.deepEqual(log[0], {
     jsonrpc: '2.0', id: 0, method: 'proxy_to_counterpartyd',
@@ -124,8 +124,11 @@ test('cb / cp / createSend / getScriptPubKey: 送る要求の形', async () => {
       },
     },
   });
-  await cb.getScriptPubKey('ab', 1);
-  assert.deepEqual(log[1], { jsonrpc: '2.0', id: 0, method: 'get_script_pub_key', params: { tx_hash: 'ab', vout_index: 1 } });
+  await cb.getRawTransactions(['ab', 'cd']);
+  assert.deepEqual(log[1], {
+    jsonrpc: '2.0', id: 0, method: 'proxy_to_counterpartyd',
+    params: { method: 'getrawtransaction_batch', params: { txhash_list: ['ab', 'cd'], verbose: false } },
+  });
 });
 
 test('要求は POST・JSON（Content-Type と URL）', async () => {
