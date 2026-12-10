@@ -21,6 +21,11 @@ export interface VaultAccountMeta {
   readonly name: string;
   readonly source: 'hd' | 'wif';
   readonly index: number;
+  /**
+   * アドレスの種類。segwit（P2WPKH）のアカウントだけ `'p2wpkh'` を入れる（無ければ P2PKH。06 章 2.6）。
+   * segwit のアカウントは `privatekeys`（WIF）の側に置く。シードから導出したもの（`source: 'hd'`）は、`index` が BIP84 の番号。
+   */
+  readonly type?: 'p2wpkh';
 }
 
 /** Vault の平文（暗号化する中身）。転送バンドルを取り込んだ Vault は `hdkey` が null。 */

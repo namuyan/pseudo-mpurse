@@ -28,7 +28,10 @@ test('パスワードの状態: 条件と確認入力', () => {
 });
 
 test('アドレスの分割と金額', () => {
-  assert.deepEqual(splitAddress('MKdqxpWJ1ZbtBhwjV7f61BrHFACtSfe4Jn'), { head: 'MKdqxp', middle: 'WJ1ZbtBhwjV7f61BrHFACt', tail: 'Sfe4Jn' });
+  assert.deepEqual(splitAddress('MKdqxpWJ1ZbtBhwjV7f61BrHFACtSfe4Jn'), { prefix: '', head: 'MKdqxp', middle: 'WJ1ZbtBhwjV7f61BrHFACt', tail: 'Sfe4Jn' });
+  // segwit: 共通の mona1q は強調しない
+  assert.deepEqual(splitAddress('mona1q694wf8gx9jh09vfklu2dsgl0r7zqszeu2jq6rs'), { prefix: 'mona1q', head: '694wf8', middle: 'gx9jh09vfklu2dsgl0r7zqszeu', tail: '2jq6rs' });
+  assert.equal(splitAddress('mona1qxxxxxxxxxxxxxxxxxxxxxx').prefix, ''); // 読めないものは分けない
   assert.equal(splitAddress('short').middle, '');
   assert.equal(monaToSat('1.5'), 150_000_000n);
   assert.equal(monaToSat('0'), 0n);

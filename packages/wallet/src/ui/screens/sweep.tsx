@@ -7,7 +7,7 @@ import { describeError, type ErrorText } from '../../errors.ts';
 import { txLinks } from '../../routes.ts';
 import { localKeyValue } from '../../settings.ts';
 import { advance, discardPending, newJob, skipSettle, SweepJobStore, type StepRef, type SweepJob, type SweepStatus } from '../../sweep-job.ts';
-import { assetLabel, DEFAULT_FEE_RATE, pickPositions, satToMona, sweepFeeEstimateSat, wordMatches } from '../../ui-logic.ts';
+import { accountLabel, assetLabel, DEFAULT_FEE_RATE, pickPositions, satToMona, sweepFeeEstimateSat, wordMatches } from '../../ui-logic.ts';
 import { useApp } from '../app.ts';
 import { Addr, ErrorLine, ExternalLink, Field, Screen, Spinner, useAction, WordPicker } from '../components.tsx';
 import { QrScanButton } from '../qr.tsx';
@@ -77,12 +77,12 @@ function Setup(props: { start: (job: SweepJob) => void }) {
       )}
       <Field label={t('sweep.source')}>
         <select value={source} onChange={(e) => { setSource(e.currentTarget.value); reset(); }}>
-          {accounts.map((a) => <option key={a.address} value={a.address}>{a.name}（{a.address.slice(0, 8)}…）</option>)}
+          {accounts.map((a) => <option key={a.address} value={a.address}>{accountLabel(a)}（{a.address.slice(0, 8)}…）</option>)}
         </select>
       </Field>
       <Field label={t('sweep.destination')}>
         <select value={target} onChange={(e) => { setTarget(e.currentTarget.value); reset(); }}>
-          {accounts.filter((a) => a.address !== source).map((a) => <option key={a.address} value={a.address}>{a.name}（{a.address.slice(0, 8)}…）</option>)}
+          {accounts.filter((a) => a.address !== source).map((a) => <option key={a.address} value={a.address}>{accountLabel(a)}（{a.address.slice(0, 8)}…）</option>)}
           <option value="">{t('sweep.external')}</option>
         </select>
       </Field>

@@ -169,6 +169,7 @@ export function Settings() {
   const [saved, setSaved] = useState(false);
   const [langSaved, setLangSaved] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [segwit, setSegwit] = useState(() => settings.segwit);
   const action = useAction();
   return (
     <Screen title={t('settings.title')}>
@@ -206,6 +207,11 @@ export function Settings() {
       {gate.context === 'app' && !gate.request && <ThumbnailSettings />}
       {gate.context === 'app' && !gate.request && <button class="secondary" onClick={() => go('export')}>{t('export.title')}</button>}
       <button class="secondary" onClick={() => go('accounts')}>{t('accounts.title')}</button>
+      <h2>{t('settings.advanced')}</h2>
+      <label class="check">
+        <input type="checkbox" checked={segwit} onChange={(e) => { settings.segwit = e.currentTarget.checked; setSegwit(e.currentTarget.checked); }} /> {t('settings.segwit')}
+      </label>
+      <p class="muted">{t('settings.segwitNote')}</p>
       {gate.context === 'app' && !gate.request && <button class="secondary" onClick={() => go('sweep')}>{t('sweep.title')}</button>}
       <button class="secondary" onClick={() => go('info')}>{t('info.title')}</button>
       {!gate.request && (

@@ -5,7 +5,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { AssetRecipient, Inspected, MpMessage, DamMessage } from '@pseudo-mpurse/core';
 import type { AccountInfo } from '../../accounts.ts';
 import { describeError, type ErrorText } from '../../errors.ts';
-import { escapeInvisible } from '../../ui-logic.ts';
+import { accountLabel, escapeInvisible } from '../../ui-logic.ts';
 import type { MessageKey } from '../../i18n.ts';
 import { useApp } from '../app.ts';
 import { AddrRow, ErrorLine, Screen, Spinner, useAction } from '../components.tsx';
@@ -147,7 +147,7 @@ export function RawTx(props: { request: RawRequest }) {
   const { flow } = verdict;
   return (
     <Screen title={title}>
-      <AddrRow address={request.account.address} attr={request.account.name} />
+      <AddrRow address={request.account.address} attr={accountLabel(request.account)} />
       <p class="notice">{t(request.send ? 'raw.noteSend' : 'raw.noteSign')}</p>
       {verdict.mp && <p><strong>{t('raw.kindMp')}</strong> {mpText(t, verdict.mp)}</p>}
       {verdict.dam && <p><strong>{t('raw.kindDam')}</strong> {damText(t, verdict.dam)}</p>}

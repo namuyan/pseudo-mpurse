@@ -230,7 +230,9 @@ async function createChecked(
   options: SendOptions = {},
 ): Promise<BuiltSend & { readonly checked: Checked }> {
   const c = await checkParams(cb, params, options);
-  const result = await cb.createSend(params.source, params.destination, params.asset, c.quantity, c.memo, c.memoIsHex, c.feePerKb, disableUtxoLocks);
+  // 宛先は正規の表記で渡す（bech32 は小文字。QR などの大文字の表記も受け付けるが、サーバーには小文字で渡す）
+  const destination = encodeAddress(c.destination.hash, c.destination.type, params.network);
+  const result = await cb.createSend(params.source, destination, params.asset, c.quantity, c.memo, c.memoIsHex, c.feePerKb, disableUtxoLocks);
   const txHex: unknown = result?.tx_hex;
   const fee: unknown = result?.btc_fee;
   if (typeof txHex !== 'string' || typeof fee !== 'number' || !Number.isSafeInteger(fee) || fee < 0) {

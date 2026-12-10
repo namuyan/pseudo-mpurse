@@ -144,6 +144,18 @@ export class Settings {
     else this.kv.set(`${PREFIX}selected`, address);
   }
 
+  /**
+   * segwit（P2WPKH、`mona1q…`）のアカウントを作れるようにする（上級者向け。既定はオフ。06 章 2.6）。
+   * オフでも、作った segwit のアカウントはそのまま使える（追加の画面に選択肢を出すかだけを決める）。
+   */
+  get segwit(): boolean {
+    return this.kv.get(`${PREFIX}segwit`) === '1';
+  }
+  set segwit(v: boolean) {
+    if (v) this.kv.set(`${PREFIX}segwit`, '1');
+    else this.kv.remove(`${PREFIX}segwit`);
+  }
+
   get termsAccepted(): boolean {
     return this.kv.get(`${PREFIX}terms`) === '1';
   }
@@ -157,5 +169,6 @@ export class Settings {
     this.kv.remove(`${PREFIX}autolock`);
     this.kv.remove(`${PREFIX}selected`);
     this.kv.remove(`${PREFIX}terms`);
+    this.kv.remove(`${PREFIX}segwit`);
   }
 }

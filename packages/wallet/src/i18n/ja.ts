@@ -215,6 +215,16 @@ export const ja = {
   'accounts.removeMessage': 'このアカウントを削除してもよろしいですか？',
   'accounts.passwordPrompt': '操作を確認するため、パスワードを入力してください。',
   'accounts.select': '選択',
+  'accounts.type': 'アドレスの種類',
+  'accounts.typeLegacy': '従来（M…）',
+  'accounts.typeSegwit': 'SegWit（mona1…）',
+  'accounts.segwitNote': 'SegWit のアドレスは手数料が安くなりますが、対応していないサイト・取引所があります。同じシードや秘密鍵でも、従来のアドレスとは別のアドレス（別の残高）で、資金は自動では移りません。',
+  'settings.advanced': '上級者向け',
+  'settings.segwit': 'SegWit（mona1…）のアカウントを作れるようにする',
+  'settings.segwitNote': 'オンにすると、アカウントの追加・インポートで SegWit を選べます。シードから作る SegWit のアカウントは、他のウォレットと同じ導出パス（m/84\'/22\'/0\'/0/…）です。作ったアカウントは、オフに戻しても使えます。',
+  'receive.segwitNote': 'SegWit（mona1…）のアドレスです。対応していないサイト・取引所からは送れないことがあります。',
+  'approve.segwitNote': 'このアカウントは SegWit（mona1…）です。サイトが対応していないと、正しく動かないことがあります。',
+  'error.segwitNeedsBip39': 'SegWit のアカウントをシードから作れるのは、BIP39 のシードフレーズのときだけです（秘密鍵のインポートでは作れます）。',
 
   // エクスポート（アプリだけ）
   'export.title': 'エクスポート',

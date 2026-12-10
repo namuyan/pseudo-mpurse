@@ -37,6 +37,7 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^wallet: network mismatch$/u, 'error.networkMismatch'],
   [/^wallet: a different vault already exists$/u, 'error.differentVault'],
   [/^accounts: already exists$/u, 'error.accountExists'],
+  [/^accounts: segwit accounts need a BIP39 seed$/u, 'error.segwitNeedsBip39'],
   [/^accounts: invalid name$/u, 'error.invalidName'],
   [/^accounts: cannot remove a derived account$/u, 'error.cannotRemove'],
 ];
