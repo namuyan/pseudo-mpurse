@@ -19,7 +19,7 @@ export function defaultEsploraUrl(network: NetworkName): string {
 
 /** 既定の IPFS 画像サーバー（モナカードのサムネイル。`<URL>/<CID>` で画像が返る）。ネットワークによらず同じ。 */
 export function defaultIpfsUrl(_network: NetworkName): string {
-  return 'https://ipfs.namuyan.f5.si/ipfs';
+  return 'https://monachaya.party/ipfs';
 }
 
 const settings = new Settings(localKeyValue());

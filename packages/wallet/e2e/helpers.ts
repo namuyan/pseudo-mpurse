@@ -65,7 +65,7 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
     if (list === null) return route.fulfill({ status: 503, headers, body: 'down' });
     return route.fulfill({ status: 200, headers, contentType: 'application/json', body: JSON.stringify(list) });
   });
-  await context.route(/ipfs\.namuyan\.f5\.si\/ipfs\//u, async (route) => {
+  await context.route(/monachaya\.party\/ipfs\//u, async (route) => {
     const headers = { 'access-control-allow-origin': '*' };
     opts.calls?.push('ipfs');
     const image = opts.card?.image ?? null;

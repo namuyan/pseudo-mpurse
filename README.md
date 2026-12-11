@@ -61,7 +61,7 @@ vercel.json   配信のヘッダ（CSP など）の設定
 |---|---|
 | `monapa.electrum-mona.org`・`testnet-monapa.electrum-mona.org`（Counterblock） | 残高・アセットの情報・取引の組み立てと送信・Monaparty の履歴 |
 | `esplora.electrum-mona.org` | MONA の取引の履歴（アプリだけ） |
-| `ipfs.namuyan.f5.si` | モナカードの画像（サムネイル。アプリだけ） |
+| `monachaya.party`（`/ipfs/<CID>`） | モナカードの画像（サムネイル。アプリだけ） |
 
 どれも、クライアント側で呼び出しの頻度を自主的に制限しています（直近 60 秒の呼び出しが 20 回に達したら、次は直前の呼び出しから 2 秒あける）。設定画面で別の URL を指定できますが、公開版は CSP によりこれ以外へは通信できません。
 
