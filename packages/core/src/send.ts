@@ -2,7 +2,7 @@
 //
 // `create_send` が返す tx は、サーバーが組み立てたもので、信用しない。署名の前に、
 //  1. 出力の形（`checkSendOutputs`）: 宛先・自分（おつり）・データ運搬（OP_RETURN・multisig）だけで、宛先への金額が依頼どおり
-//  2. 生の取引と同じ判定（`verifyTx`。07 章）: 入力がすべて自分の P2PKH、説明のつかない出力が無い、手数料が上限内
+//  2. 生の取引と同じ判定（`verifyTx`。07 章）: 入力がすべて送り元のアドレス（P2PKH か P2WPKH）、説明のつかない出力が無い、手数料が上限内
 //  3. 依頼との照合（`checkSendIntent`）: MONA の送金にデータが無い。アセットの送金は、埋め込まれた Monaparty のメッセージが
 //     依頼と同じアセット・数量・送り先・メモの送金で、ほかへは払わない
 // を確かめる（`buildSend`）。2 と 3 が無いと、サーバーは、形だけ合った別の中身（別のアセットを第三者へ送るメッセージ、
@@ -16,19 +16,22 @@
 //  - 分割の可否が真偽値で返ること、以前に見た分割の可否（`SendOptions.knownDivisible`。発行後に変わらない）と同じであること
 //  - 送る数量が、そのアドレスの残高（最小単位）以下であること（偽るなら、残高も同時に偽らなければならない）
 // も確かめる。分割の可否・サブアセットの `A…` の名前は、証明できる情報ではないので、サーバーへの信頼が残る（07 章）。
+// 送り元は P2PKH か P2WPKH（segwit のアカウント。06 章 2.6）。宛先の P2TR（Taproot）は、MONA だけ、かつ Taproot の有効化の後だけ
+// （有効化の前の P2TR は誰でも使える出力。Monaparty の今の形は 32 バイトの送り先を入れられない。15 章 6）。署名は、照合済みの前の出力で入力の種類を決める（`signInputs`）。
+// counterparty 9.x は、segwit の送り元の tx を witness 付きの形（置き場所あり）で返すので、その形も読む。
 // エラーは `sendAsset: <理由>` の Error。counterblock のエラーは `{ error }` のまま通す。
 
 import { hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
-import { address, decodeAddress, encodeAddress, type DecodedAddress } from './address.ts';
+import { address, decodeAddress, encodeAddress, type AccountType, type DecodedAddress } from './address.ts';
+import { taprootActive, type NetworkName } from './networks.ts';
 import { toFeePerKb, toQuantity } from './amount.ts';
 import type { Counterblock } from './counterblock.ts';
 import { parseDecimal, toBigInt } from './decimal.ts';
-import type { NetworkName } from './networks.ts';
 import { loadPrevOuts, type PrevOutCache } from './raw.ts';
 import { classifyScript } from './script.ts';
 import { parseTx, txid, type Tx } from './tx.ts';
-import { signP2pkhInputs } from './tx-sign.ts';
-import { verifyTx, type Verdict } from './verdict.ts';
+import { signInputs } from './tx-sign.ts';
+import { verifyTx, type PrevOut, type Verdict } from './verdict.ts';
 
 export type MemoType = 'no' | 'hex' | 'plain';
 
@@ -52,6 +55,8 @@ export interface BuiltSend {
   readonly fee: number;
   /** `create_send` に渡した数量（最小単位）。 */
   readonly quantity: number;
+  /** 照合済みの前の出力（入力と同じ順。`buildSend` だけ）。署名で使う。 */
+  readonly prevouts?: readonly PrevOut[];
 }
 
 /** データ運搬の出力（multisig）と、トークン送信の宛先の出力に許す金額の上限（satoshi）。 */
@@ -66,7 +71,9 @@ const fail = (reason: string): never => {
 };
 
 interface Checked {
-  readonly source: DecodedAddress;
+  readonly source: DecodedAddress & { readonly type: AccountType };
+  /** 宛先が P2TR のときに確かめたブロック高（それ以外は undefined）。 */
+  readonly height?: number | null | undefined;
   readonly destination: DecodedAddress;
   readonly quantity: number;
   readonly feePerKb: number;
@@ -99,6 +106,8 @@ export interface SendOptions {
    * 分割の可否は発行後に変わらないので、今回の応答と違えば送らない。
    */
   readonly knownDivisible?: (asset: string) => boolean | undefined;
+  /** 今のブロック高を返す（宛先が P2TR のときだけ呼ぶ。Taproot の有効化を確かめるため）。無ければ P2TR へは送らない。 */
+  readonly height?: () => Promise<number | null>;
 }
 
 /** 送る数量（最小単位）が、そのアドレスの残高以下か。残高が読めなければ送らない。 */
@@ -111,9 +120,15 @@ async function checkAssetBalance(cb: Counterblock, source: string, asset: string
 
 async function checkParams(cb: Counterblock, p: SendParams, options: SendOptions = {}): Promise<Checked> {
   const source = decodeAddress(p.source);
-  if (!source || source.type !== 'p2pkh' || source.network !== p.network) return fail('invalid source address');
+  if (!source || (source.type !== 'p2pkh' && source.type !== 'p2wpkh') || source.network !== p.network) return fail('invalid source address');
   const destination = decodeAddress(p.destination);
   if (!destination || destination.network !== p.network) return fail('invalid destination address');
+  let height: number | null | undefined;
+  if (destination.type === 'p2tr') {
+    if (p.asset !== 'MONA') return fail('taproot destination supports MONA only');
+    height = options.height ? await options.height() : null;
+    if (!taprootActive(p.network, height)) return fail('taproot is not active');
+  }
   if (typeof p.asset !== 'string' || p.asset === '') return fail('invalid asset');
   const memoType = p.memoType ?? 'no';
   if (memoType !== 'no' && memoType !== 'hex' && memoType !== 'plain') return fail('invalid memo type');
@@ -130,7 +145,7 @@ async function checkParams(cb: Counterblock, p: SendParams, options: SendOptions
   const quantity = toQuantity(p.amount, info.divisible);
   if (quantity === null) return fail('invalid amount');
   if (p.asset !== 'MONA') await checkAssetBalance(cb, p.source, messageAsset, quantity);
-  return { source, destination, quantity, feePerKb, memo, memoIsHex: memoType === 'hex', messageAsset };
+  return { source: { ...source, type: source.type }, destination, quantity, feePerKb, memo, memoIsHex: memoType === 'hex', messageAsset, height };
 }
 
 /**
@@ -147,13 +162,14 @@ export function checkSendOutputs(
   let toDestination = 0n;
   for (const out of tx.outputs) {
     const info = classifyScript(out.script);
+    const isAddress = info.type === 'p2pkh' || info.type === 'p2sh' || info.type === 'p2wpkh' || info.type === 'p2tr';
     if (info.type === 'nulldata' || info.type === 'multisig') {
       // MONA だけの送金に、データ（OP_RETURN・multisig）は要らない: 1 入力・宛先とおつりの出力だけ。付いていたら、署名しない
       if (ctx.asset === 'MONA') return fail('unexpected data output in a MONA transfer');
       if (info.type === 'nulldata' ? out.value !== 0n : out.value > MAX_DATA_OUTPUT_SAT) return fail('unexpected output');
-    } else if ((info.type === 'p2pkh' || info.type === 'p2sh') && same(ctx.source, info.type, info.hash)) {
+    } else if (isAddress && same(ctx.source, info.type, info.hash)) {
       // おつり
-    } else if ((info.type === 'p2pkh' || info.type === 'p2sh') && same(ctx.destination, info.type, info.hash)) {
+    } else if (isAddress && same(ctx.destination, info.type, info.hash)) {
       toDestination += out.value;
     } else {
       return fail('unexpected output');
@@ -225,13 +241,15 @@ async function createChecked(
   options: SendOptions = {},
 ): Promise<BuiltSend & { readonly checked: Checked }> {
   const c = await checkParams(cb, params, options);
-  const result = await cb.createSend(params.source, params.destination, params.asset, c.quantity, c.memo, c.memoIsHex, c.feePerKb, disableUtxoLocks);
+  // 宛先は正規の表記で渡す（bech32 は小文字。QR などの大文字の表記も受け付けるが、サーバーには小文字で渡す）
+  const destination = encodeAddress(c.destination.hash, c.destination.type, params.network);
+  const result = await cb.createSend(params.source, destination, params.asset, c.quantity, c.memo, c.memoIsHex, c.feePerKb, disableUtxoLocks);
   const txHex: unknown = result?.tx_hex;
   const fee: unknown = result?.btc_fee;
   if (typeof txHex !== 'string' || typeof fee !== 'number' || !Number.isSafeInteger(fee) || fee < 0) {
     return fail('unexpected create_send response');
   }
-  const tx = parseTx(txHex);
+  const tx = parseTx(txHex, { witness: true }); // segwit の送り元: 9.x は置き場所の witness を付ける（中身があれば判定が拒否する）
   checkSendOutputs(tx, { source: c.source, destination: c.destination, asset: params.asset, quantity: c.quantity });
   return { tx, txHex, fee, quantity: c.quantity, checked: c };
 }
@@ -240,8 +258,8 @@ async function createChecked(
  * 手数料の見積もりだけを取る（`create_send` で試しの tx を作り、サーバーの見積もりを返す。UTXO はロックしない）。
  * 「全額」の探索のように、何度も試すところで使う。前の出力を取らないので、**この結果の tx には署名しない**（署名するのは `buildSend` の結果だけ）。
  */
-export async function estimateSendFee(cb: Counterblock, params: SendParams): Promise<number> {
-  return (await createChecked(cb, params, true)).fee;
+export async function estimateSendFee(cb: Counterblock, params: SendParams, options: Pick<SendOptions, 'height'> = {}): Promise<number> {
+  return (await createChecked(cb, params, true, options)).fee;
 }
 
 /**
@@ -251,7 +269,8 @@ export async function estimateSendFee(cb: Counterblock, params: SendParams): Pro
  */
 export async function buildSend(cb: Counterblock, params: SendParams, disableUtxoLocks = true, options: SendOptions = {}): Promise<BuiltSend> {
   const { checked: c, tx, txHex, quantity } = await createChecked(cb, params, disableUtxoLocks, options);
-  const verdict = verifyTx(tx, await loadPrevOuts(cb, tx, MAX_SEND_INPUTS, options.prevouts), { network: params.network, selfHash: c.source.hash });
+  const prevouts = await loadPrevOuts(cb, tx, MAX_SEND_INPUTS, options.prevouts);
+  const verdict = verifyTx(tx, prevouts, { network: params.network, selfHash: c.source.hash, selfType: c.source.type, height: c.height });
   checkSendIntent(verdict, {
     destination: encodeAddress(c.destination.hash, c.destination.type, params.network),
     toSelf: c.source.type === c.destination.type && sameBytes(c.source.hash, c.destination.hash),
@@ -260,7 +279,7 @@ export async function buildSend(cb: Counterblock, params: SendParams, disableUtx
     memo: c.memoIsHex ? hexToBytes(c.memo) : utf8ToBytes(c.memo),
   });
   const fee = Number(verdict.flow.fee); // 判定が通っているので、0 以上・上限（0.1 MONA）以下
-  return { tx, txHex, fee, quantity };
+  return { tx, txHex, fee, quantity, prevouts };
 }
 
 /** 送金する: tx を作って確かめ、署名し、ブロードキャストする。送った tx の txid を返す。 */
@@ -270,9 +289,12 @@ export async function sendAsset(
   privateKey: Uint8Array,
   options: SendOptions = {},
 ): Promise<{ txHash: string; fee: number }> {
-  if (address(privateKey, params.network) !== params.source) return fail('the key does not match the source address');
+  const type = decodeAddress(params.source)?.type;
+  if ((type !== 'p2pkh' && type !== 'p2wpkh') || address(privateKey, params.network, type) !== params.source) {
+    return fail('the key does not match the source address');
+  }
   const built = await buildSend(cb, params, false, options);
-  const signed = signP2pkhInputs(built.tx, privateKey);
+  const signed = signInputs(built.tx, built.prevouts!, privateKey);
   if (signed.signed.length !== built.tx.inputs.length) return fail('could not sign all inputs');
   const sent = await cb.sendTx(signed.hex);
   const expected = txid(signed.tx);

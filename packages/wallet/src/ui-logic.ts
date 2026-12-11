@@ -139,10 +139,18 @@ export function passwordState(password: string, confirm: string): PasswordState 
 
 // ---- 金額・アドレスの表示
 
-/** アドレスを、先頭 6 文字・中間・末尾 6 文字に分ける（先頭と末尾を強調表示する。08 章 4）。短いときは中間が空。 */
-export function splitAddress(address: string): { head: string; middle: string; tail: string } {
-  if (address.length <= 12) return { head: address, middle: '', tail: '' };
-  return { head: address.slice(0, 6), middle: address.slice(6, -6), tail: address.slice(-6) };
+/**
+ * アドレスを、先頭 6 文字・中間・末尾 6 文字に分ける（先頭と末尾を強調表示する。08 章 4）。短いときは中間が空。
+ * segwit・Taproot（bech32・bech32m）のアドレスは、どれも同じ `mona1q`・`mona1p`（testnet は `tmona1…`）で始まり、照合の役に立たないので、それを `prefix`
+ * （強調しない）に分け、その後ろの 6 文字を先頭とする。
+ */
+export function splitAddress(address: string): { prefix: string; head: string; middle: string; tail: string } {
+  const m = /^(t?mona1[qp])/iu.exec(address);
+  const type = decodeAddress(address)?.type;
+  const prefix = m && (type === 'p2wpkh' || type === 'p2tr') ? m[1]! : '';
+  const rest = address.slice(prefix.length);
+  if (rest.length <= 12) return { prefix, head: rest, middle: '', tail: '' };
+  return { prefix, head: rest.slice(0, 6), middle: rest.slice(6, -6), tail: rest.slice(-6) };
 }
 
 /** MONA の数量（文字列・数値）を satoshi（BigInt）にする。数でない・負・小数 9 桁以上は null。0 は 0n。 */
@@ -188,6 +196,7 @@ export function sendFormProblem(form: SendForm, network: NetworkName): MessageKe
   const to = decodeAddress(form.to.trim());
   if (!to || to.network !== network) return 'error.invalidAddress';
   if (form.asset.trim() === '') return 'error.noAsset';
+  if (to.type === 'p2tr' && form.asset.trim() !== 'MONA') return 'error.taprootMonaOnly'; // 有効化の確認は送金の確認のとき（高さが要る）
   const amount = toDecimal(form.amount);
   if (amount === null || amount.n <= 0n) return 'error.invalidAmount';
   if (form.memoType === 'hex' && !/^(?:[0-9a-fA-F]{2})*$/u.test(form.memoValue)) return 'error.invalidMemo';
@@ -304,9 +313,10 @@ export function parsePayment(text: string, network: NetworkName): Payment | null
   const t = text.trim();
   if (t === '' || t.length > 500) return null;
   const m = /^monacoin:([^?#]*)(?:\?([^#]*))?$/iu.exec(t);
-  const address = m ? (m[1] ?? '') : t;
+  let address = m ? (m[1] ?? '') : t;
   const decoded = decodeAddress(address);
   if (!decoded || decoded.network !== network) return null;
+  if (decoded.type === 'p2wpkh' || decoded.type === 'p2tr') address = address.toLowerCase(); // QR では大文字の bech32 もある。表示と送金は小文字で
   if (!m || m[2] === undefined) return { address };
   const params = new URLSearchParams(m[2]);
   for (const key of params.keys()) if (key.toLowerCase().startsWith('req-')) return null;
@@ -369,4 +379,9 @@ export function sweepFeeEstimateSat(steps: readonly { readonly kind: string }[],
   const transfers = steps.filter((s) => s.kind === 'transfer').length;
   const mona = steps.some((s) => s.kind === 'mona') ? 1 : 0;
   return Math.ceil(mp * (feeRate * 600 + 2000) + transfers * 5430 + mona * feeRate * 400);
+}
+
+/** アカウントの表示名（segwit のアカウントは、名前の後ろに「SegWit」と付ける。選択肢・確認画面で種類を取り違えないように）。 */
+export function accountLabel(a: { readonly name: string; readonly type?: 'p2pkh' | 'p2wpkh' }): string {
+  return a.type === 'p2wpkh' ? `${a.name} [SegWit]` : a.name;
 }

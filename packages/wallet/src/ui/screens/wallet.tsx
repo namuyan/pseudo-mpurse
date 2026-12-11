@@ -13,6 +13,7 @@ import { localKeyValue } from '../../settings.ts';
 import { toDataUrl } from '../../thumbnail-shrink.ts';
 import type { CardAsset } from '../../thumbnails.ts';
 import {
+  accountLabel,
   amountText, ASSET_SEARCH_MIN, ASSET_SELECT_MAX, assetLabel, assetList, assetNote, searchAssets, DEFAULT_FEE_RATE, escapeInvisible, monaToSat, parsePayment, paymentAsset, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
   API_OFFLINE_AFTER_MS,
 } from '../../ui-logic.ts';
@@ -212,7 +213,7 @@ export function Home() {
       <PersistLine />
       {accounts.length > 1 && (
         <select value={selected.address} onChange={(e) => select(e.currentTarget.value)}>
-          {accounts.map((a) => <option key={a.address} value={a.address}>{a.name}</option>)}
+          {accounts.map((a) => <option key={a.address} value={a.address}>{accountLabel(a)}</option>)}
         </select>
       )}
       <div class="addr-block">
@@ -287,6 +288,7 @@ export function Receive() {
       <p class="muted">{selected.name}</p>
       <p><Addr address={selected.address} /></p>
       <p class="muted mono">{selected.path !== null ? `${t('receive.path')}: ${selected.path}` : t('receive.noPath')}</p>
+      {selected.type === 'p2wpkh' && <p class="notice">{t('receive.segwitNote')}</p>}
       <label class="check"><input type="checkbox" checked={open} onChange={(e) => setOpen(e.currentTarget.checked)} /> {t('receive.invoice')}</label>
       {open && (
         <div class="card">
@@ -479,7 +481,7 @@ export function Send(props: { request?: SendRequest } = {}) {
           }}
         />
       )}
-      <AddrRow address={selected.address} attr={selected.name} />
+      <AddrRow address={selected.address} attr={accountLabel(selected)} />
       {request && (lockTo || lockAsset || lockAmount || lockMemo) && <p class="muted">{t('request.locked')}</p>}
       {!lockAsset && (
         <div class="tabs">
@@ -623,7 +625,7 @@ export function Sign(props: { request?: SignRequest } = {}) {
     });
   return (
     <Screen title={t('sign.title')} {...(request ? {} : { back: () => go('home') })}>
-      <AddrRow address={selected.address} attr={selected.name} />
+      <AddrRow address={selected.address} attr={accountLabel(selected)} />
       {request ? (
         <>
           <p class="notice">{t('request.signNote')}</p>

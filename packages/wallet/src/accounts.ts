@@ -3,14 +3,21 @@
 // アカウントの並び: `meta.accounts` は位置で対応する。`hdkey` があれば、先頭の `numberOfAccounts` 個がシードから導出した
 // アカウント（index = 導出の位置）で、その後ろが `privatekeys`（WIF）の順。`hdkey` が無い Vault（転送で取り込んだもの）は、
 // すべて `privatekeys` の順。`meta` の `source`・`index` は表示用で、鍵の復元には使わない。
+//
+// segwit（P2WPKH、`mona1q…`）のアカウント（06 章 2.6）は、`meta.type: 'p2wpkh'` を持ち、`privatekeys` の側に置く。シードから作るときは
+// BIP84 のパス（`m/84'/22'/0'/0/i`）を **BIP32 どおり（準拠）** に導出し、鍵を WIF として保存する（`source: 'hd'`、`index` = i）。
+// 導出アカウントの数（`numberOfAccounts`）は P2PKH だけを数えるので、並びの規則は変わらない（古い版でも Vault を開ける）。
 
 import {
   accountKey,
   address as addressOf,
+  defaultBip84Path,
+  derive,
   differsFromBip32,
   privateKeyFromWif,
   seedBytes,
   wif as wifOf,
+  type AccountType,
   type NetworkName,
   type SeedSpec,
   type TransferAccount,
@@ -28,6 +35,8 @@ export interface AccountInfo {
   readonly derived: boolean;
   /** 導出パス（`m/44'/22'/0'/0/3`。秘密ではない）。秘密鍵（WIF）から取り込んだアカウントは null。 */
   readonly path: string | null;
+  /** アドレスの種類（従来の P2PKH か、segwit の P2WPKH）。 */
+  readonly type: AccountType;
 }
 
 export const MAX_NAME_LENGTH = 40;
@@ -66,7 +75,7 @@ export function accountEntries(plain: VaultPlain, network: NetworkName): { info:
     try {
       for (let i = 0; i < n; i++) {
         const key = accountKey(seed, hd.basePath, i);
-        out.push({ info: { address: addressOf(key, network), name: plain.meta.accounts[i]!.name, source: 'hd', index: i, derived: true, path: `${hd.basePath}${i}` }, key });
+        out.push({ info: { address: addressOf(key, network), name: plain.meta.accounts[i]!.name, source: 'hd', index: i, derived: true, path: `${hd.basePath}${i}`, type: 'p2pkh' }, key });
       }
     } finally {
       seed.fill(0);
@@ -75,7 +84,9 @@ export function accountEntries(plain: VaultPlain, network: NetworkName): { info:
   plain.privatekeys.forEach((text, j) => {
     const key = privateKeyFromWif(text, network);
     const m = plain.meta.accounts[n + j]!;
-    out.push({ info: { address: addressOf(key, network), name: m.name, source: m.source, index: m.index, derived: false, path: null }, key });
+    const type = typeOf(m);
+    const path = type === 'p2wpkh' && m.source === 'hd' ? `${defaultBip84Path(network)}${m.index}` : null;
+    out.push({ info: { address: addressOf(key, network, type), name: m.name, source: m.source, index: m.index, derived: false, path, type }, key });
   });
   return out;
 }
@@ -86,6 +97,12 @@ export function accountInfos(plain: VaultPlain, network: NetworkName): AccountIn
   entries.forEach((e) => e.key.fill(0));
   return entries.map((e) => e.info);
 }
+
+const typeOf = (m: VaultAccountMeta): AccountType => (m.type === 'p2wpkh' ? 'p2wpkh' : 'p2pkh');
+
+/** WIF の側のメタデータ（P2PKH は `type` を付けない。古い形と同じ）。 */
+const wifMeta = (name: string, source: 'hd' | 'wif', index: number, type: AccountType): VaultAccountMeta =>
+  type === 'p2wpkh' ? { name, source, index, type } : { name, source, index };
 
 const withMeta = (plain: VaultPlain, accounts: readonly VaultAccountMeta[], rest: Partial<VaultPlain> = {}): VaultPlain => ({
   ...plain,
@@ -142,7 +159,8 @@ export function reseedVault(
         accounts: [
           ...derived.map((e, i) => ({ name: e.info.name, source: 'hd' as const, index: i })),
           ...derived.map((e, j) => ({ name: oldName(e.info.name), source: 'wif' as const, index: j })),
-          ...old.meta.accounts.slice(n).map((m, j) => ({ ...m, index: n + j })),
+          // 旧のシードから導出した segwit のアカウントも、新しいシードからは導出できないので、取り込んだ鍵（wif）として残す
+          ...old.meta.accounts.slice(n).map((m, j) => ({ ...m, source: m.type === 'p2wpkh' ? ('wif' as const) : m.source, index: n + j })),
         ],
       },
     };
@@ -159,7 +177,7 @@ export function vaultFromBundle(bundle: TransferBundle): VaultPlain {
     hdkey: null,
     privatekeys: bundle.accounts.map((a) => a.wif),
     vaultId: bundle.vaultId,
-    meta: { accounts: bundle.accounts.map((a) => ({ name: a.name, source: a.source, index: a.index })) },
+    meta: { accounts: bundle.accounts.map((a) => wifMeta(a.name, a.source, a.index, a.type ?? 'p2pkh')) },
   };
 }
 
@@ -170,7 +188,8 @@ export function transferAccounts(plain: VaultPlain, network: NetworkName, addres
     return addresses.map((a) => {
       const e = entries.find((x) => x.info.address === a);
       if (!e) return fail('account not found');
-      return { address: a, wif: wifOf(e!.key, network), name: e!.info.name, source: e!.info.source, index: e!.info.index };
+      const base: TransferAccount = { address: a, wif: wifOf(e!.key, network), name: e!.info.name, source: e!.info.source, index: e!.info.index };
+      return e!.info.type === 'p2wpkh' ? { ...base, type: 'p2wpkh' } : base;
     });
   } finally {
     entries.forEach((e) => e.key.fill(0));
@@ -188,16 +207,47 @@ export function addDerived(plain: VaultPlain, name?: string): VaultPlain {
   return withMeta(plain, meta, { hdkey: { ...hd, numberOfAccounts: n + 1 } });
 }
 
-/** WIF のアカウントを追加する。同じアドレスが既にあれば例外。 */
-export function addWif(plain: VaultPlain, wifText: string, name: string | undefined, network: NetworkName): VaultPlain {
+/**
+ * シードから次の segwit（P2WPKH）のアカウントを導出して追加する（BIP84、BIP32 どおりの導出）。番号は、シードから作った segwit の
+ * アカウントが使っていない最小の番号（削除したものを追加し直すと、同じアドレスに戻る）。BIP39 のシードだけ（BIP84 は BIP39 の
+ * シードの規則。Electrum1 は不可）。
+ */
+export function addSegwitDerived(plain: VaultPlain, network: NetworkName, name?: string): VaultPlain {
+  check(plain);
+  const hd = plain.hdkey;
+  if (!hd) return fail('no seed in this vault');
+  if (hd.seedVersion !== 'Bip39') return fail('segwit accounts need a BIP39 seed');
+  const used = new Set(plain.meta.accounts.filter((m) => m.type === 'p2wpkh' && m.source === 'hd').map((m) => m.index));
+  let index = 0;
+  while (used.has(index)) index++;
+  const seed = seedBytes(hd);
+  let key: Uint8Array;
+  try {
+    key = derive(seed, `${defaultBip84Path(network)}${index}`, { compliant: true }).key;
+  } finally {
+    seed.fill(0);
+  }
+  try {
+    const text = wifOf(key, network);
+    const addr = addressOf(key, network, 'p2wpkh');
+    if (accountInfos(plain, network).some((a) => a.address === addr)) return fail('already exists');
+    const label = name === undefined ? `SegWit ${index + 1}` : cleanName(name);
+    return withMeta(plain, [...plain.meta.accounts, wifMeta(label, 'hd', index, 'p2wpkh')], { privatekeys: [...plain.privatekeys, text] });
+  } finally {
+    key.fill(0);
+  }
+}
+
+/** WIF のアカウントを追加する（`type` はアドレスの種類。既定は P2PKH）。同じアドレスが既にあれば例外。 */
+export function addWif(plain: VaultPlain, wifText: string, name: string | undefined, network: NetworkName, type: AccountType = 'p2pkh'): VaultPlain {
   check(plain);
   const key = privateKeyFromWif(wifText.trim(), network); // 不正な WIF・別のネットワークは例外
-  const addr = addressOf(key, network);
+  const addr = addressOf(key, network, type);
   key.fill(0);
   if (accountInfos(plain, network).some((a) => a.address === addr)) return fail('already exists');
   const j = plain.privatekeys.length;
   const label = name === undefined || name.trim() === '' ? `Imported ${j + 1}` : cleanName(name);
-  return withMeta(plain, [...plain.meta.accounts, { name: label, source: 'wif', index: j }], {
+  return withMeta(plain, [...plain.meta.accounts, wifMeta(label, 'wif', j, type)], {
     privatekeys: [...plain.privatekeys, wifText.trim()],
   });
 }

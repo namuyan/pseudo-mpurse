@@ -18,6 +18,9 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^vault: (invalid file|password does not meet)/u, 'error.invalidVaultFile'],
   [/^gate: /u, 'error.gateDenied'],
   [/^sendAsset: invalid (source|destination) address$/u, 'error.invalidAddress'],
+  [/^sendAsset: taproot is not active$/u, 'error.taprootInactive'],
+  [/^sendAsset: taproot destination supports MONA only$/u, 'error.taprootMonaOnly'],
+  [/^sweep: taproot destination is not supported$/u, 'error.taprootSweep'],
   [/^sendAsset: invalid amount$/u, 'error.invalidAmount'],
   [/^sendAsset: invalid (hex )?memo/u, 'error.invalidMemo'],
   [/^sendAsset: invalid fee rate$/u, 'error.invalidFee'],
@@ -37,6 +40,7 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^wallet: network mismatch$/u, 'error.networkMismatch'],
   [/^wallet: a different vault already exists$/u, 'error.differentVault'],
   [/^accounts: already exists$/u, 'error.accountExists'],
+  [/^accounts: segwit accounts need a BIP39 seed$/u, 'error.segwitNeedsBip39'],
   [/^accounts: invalid name$/u, 'error.invalidName'],
   [/^accounts: cannot remove a derived account$/u, 'error.cannotRemove'],
 ];

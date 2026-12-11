@@ -39,6 +39,7 @@ import {
   BIP39_WORDLISTS,
   defaultBip39Path,
   ELECTRUM1_PATH,
+  type AccountType,
   type Bip39Language,
   type Counterblock,
   type Inspected,
@@ -55,6 +56,7 @@ import {
   accountEntries,
   accountInfos,
   addDerived,
+  addSegwitDerived,
   addWif,
   newHdVault,
   removeAccount,
@@ -200,7 +202,8 @@ export class WalletService {
     const basePath = hd.seedVersion === 'Bip39' && hd.basePath === defaultBip39Path(other.network) ? defaultBip39Path(network) : hd.basePath;
     const plain = newHdVault({ seedVersion: hd.seedVersion, mnemonic: hd.mnemonic, basePath }, generateVaultId(), hd.numberOfAccounts);
     // アカウントの名前を引き継ぐ（導出したものだけ。WIF のアカウントは別のネットワークの鍵なので引き継がない）
-    const names = new Map(source.meta.accounts.filter((a) => a.source === 'hd').map((a) => [a.index, a.name]));
+    // segwit のアカウント（type あり）は別のネットワークの鍵なので引き継がない（index も BIP84 の番号で、P2PKH の番号とは別）
+    const names = new Map(source.meta.accounts.filter((a) => a.source === 'hd' && a.type === undefined).map((a) => [a.index, a.name]));
     const named: VaultPlain = {
       ...plain,
       meta: { ...plain.meta, accounts: plain.meta.accounts.map((a) => ({ ...a, name: names.get(a.index) ?? a.name })) },
@@ -208,12 +211,12 @@ export class WalletService {
     return { accounts: await this.save(named, password, await this.newIterations()), differsFromBip32: plain.meta.differsFromBip32 === true };
   }
 
-  /** WIF 1 つから Vault を作る（シードなし。どちらの文脈でも可）。 */
-  async restoreFromWif(wifText: string, password: string): Promise<readonly AccountInfo[]> {
+  /** WIF 1 つから Vault を作る（シードなし。どちらの文脈でも可）。`type` はアドレスの種類（既定は P2PKH）。 */
+  async restoreFromWif(wifText: string, password: string, type: AccountType = 'p2pkh'): Promise<readonly AccountInfo[]> {
     assertAllowed('restore', this.deps.gate());
     await this.mustBeEmpty();
     const empty: VaultPlain = { hdkey: null, privatekeys: [], vaultId: generateVaultId(), meta: { accounts: [] } };
-    return this.save(addWif(empty, wifText, undefined, this.deps.network), password, await this.newIterations());
+    return this.save(addWif(empty, wifText, undefined, this.deps.network, type), password, await this.newIterations());
   }
 
   /**
@@ -250,7 +253,7 @@ export class WalletService {
     if (plain.vaultId !== bundle.vaultId) return fail('a different vault already exists');
     const have = new Set(accountInfos(plain, network).map((a) => a.address));
     for (const a of bundle.accounts) {
-      if (!have.has(a.address)) plain = addWif(plain, a.wif, a.name, network);
+      if (!have.has(a.address)) plain = addWif(plain, a.wif, a.name, network, a.type ?? 'p2pkh');
     }
     return this.save(plain, password, record.kdf.iterations);
   }
@@ -264,12 +267,13 @@ export class WalletService {
 
   // ---- アカウント管理（パスワードを毎回受け取る）
 
-  async addAccount(password: string, name?: string): Promise<readonly AccountInfo[]> {
-    return this.mutate(password, (p) => addDerived(p, name));
+  /** シードから次のアカウントを導出して追加する。`type: 'p2wpkh'` は segwit のアカウント（BIP84。BIP39 のシードだけ）。 */
+  async addAccount(password: string, name?: string, type: AccountType = 'p2pkh'): Promise<readonly AccountInfo[]> {
+    return this.mutate(password, (p) => (type === 'p2wpkh' ? addSegwitDerived(p, this.deps.network, name) : addDerived(p, name)));
   }
 
-  async importWif(password: string, wifText: string, name?: string): Promise<readonly AccountInfo[]> {
-    return this.mutate(password, (p) => addWif(p, wifText, name, this.deps.network));
+  async importWif(password: string, wifText: string, name?: string, type: AccountType = 'p2pkh'): Promise<readonly AccountInfo[]> {
+    return this.mutate(password, (p) => addWif(p, wifText, name, this.deps.network, type));
   }
 
   async rename(password: string, address: string, name: string): Promise<readonly AccountInfo[]> {
@@ -339,7 +343,8 @@ export class WalletService {
   private sendOptions(): SendOptions {
     if (this.prevouts.size > 1000) this.prevouts.clear();
     const known = this.deps.knownDivisible;
-    return known ? { prevouts: this.prevouts, knownDivisible: known } : { prevouts: this.prevouts };
+    const height = () => blockHeight(this.deps.cb); // 宛先が P2TR のときだけ呼ばれる（Taproot の有効化の確認）
+    return known ? { prevouts: this.prevouts, knownDivisible: known, height } : { prevouts: this.prevouts, height };
   }
 
   /** MONA を、手数料を払って最大いくら送れるか（satoshi）。`balanceSat` は MONA の残高。 */
@@ -349,27 +354,28 @@ export class WalletService {
     return findMaxSendAmount(balanceSat, rate, async (sat) => {
       const amount = `${Math.floor(sat / 1e8)}.${String(sat % 1e8).padStart(8, '0')}`;
       // 探索は見積もりだけ（何度も試すので、前の出力は取らない）。選んだ額は、確認の画面で `estimate` が検証する
-      return estimateSendFee(this.deps.cb, { ...params, asset: 'MONA', amount, network: this.deps.network });
+      return estimateSendFee(this.deps.cb, { ...params, asset: 'MONA', amount, network: this.deps.network }, { height: () => blockHeight(this.deps.cb) });
     });
   }
 
-  /** メッセージに署名する（Bitcoin 方式の compact 署名の Base64）。ロック中は `unlock: locked`。 */
+  /** メッセージに署名する（Bitcoin 方式の compact 署名の Base64。segwit のアカウントは BIP137 の header）。ロック中は `unlock: locked`。 */
   async sign(address: string, message: string): Promise<string> {
     assertAllowed('spend', this.deps.gate());
-    return this.deps.session.withKey(address, (key) => signMessage(key, message));
+    const type = decodeAddress(address)?.type === 'p2wpkh' ? 'p2wpkh' : 'p2pkh'; // 知らないアドレスは withKey が拒否する
+    return this.deps.session.withKey(address, (key) => signMessage(key, message, type));
   }
 
   /** 生の取引を読んで判定する（署名しない。鍵は使わない）。判定は署名の直前にもう一度行う。 */
   async inspectRaw(address: string, txHex: string): Promise<Inspected> {
     assertAllowed('spend', this.deps.gate());
-    return inspectRaw(this.deps.cb, txHex, this.verifyOptions(address));
+    return inspectRaw(this.deps.cb, txHex, this.verifyOptions(address), () => blockHeight(this.deps.cb));
   }
 
   /** 生の取引に署名する（署名済み hex を返す）。判定が不可なら例外。 */
   async signRaw(address: string, txHex: string): Promise<string> {
     assertAllowed('spend', this.deps.gate());
     const options = this.verifyOptions(address);
-    const inspected = await inspectRaw(this.deps.cb, txHex, options);
+    const inspected = await inspectRaw(this.deps.cb, txHex, options, () => blockHeight(this.deps.cb));
     return this.deps.session.withKey(address, (key) => signInspected(inspected, key, options).hex);
   }
 
@@ -377,7 +383,7 @@ export class WalletService {
   async sendRaw(address: string, txHex: string): Promise<{ tx_hash: string }> {
     assertAllowed('spend', this.deps.gate());
     const options = this.verifyOptions(address);
-    const inspected = await inspectRaw(this.deps.cb, txHex, options);
+    const inspected = await inspectRaw(this.deps.cb, txHex, options, () => blockHeight(this.deps.cb));
     return this.deps.session.withKey(address, (key) => sendInspected(this.deps.cb, inspected, key, options));
   }
 
@@ -431,10 +437,10 @@ export class WalletService {
     };
   }
 
-  private verifyOptions(address: string): { network: NetworkName; selfHash: Uint8Array } {
+  private verifyOptions(address: string): { network: NetworkName; selfHash: Uint8Array; selfType: AccountType } {
     const decoded = decodeAddress(address);
-    if (decoded === null || decoded.type !== 'p2pkh' || decoded.network !== this.deps.network) return fail('invalid address');
-    return { network: this.deps.network, selfHash: decoded.hash };
+    if (decoded === null || (decoded.type !== 'p2pkh' && decoded.type !== 'p2wpkh') || decoded.network !== this.deps.network) return fail('invalid address');
+    return { network: this.deps.network, selfHash: decoded.hash, selfType: decoded.type };
   }
 
   // ---- 内部

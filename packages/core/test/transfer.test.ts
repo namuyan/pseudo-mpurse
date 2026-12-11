@@ -240,3 +240,17 @@ test('作成時にも同じ形の検査をする（vaultId の形式違い・重
   await rejects(createTransferBundle(req.publicKey, { ...base, accounts: [a, a] }), /invalid format/);
   await rejects(createTransferBundle(req.publicKey, { ...base, accounts: [] }), /invalid format/);
 });
+
+test('segwit のアカウント（type: p2wpkh）: P2WPKH のアドレスで照合して取り込む。種類とアドレスが合わなければ拒否する', async () => {
+  const key = randomBytes(32);
+  key[0] = 1;
+  const w = wif(key, 'mainnet');
+  const segwit: TransferAccount = { address: address(key, 'mainnet', 'p2wpkh'), wif: w, name: 'sw', source: 'wif', index: 0, type: 'p2wpkh' };
+  const { req, text } = await roundTrip([segwit, mk(1)]);
+  const bundle = await importTransferBundle(text, req, 'mainnet', NOW);
+  assert.equal(bundle.accounts[0]!.type, 'p2wpkh');
+  assert.equal(bundle.accounts[1]!.type, undefined); // P2PKH は項目を付けない（古い形と同じ）
+  // 種類を付けずに segwit のアドレスを渡す（古い取り込み側の読み方）と、アドレスが合わない
+  const { type: _drop, ...untyped } = segwit;
+  await rejects(roundTrip([untyped]).then(() => undefined), /address mismatch/);
+});

@@ -70,7 +70,10 @@ const mpTx = (body: number[], destinationOutput?: Uint8Array): Tx => ({
   ],
   lockTime: 0,
 });
-const inspect = (tx: Tx, allowSweep = false) => ({ tx, verdict: verifyTx(tx, [{ script: p2pkh(SELF), value: 1_000_000n }], { network: 'mainnet', selfHash: SELF, allowSweep }) });
+const inspect = (tx: Tx, allowSweep = false) => {
+  const prevouts = [{ script: p2pkh(SELF), value: 1_000_000n }];
+  return { tx, prevouts, verdict: verifyTx(tx, prevouts, { network: 'mainnet', selfHash: SELF, allowSweep }) };
+};
 
 const sweepBody = (hash: Uint8Array, flags: number): number[] => [4, 50, ...hash, flags];
 const sendBody = (asset: string, q: bigint, hash: Uint8Array): number[] => [2, ...u64(assetId(asset)), ...u64(q), 50, ...hash];

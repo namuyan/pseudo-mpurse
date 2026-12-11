@@ -1,13 +1,15 @@
 // 生の取引（`signRawTransaction` / `sendRawTransaction`）の検証と署名（07 章）。送金（`send.ts`）も、同じ前の出力の取得と判定を使う。
 // 前の出力（scriptPubKey と金額）は、その出力を作った取引の生データを `getrawtransaction_batch` で取り、
-// **txid がハッシュで一致することを確かめてから**、その取引の出力から読む。P2PKH の署名（旧来の sighash）は入力の金額を含まないので、
+// **txid がハッシュで一致することを確かめてから**、その取引の出力から読む。署名する入力の種類（P2PKH・P2WPKH）も、この前の出力で決める。
+// P2PKH の署名（旧来の sighash）は入力の金額を含まないので、
 // 金額を API の申告のまま使うと、サーバーは「入力を少なく申告して、手数料に回した分を隠す」ことができる。ハッシュで確かめれば、
 // どのサーバーから取っても中身は改ざんできない。`verifyTx` の判定が「署名可」のときだけ署名する。
 
 import { equalBytes } from '@noble/curves/utils.js';
 import { hash160, publicKey } from './address.ts';
 import type { Counterblock } from './counterblock.ts';
-import { signP2pkhInputs } from './tx-sign.ts';
+import { classifyScript } from './script.ts';
+import { signInputs } from './tx-sign.ts';
 import { parseTx, serializeTxHex, txid, type Tx } from './tx.ts';
 import { verifyTx, type PrevOut, type Verdict, type VerifyOptions } from './verdict.ts';
 
@@ -18,6 +20,8 @@ export const PREV_TX_BATCH = 20;
 
 export interface Inspected {
   readonly tx: Tx;
+  /** 照合済みの前の出力（入力と同じ順）。署名で使う。 */
+  readonly prevouts: readonly PrevOut[];
   readonly verdict: Verdict;
 }
 
@@ -76,22 +80,36 @@ export async function loadPrevOuts(
   return tx.inputs.map((i) => found.get(key(i)) ?? fail('previous output not found'));
 }
 
-/** tx を読み、前の出力を取得して、判定する。形が不正な tx・API の失敗は例外。 */
-export async function inspectRaw(cb: Pick<Counterblock, 'getRawTransactions'>, txHex: string, options: VerifyOptions): Promise<Inspected> {
+/**
+ * tx を読み、前の出力を取得して、判定する。形が不正な tx・API の失敗は例外。
+ * witness 付きの形も読む（counterparty 9.x は、segwit の入力があると置き場所の witness を付けて返す。中身のある witness は判定が拒否する）。
+ */
+export async function inspectRaw(
+  cb: Pick<Counterblock, 'getRawTransactions'>,
+  txHex: string,
+  options: VerifyOptions,
+  /** 今のブロック高（P2TR への出力があり、`options.height` が無いときだけ呼ぶ。Taproot の有効化を確かめるため）。 */
+  heightOf?: () => Promise<number | null>,
+): Promise<Inspected> {
   let tx: Tx;
   try {
-    tx = parseTx(txHex);
+    tx = parseTx(txHex, { witness: true });
   } catch {
     return fail('invalid transaction');
   }
-  return { tx, verdict: verifyTx(tx, await loadPrevOuts(cb, tx), options) };
+  const prevouts = await loadPrevOuts(cb, tx);
+  let opts = options;
+  if (opts.height === undefined && heightOf && tx.outputs.some((o) => classifyScript(o.script).type === 'p2tr')) {
+    opts = { ...opts, height: await heightOf() };
+  }
+  return { tx, prevouts, verdict: verifyTx(tx, prevouts, opts) };
 }
 
 /** 判定が署名可のときだけ、すべての入力に署名する（署名できない入力が残れば例外）。署名済みの hex を返す。 */
 export function signInspected(inspected: Inspected, privateKey: Uint8Array, options: Pick<VerifyOptions, 'selfHash'>): { tx: Tx; hex: string } {
   if (!inspected.verdict.allowed) return fail('rejected');
   if (!equalBytes(hash160(publicKey(privateKey)), options.selfHash)) return fail('the key does not match the address');
-  const signed = signP2pkhInputs(inspected.tx, privateKey);
+  const signed = signInputs(inspected.tx, inspected.prevouts, privateKey);
   if (signed.signed.length !== inspected.tx.inputs.length) return fail('could not sign all inputs');
   return { tx: signed.tx, hex: serializeTxHex(signed.tx) };
 }

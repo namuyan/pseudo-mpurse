@@ -1,6 +1,6 @@
 // アカウント管理とエクスポート。変更・秘密の表示は、パスワードを毎回確認する（06 章 6.1）。
 import { useState } from 'preact/hooks';
-import { differsFromBip32, mnemonicWords, seedBytes, type SeedSpec } from '@pseudo-mpurse/core';
+import { differsFromBip32, mnemonicWords, seedBytes, type AccountType, type SeedSpec } from '@pseudo-mpurse/core';
 import { Addr, CopyButton, DiffersNotice, ErrorLine, Field, Screen, useAction } from '../components.tsx';
 import { useApp } from '../app.ts';
 import { QrCode, QrScanButton } from '../qr.tsx';
@@ -12,26 +12,43 @@ type Dialog =
   | { kind: 'rename'; address: string; name: string }
   | { kind: 'remove'; address: string };
 
+/** アドレスの種類の選択（設定で SegWit を有効にしたときだけ出す）。 */
+function TypeChoice(props: { value: AccountType; onChange: (v: AccountType) => void }) {
+  const { t } = useApp();
+  return (
+    <fieldset class="type-choice">
+      <legend>{t('accounts.type')}</legend>
+      <label class="check"><input type="radio" name="account-type" checked={props.value === 'p2pkh'} onChange={() => props.onChange('p2pkh')} /> {t('accounts.typeLegacy')}</label>
+      <label class="check"><input type="radio" name="account-type" checked={props.value === 'p2wpkh'} onChange={() => props.onChange('p2wpkh')} /> {t('accounts.typeSegwit')}</label>
+      {props.value === 'p2wpkh' && <p class="warn">{t('accounts.segwitNote')}</p>}
+    </fieldset>
+  );
+}
+
 export function Accounts() {
-  const { t, service, accounts, selected, select, refresh, gate, go } = useApp();
+  const { t, service, accounts, selected, select, refresh, gate, go, settings } = useApp();
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [pw, setPw] = useState('');
   const [name, setName] = useState('');
   const [wif, setWif] = useState('');
+  const [type, setType] = useState<AccountType>('p2pkh');
   const action = useAction();
+  const segwit = settings.segwit;
 
   const close = () => {
     setDialog(null);
     setPw('');
     setName('');
     setWif('');
+    setType('p2pkh');
     action.clear();
   };
   const submit = () =>
     void action.run(async () => {
       if (!dialog) return;
-      if (dialog.kind === 'add') await service.addAccount(pw, name.trim() === '' ? undefined : name);
-      else if (dialog.kind === 'import') await service.importWif(pw, wif, name.trim() === '' ? undefined : name);
+      const chosen = segwit ? type : 'p2pkh';
+      if (dialog.kind === 'add') await service.addAccount(pw, name.trim() === '' ? undefined : name, chosen);
+      else if (dialog.kind === 'import') await service.importWif(pw, wif, name.trim() === '' ? undefined : name, chosen);
       else if (dialog.kind === 'rename') await service.rename(pw, dialog.address, name);
       else await service.remove(pw, dialog.address);
       await refresh();
@@ -43,6 +60,7 @@ export function Accounts() {
       <Screen title={t('accounts.title')} back={close}>
         {dialog.kind === 'remove' && <p class="warn">{t('accounts.removeMessage')}</p>}
         {dialog.kind === 'import' && <p class="notice">{t('accounts.importNote')}</p>}
+        {segwit && (dialog.kind === 'add' || dialog.kind === 'import') && <TypeChoice value={type} onChange={setType} />}
         {(dialog.kind === 'add' || dialog.kind === 'import' || dialog.kind === 'rename') && (
           <Field label={t('accounts.name')}>
             <input value={name} onInput={(e) => setName(e.currentTarget.value)} />
@@ -71,7 +89,7 @@ export function Accounts() {
     <Screen title={t('accounts.title')} back={() => go('home')}>
       {accounts.map((a) => (
         <div class="card" key={a.address}>
-          <strong>{a.name}</strong> {!a.derived && <span class="muted">({t('accounts.imported')})</span>}
+          <strong>{a.name}</strong> {a.type === 'p2wpkh' && <span class="badge">SegWit</span>} {!a.derived && a.path === null && <span class="muted">({t('accounts.imported')})</span>}
           <div><Addr address={a.address} /></div>
           <div class="row">
             <button class="secondary" disabled={selected?.address === a.address} onClick={() => select(a.address)}>{t('accounts.select')}</button>

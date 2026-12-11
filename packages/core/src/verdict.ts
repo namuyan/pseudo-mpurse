@@ -2,20 +2,22 @@
 // 純関数: 前の出力（scriptPubKey と金額。元の取引の txid を照合して読んだもの。`raw.ts` の `loadPrevOuts`）は、呼び出し側が渡す。**判定できないものは署名不可。**
 //
 // 規則（07 章の推奨を、Q10・Q13・Q14 の既定として採用）
-// - 入力はすべて「自分の P2PKH」で、tx の scriptSig 欄が前の出力の scriptPubKey と一致する（Q10: 他人・multisig の入力は v1 では不可）
-// - 出力はすべて説明がつく: おつり（自分の P2PKH）、MP か DAM のデータ出力、宛先（P2PKH・P2SH・P2WPKH）。説明のつかない出力があれば不可
+// - 入力はすべて「自分のアドレス」（P2PKH、または segwit のアカウントなら P2WPKH。06 章 2.6）で、tx の scriptSig 欄は前の出力の
+//   scriptPubKey か空（counterparty 9.x は前者、11.x は後者）。witness は空の置き場所だけ（Q10: 他人・multisig の入力は v1 では不可）
+// - 出力はすべて説明がつく: おつり（自分のアドレス）、MP か DAM のデータ出力、宛先（P2PKH・P2SH・P2WPKH、Taproot の有効化の後は
+//   P2TR）。説明のつかない出力があれば不可。**有効化の前の P2TR への出力は不可**（`taproot-inactive`。誰でも使える出力になる）
 // - データは MP か DAM のどちらか 1 つとして、完全に解釈できる。どちらにも読める tx、P2SH エンコード、未対応の種別は不可
 // - MP の sweep は既定で不可（Q14）。他人宛ての MONA は、データのある取引では少額（データの出力の上限）まで、
 //   DAM の THREAD_TIPPING の投げ銭先（vout k）だけ任意の額。データの無い取引は、宛先と額を承認画面に出して利用者が決める
-// - 手数料は 0 以上、かつ `min(0.1 MONA, サイズ × 10,000 sat/byte)` 以下（Q13）
+// - 手数料は 0 以上、かつ `min(0.1 MONA, サイズ × 10,000 sat/byte)` 以下（Q13）。サイズは署名後の仮想サイズの見積もり（`estimateSignedVsize`）
 
-import { encodeAddress } from './address.ts';
+import { addressScript, encodeAddress, type AccountType } from './address.ts';
 import { parseDam, type DamMessage } from './dam.ts';
 import { decodeMp, mpAddress, type MpMessage } from './mp.ts';
 import { classifyScript, type ScriptInfo } from './script.ts';
 import { MAX_DATA_OUTPUT_SAT } from './send.ts';
-import type { NetworkName } from './networks.ts';
-import { serializeTx, type Tx } from './tx.ts';
+import { taprootActive, type NetworkName } from './networks.ts';
+import { vsize, type Tx, type TxInput } from './tx.ts';
 
 export interface PrevOut {
   readonly script: Uint8Array;
@@ -25,9 +27,10 @@ export interface PrevOut {
 
 export type Problem =
   | 'input-count' // 前の出力の数が、入力の数と合わない
-  | 'foreign-input' // 自分の P2PKH ではない入力（他人・multisig・P2SH など）
-  | 'input-script-mismatch' // 入力の scriptSig 欄が、前の出力の scriptPubKey と違う
+  | 'foreign-input' // 自分のアドレスではない入力（他人・multisig・P2SH・自分の別の種類のアドレスなど）
+  | 'input-script-mismatch' // 入力の scriptSig 欄が、前の出力の scriptPubKey でも空でもない。witness に中身がある
   | 'unexplained-output' // おつり・データ・宛先のどれでもない出力
+  | 'taproot-inactive' // Taproot の有効化の前（または高さが分からないとき）に、P2TR へ送る出力（誰でも使える出力になる）
   | 'data-ambiguous' // MP と DAM のどちらにも読める
   | 'data-undecodable' // MP のデータがあるが解釈できない（P2SH エンコードなど）
   | 'mp-unsupported' // 未対応の MP の種別
@@ -65,6 +68,7 @@ export interface Verdict {
     readonly toOthers: readonly Recipient[];
     readonly dataTotal: bigint;
     readonly fee: bigint;
+    /** 署名後の仮想サイズ（vB）の見積もり。 */
     readonly size: number;
   };
 }
@@ -73,6 +77,10 @@ export interface VerifyOptions {
   readonly network: NetworkName;
   /** 自分のアドレスの hash160。 */
   readonly selfHash: Uint8Array;
+  /** 自分のアドレスの種類（既定は P2PKH）。 */
+  readonly selfType?: AccountType;
+  /** 今のブロック高（P2TR への出力があるときだけ要る。無ければ、P2TR への出力は `taproot-inactive`）。 */
+  readonly height?: number | null | undefined;
   /** MP の sweep を許す（既定は不可。Q14）。 */
   readonly allowSweep?: boolean;
   /** 手数料の上限（satoshi）の絶対値と、1 バイトあたりの上限。 */
@@ -85,9 +93,30 @@ export const MAX_FEE_PER_BYTE = 10_000n; // DAM の最低手数料率（1,000 sa
 
 const equal = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
 
+/** 署名の大きさの見積もり（DER の署名は最大 72 バイト + SIGHASH の 1 バイト、圧縮公開鍵は 33 バイト）。 */
+const DUMMY_SIG = new Uint8Array(73);
+const DUMMY_PUB = new Uint8Array(33);
+const DUMMY_SCRIPT_SIG = Uint8Array.of(73, ...DUMMY_SIG, 33, ...DUMMY_PUB);
+
+/**
+ * 署名したあとの仮想サイズ（vB）の見積もり。前の出力が P2WPKH の入力は witness に、それ以外は scriptSig に、最大の大きさの
+ * 署名と公開鍵を入れて計る（P2PKH 以外の入力は、署名しないので大きさは目安）。前の出力の数が合わなければ、今の tx の大きさ。
+ */
+export function estimateSignedVsize(tx: Tx, prevouts: readonly PrevOut[]): number {
+  if (prevouts.length !== tx.inputs.length) return vsize(tx);
+  const inputs = tx.inputs.map((input, i): TxInput => {
+    const base = { txid: input.txid, vout: input.vout, sequence: input.sequence };
+    return classifyScript(prevouts[i]!.script).type === 'p2wpkh'
+      ? { ...base, script: new Uint8Array(0), witness: [DUMMY_SIG, DUMMY_PUB] }
+      : { ...base, script: DUMMY_SCRIPT_SIG };
+  });
+  return vsize({ ...tx, inputs });
+}
+
 export function verifyTx(tx: Tx, prevouts: readonly PrevOut[], options: VerifyOptions): Verdict {
   const problems = new Set<Problem>();
-  const size = serializeTx(tx).length;
+  const size = estimateSignedVsize(tx, prevouts);
+  const selfScript = addressScript({ type: options.selfType ?? 'p2pkh', hash: options.selfHash });
 
   // 段階 A: 入力
   if (prevouts.length !== tx.inputs.length || tx.inputs.length === 0) problems.add('input-count');
@@ -96,9 +125,9 @@ export function verifyTx(tx: Tx, prevouts: readonly PrevOut[], options: VerifyOp
     const prev = prevouts[i];
     if (prev === undefined) return;
     inputTotal += prev.value;
-    const info = classifyScript(prev.script);
-    if (info.type !== 'p2pkh' || !equal(info.hash, options.selfHash)) problems.add('foreign-input');
-    if (!equal(input.script, prev.script)) problems.add('input-script-mismatch');
+    if (!equal(prev.script, selfScript)) problems.add('foreign-input');
+    if (input.script.length !== 0 && !equal(input.script, prev.script)) problems.add('input-script-mismatch');
+    if ((input.witness ?? []).some((w) => w.length !== 0)) problems.add('input-script-mismatch');
   });
 
   // 段階 B: データ（MP か DAM）
@@ -144,15 +173,14 @@ export function verifyTx(tx: Tx, prevouts: readonly PrevOut[], options: VerifyOp
       return;
     }
     const info: ScriptInfo = classifyScript(out.script);
-    if (info.type === 'p2pkh' && equal(info.hash, options.selfHash)) {
+    if (equal(out.script, selfScript)) {
       toSelf += out.value;
-    } else if (info.type === 'p2pkh' || info.type === 'p2sh') {
+    } else if (info.type === 'p2pkh' || info.type === 'p2sh' || info.type === 'p2wpkh' || info.type === 'p2tr') {
+      // 自分の鍵の、別の種類のアドレス（P2PKH ⇄ P2WPKH）も「他人」として見せる（別のアドレス・別の残高）
+      if (info.type === 'p2tr' && !taprootActive(options.network, options.height)) problems.add('taproot-inactive');
       toOthers.push({ address: encodeAddress(info.hash, info.type, options.network), value: out.value });
       const limited = kind !== 'plain' && i !== tippingOutput && !paymentOutputs.has(i);
       if (limited && out.value > MAX_DATA_OUTPUT_SAT) problems.add('pays-others');
-    } else if (info.type === 'p2wpkh') {
-      toOthers.push({ address: `p2wpkh:${Array.from(info.hash, (b) => b.toString(16).padStart(2, '0')).join('')}`, value: out.value });
-      if (kind !== 'plain' && i !== tippingOutput && !paymentOutputs.has(i) && out.value > MAX_DATA_OUTPUT_SAT) problems.add('pays-others');
     } else {
       problems.add('unexplained-output'); // OP_RETURN・multisig（データとして読めないもの）・P2PK・P2WSH・非標準
     }
@@ -183,8 +211,7 @@ export function verifyTx(tx: Tx, prevouts: readonly PrevOut[], options: VerifyOp
 /** 出力の送り先（P2PKH・P2SH・P2WPKH）。ほかは null。 */
 function outputAddress(script: Uint8Array, network: NetworkName): string | null {
   const info = classifyScript(script);
-  if (info.type === 'p2pkh' || info.type === 'p2sh') return encodeAddress(info.hash, info.type, network);
-  if (info.type === 'p2wpkh') return `p2wpkh:${Array.from(info.hash, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+  if (info.type === 'p2pkh' || info.type === 'p2sh' || info.type === 'p2wpkh' || info.type === 'p2tr') return encodeAddress(info.hash, info.type, network);
   return null;
 }
 

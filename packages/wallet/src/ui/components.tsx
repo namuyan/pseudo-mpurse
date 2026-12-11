@@ -90,11 +90,12 @@ export function Field(props: { label: string; children: ComponentChildren }) {
 
 /** アドレス（先頭 6 文字と末尾 6 文字を強調）。先頭に、アドレスから決まる色の丸（DAM と同じ目印。本人確認には使えない）。 */
 export function Addr(props: { address: string }) {
-  const { head, middle, tail } = splitAddress(props.address);
+  const { prefix, head, middle, tail } = splitAddress(props.address);
   const color = addressColor(props.address);
   return (
     <span class="addr mono">
       {color !== null && <span class="dot" style={{ background: color }} aria-hidden="true" />}
+      {prefix}
       <strong>{head}</strong>
       {middle}
       <strong>{tail}</strong>

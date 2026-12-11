@@ -1,11 +1,11 @@
 // 承認済みのサイト（オリジン → 公開したアドレス）。秘密ではないので `KeyValue`（localStorage）に保存し、
 // 設定画面で取り消せる（05 章 getAddress の「承認の保存」）。壊れた値・形の違う値は捨てる。
 
+import { decodeAddress } from '@pseudo-mpurse/core';
 import { isSiteOrigin } from '@pseudo-mpurse/protocol';
 import type { KeyValue } from './settings.ts';
 
 const KEY = 'pseudo-mpurse/approved-origins';
-const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{25,40}$/u;
 /** 保存するサイトの数の上限（際限なく増やさない）。超えたら古いものから消す。 */
 export const MAX_APPROVED = 100;
 
@@ -27,7 +27,7 @@ export class ApprovedOrigins {
       if (!Array.isArray(raw)) return [];
       return raw.flatMap((v): Approval[] => {
         const o = v as { origin?: unknown; address?: unknown } | null;
-        return o && typeof o.origin === 'string' && typeof o.address === 'string' && isSiteOrigin(o.origin) && ADDRESS.test(o.address)
+        return o && typeof o.origin === 'string' && typeof o.address === 'string' && isSiteOrigin(o.origin) && decodeAddress(o.address) !== null
           ? [{ origin: o.origin, address: o.address }]
           : [];
       });
@@ -42,7 +42,7 @@ export class ApprovedOrigins {
   }
 
   approve(origin: string, address: string): void {
-    if (!isSiteOrigin(origin) || !ADDRESS.test(address)) return;
+    if (!isSiteOrigin(origin) || decodeAddress(address) === null) return;
     const rest = this.list().filter((a) => a.origin !== origin);
     this.kv.set(KEY, JSON.stringify([...rest, { origin, address }].slice(-MAX_APPROVED)));
   }
