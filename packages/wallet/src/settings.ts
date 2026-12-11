@@ -103,15 +103,18 @@ export class Settings {
     this.kv.set(`${PREFIX}network`, v);
   }
 
-  /** ネットワークごとに利用者が指定した API の URL（無い・不正なときは null）。 */
+  /**
+   * ネットワークごとに利用者が指定した API のサーバー（monapablock）の URL（無い・不正なときは null）。`<URL>/api/` と `<URL>/v2` を使う。
+   * 保存のキーは `server-<network>`（API v1 の時代の `api-<network>`（counterblock の URL）は形が違うので読まない）。
+   */
   apiUrl(network: NetworkName): string | null {
-    const v = this.kv.get(`${PREFIX}api-${network}`);
+    const v = this.kv.get(`${PREFIX}server-${network}`);
     return v !== null && isApiUrl(v) ? v : null;
   }
   /** `null` で既定に戻す。不正な URL は保存しない（呼ぶ側が `isApiUrl` で確かめる）。 */
   setApiUrl(network: NetworkName, url: string | null): void {
-    if (url === null) this.kv.remove(`${PREFIX}api-${network}`);
-    else if (isApiUrl(url)) this.kv.set(`${PREFIX}api-${network}`, url);
+    if (url === null) this.kv.remove(`${PREFIX}server-${network}`);
+    else if (isApiUrl(url)) this.kv.set(`${PREFIX}server-${network}`, url);
   }
 
   /** ネットワークごとに利用者が指定した esplora（履歴の MONA の情報源）の URL（無い・不正なときは null）。 */

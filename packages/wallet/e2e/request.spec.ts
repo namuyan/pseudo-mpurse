@@ -170,14 +170,12 @@ function plainTx(address: string, to: string, fund: Tx): string {
   });
 }
 
-/** 前の出力の元の取引を答えるモック（`getrawtransaction_batch`。後から登録したものが先に使われる）。`fund` を返す。 */
+/** 前の出力の元の取引を答えるモック（API v2 の `/bitcoin/transactions/<txid>`。後から登録したものが先に使われる）。 */
 async function mockPrevout(context: BrowserContext, fund: Tx): Promise<void> {
-  await context.route(/\/_t?_?api$/u, async (route) => {
-    const req = route.request();
-    const body = JSON.parse(req.postData() ?? '{}') as { method: string; params?: { method?: string } };
-    if (req.method() === 'OPTIONS' || body.method !== 'proxy_to_counterpartyd' || body.params?.method !== 'getrawtransaction_batch') return route.fallback();
-    const result = { [txid(fund)]: serializeTxHex(fund) };
-    return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: 0, result }) });
+  await context.route(new RegExp(`/v2/bitcoin/transactions/${txid(fund)}$`, 'u'), async (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fallback();
+    const result = { txid: txid(fund), hex: serializeTxHex(fund) };
+    return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify({ result }) });
   });
 }
 
@@ -278,7 +276,7 @@ test('アカウント: 承認のあとウォレットで Account 2 を選ぶと�
   await same.waitForEvent('close');
 });
 
-// Phase 5 の実機確認用の tx（`create_send` で作った XMP 0.01 の enhanced send。送り先はデータの中にあり、出力には無い）。
+// Phase 5 の実機確認用の tx（v9 の `create_send` で作った XMP 0.01 の enhanced send。送り先はデータの中にあり、出力には無い）。
 // 入力とおつりを、この試験のアカウントのものに差し替える。入力は元の取引（`funding`）の vout 1 にするので、
 // データ（ARC4 の鍵は vin[0] の txid）は、元の鍵で復号して、新しい txid で暗号化し直す。
 const ENHANCED_SEND =

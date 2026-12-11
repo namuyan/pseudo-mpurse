@@ -7,14 +7,14 @@ import { localKeyValue, Settings } from './settings.ts';
 
 const env = import.meta.env;
 
-/** ネットワークごとの既定の API（公開サーバー）。 */
+/** ネットワークごとの既定の API のサーバー（monapablock。counterblock 互換の `/api/` と、Counterparty API v2 の `/v2`）。 */
 export function defaultApiUrl(network: NetworkName): string {
-  return network === 'testnet' ? 'https://testnet-monapa.electrum-mona.org/_t_api' : 'https://monapa.electrum-mona.org/_api';
+  return network === 'testnet' ? 'https://mb-t.monachaya.party' : 'https://mb.monachaya.party';
 }
 
-/** ネットワークごとの既定の esplora（公開サーバー。Mainnet と Testnet は同じホストで、パスが違う）。 */
+/** ネットワークごとの既定の esplora（monapablock の `/esplora`。アドレスの取引の一覧）。 */
 export function defaultEsploraUrl(network: NetworkName): string {
-  return network === 'testnet' ? 'https://esplora.electrum-mona.org/testnet/api' : 'https://esplora.electrum-mona.org/api';
+  return `${defaultApiUrl(network)}/esplora`;
 }
 
 /** 既定の IPFS 画像サーバー（モナカードのサムネイル。`<URL>/<CID>` で画像が返る）。ネットワークによらず同じ。 */

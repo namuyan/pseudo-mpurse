@@ -1,11 +1,18 @@
 // 受け取り（導出パス・QR）、履歴、送金の QR 読み取り、設定の適用ボタン、転送の案内（08 章）。
 import { expect, test } from '@playwright/test';
-import { ADDRESS_1, BROWSER_PASSWORD, PASSWORD, acceptTerms, createWallet, fallbackHistory, newContext, pickWord, wallet } from './helpers.ts';
+import { ADDRESS_1, BROWSER_PASSWORD, PASSWORD, acceptTerms, createWallet, newContext, pickWord, wallet } from './helpers.ts';
 
 const id = (c: string): string => c.repeat(64);
-const [T_OUT, T_IN, T_MP, P_MINE, P_OTHER, T_NEW] = ['a', 'b', 'c', 'd', 'e', 'f'].map(id) as [string, string, string, string, string, string];
-const out = (n: number, value: number, address: string) => ({ n, value, scriptPubKey: { type: 'pubkeyhash', addresses: [address] } });
-const tx = (prev: string, vout: unknown[], blocktime?: number) => ({ vin: [{ txid: prev, vout: 0 }], vout, ...(blocktime === undefined ? {} : { blocktime }) });
+const [T_OUT, T_IN, T_MP, T_NEW] = ['a', 'b', 'c', 'f'].map(id) as [string, string, string, string];
+// esplora の取引（実 API の形）
+const esVin = (address: string) => ({ is_coinbase: false, prevout: { scriptpubkey_address: address, value: 1 } });
+const esOut = (sat: number, address: string) => ({ scriptpubkey_type: 'p2pkh', scriptpubkey_address: address, value: sat });
+const esTx = (txid: string, vin: unknown[], vout: unknown[], blockTime?: number) => ({
+  txid,
+  vin,
+  vout,
+  status: blockTime === undefined ? { confirmed: false } : { confirmed: true, block_height: 100, block_time: blockTime },
+});
 
 test('受け取る: アドレス、導出パス（灰色）、QR コード、コピーの順', async ({ browser }) => {
   const { page } = await newContext(browser, 'app');
@@ -43,27 +50,22 @@ test('受け取る: 請求書（既定は閉じてアドレスだけ）。アセ
   await expect(page.locator('main input.mono').nth(0)).toHaveValue('NNAME.SPACE');
 });
 
-test('履歴: 送金・受取・MP の送金（複数）。相手のアドレス、数量、時刻、未承認', async ({ browser }) => {
+test('履歴: 送金・受取・MP の送金（複数）。相手のアドレス、数量、時刻、未承認。MONA は esplora、アセットは API v2', async ({ browser }) => {
+  const calls: string[] = [];
   const { page } = await newContext(browser, 'app', {
-    history: (me) => ({
-      txids: [T_MP, T_IN, T_OUT],
-      txs: {
-        [T_OUT]: tx(P_MINE, [out(0, 0.1, ADDRESS_1), out(1, 0.2, me)], 1795240176),
-        [T_IN]: tx(P_OTHER, [out(0, 0.5, me)], 1795250000),
-        [T_MP]: tx(P_MINE, [out(0, 0.00000546, ADDRESS_1), out(1, 0.1, me)]), // 未承認
-        [P_MINE]: tx(P_MINE, [out(0, 1, me)], 1),
-        [P_OTHER]: tx(P_OTHER, [out(0, 1, ADDRESS_1)], 1),
-      },
-      mempool: [T_MP], // 実 API は、承認済みの取引でも blocktime を返さない。未承認と分かるのは mempool にあるものだけ
-      sends: [
-        { status: 'valid', tx_hash: T_MP, source: me, destination: ADDRESS_1, asset: 'XMP', quantity: 1_000_000 },
-        { status: 'valid', tx_hash: T_MP, source: me, destination: ADDRESS_1, asset: 'FOO', quantity: 3 },
-      ],
-    }),
+    calls,
+    esplora: (me) => [
+      esTx(T_MP, [esVin(me)], [esOut(546, ADDRESS_1), esOut(10_000_000, me)]), // 未承認の MP の送金
+      esTx(T_IN, [esVin(ADDRESS_1)], [esOut(50_000_000, me)], 1795250000),
+      esTx(T_OUT, [esVin(me)], [esOut(10_000_000, ADDRESS_1), esOut(20_000_000, me)], 1795240176),
+    ],
+    sends: (me) => [
+      { status: 'valid', tx_hash: T_MP, source: me, destination: ADDRESS_1, asset: 'XMP', quantity: 1_000_000 },
+      { status: 'valid', tx_hash: T_MP, source: me, destination: ADDRESS_1, asset: 'FOO', quantity: 3 },
+    ],
   });
   await createWallet(page);
   await page.getByRole('link', { name: '履歴' }).click();
-  await fallbackHistory(page); // esplora が落ちている（モックの既定）
   const cards = page.locator('.card.history');
   await expect(cards).toHaveCount(3);
   // 新しい順: 未承認の MP 送金（2 行）、受取、送金
@@ -74,30 +76,24 @@ test('履歴: 送金・受取・MP の送金（複数）。相手のアドレス
   await expect(cards.nth(1)).toContainText('受取');
   await expect(cards.nth(1)).toContainText('+0.5 Mona');
   await expect(cards.nth(2)).toContainText('−0.1 Mona');
+  await expect(cards.nth(2)).toContainText('2026');
   await expect(cards.nth(2)).toContainText(ADDRESS_1.slice(0, 6));
   await expect(cards.nth(2).locator('.dot')).toBeVisible(); // 相手の色の丸
   // エクスプローラーは 2 件（MP 用・MONA 用）
   await expect(cards.nth(2).getByRole('link', { name: 'mpchain.info' })).toHaveAttribute('href', /^https:\/\/mpchain\.info\/tx\//u);
   await expect(cards.nth(2).getByRole('link', { name: 'esplora.electrum-mona.org' })).toHaveAttribute('href', /^https:\/\/esplora\.electrum-mona\.org\/tx\//u);
+  expect(calls).toContain('esplora');
+  expect(calls).toContain('v2:addresses/sends');
 });
 
-test('履歴: 保存する。開き直しても取得しない。「更新する」を押したときだけ取得する。承認済みを「未承認」と表示しない', async ({ browser }) => {
+test('履歴: 保存する。開き直しても取得しない。「更新する」を押したときだけ取得する', async ({ browser }) => {
   const calls: string[] = [];
-  const { page } = await newContext(browser, 'app', {
-    calls,
-    history: (me) => ({
-      txids: [T_IN],
-      txs: { [T_IN]: tx(P_OTHER, [out(0, 0.5, me)]), [P_OTHER]: tx(P_OTHER, [out(0, 1, ADDRESS_1)], 1) }, // blocktime なし（実 API と同じ）
-      sends: [],
-    }),
-  });
+  const { page } = await newContext(browser, 'app', { calls, esplora: (me) => [esTx(T_IN, [esVin(ADDRESS_1)], [esOut(50_000_000, me)], 1795250000)] });
   await createWallet(page);
-  const fetched = () => calls.filter((c) => c === 'cp:getrawtransaction_batch').length;
+  const fetched = () => calls.filter((c) => c === 'esplora').length;
   await page.getByRole('link', { name: '履歴' }).click();
-  await fallbackHistory(page);
   await expect(page.locator('.card.history')).toHaveCount(1);
   await expect(page.locator('.card.history')).not.toContainText('未承認');
-  await expect(page.locator('.card.history')).toContainText('日時不明');
   const first = fetched();
   expect(first).toBeGreaterThan(0);
   await page.getByRole('link', { name: '残高' }).click();
@@ -105,80 +101,19 @@ test('履歴: 保存する。開き直しても取得しない。「更新する
   await expect(page.locator('.card.history')).toHaveCount(1);
   expect(fetched()).toBe(first); // 保存したものを出す
   await page.getByRole('button', { name: '更新する' }).click();
-  await fallbackHistory(page);
   await expect.poll(fetched).toBeGreaterThan(first);
 });
 
-test('履歴: MONA だけの取引の時刻は search_raw_transactions の blocktime から出す。blocktime の無い取引は未承認', async ({ browser }) => {
-  const { page } = await newContext(browser, 'app', {
-    history: (me) => ({
-      txids: [T_IN],
-      txs: { [T_IN]: tx(P_OTHER, [out(0, 0.5, me)]), [T_NEW]: tx(P_OTHER, [out(0, 0.25, me)]), [P_OTHER]: tx(P_OTHER, [out(0, 1, ADDRESS_1)], 1) },
-      sends: [],
-      // 古い順。T_NEW は未承認（blocktime・confirmations なし）で、last_txns には無い
-      search: [
-        { txid: T_IN, ...tx(P_OTHER, [out(0, 0.5, me)]), blocktime: 1795240176, confirmations: 20 },
-        { txid: T_NEW, ...tx(P_OTHER, [out(0, 0.25, me)]) },
-      ],
-    }),
-  });
+test('履歴（esplora が落ちている）: 停止の可能性を知らせ、「更新する」で取り直せる', async ({ browser }) => {
+  let down = true;
+  const { page } = await newContext(browser, 'app', { esplora: (me) => (down ? null : [esTx(T_NEW, [esVin(ADDRESS_1)], [esOut(25_000_000, me)], 1795250000)]) });
   await createWallet(page);
   await page.getByRole('link', { name: '履歴' }).click();
-  await fallbackHistory(page);
-  const cards = page.locator('.card.history');
-  await expect(cards).toHaveCount(2);
-  await expect(cards.nth(0)).toContainText('未承認'); // 先頭
-  await expect(cards.nth(1)).not.toContainText('未承認');
-  await expect(cards.nth(1)).not.toContainText('日時不明');
-  await expect(cards.nth(1)).toContainText('2026');
-});
-
-const esVin = (address: string) => ({ is_coinbase: false, prevout: { scriptpubkey_address: address, value: 1 } });
-const esOut = (sat: number, address: string) => ({ scriptpubkey_type: 'p2pkh', scriptpubkey_address: address, value: sat });
-const esTx = (txid: string, vin: unknown[], vout: unknown[], blockTime?: number) => ({
-  txid,
-  vin,
-  vout,
-  status: blockTime === undefined ? { confirmed: false } : { confirmed: true, block_height: 100, block_time: blockTime },
-});
-
-test('履歴（esplora）: MONA は esplora、アセットは Counterblock。警告は出ず、重い取得をしない', async ({ browser }) => {
-  const calls: string[] = [];
-  const { page } = await newContext(browser, 'app', {
-    calls,
-    esplora: (me) => [
-      esTx(T_NEW, [esVin(ADDRESS_1)], [esOut(25_000_000, me)]), // 未承認の受取
-      esTx(T_MP, [esVin(me)], [esOut(546, ADDRESS_1), esOut(10_000_000, me)], 1795250000), // MP の送金
-      esTx(T_OUT, [esVin(me)], [esOut(10_000_000, ADDRESS_1), esOut(20_000_000, me)], 1795240176),
-    ],
-    history: () => ({ txids: [], txs: {}, sends: [{ status: 'valid', tx_hash: T_MP, source: ADDRESS_1, destination: ADDRESS_1, asset: 'XMP', quantity: 1_000_000, block_index: 1 }] }),
-  });
-  await createWallet(page);
-  await page.getByRole('link', { name: '履歴' }).click();
-  const cards = page.locator('.card.history');
-  await expect(cards).toHaveCount(3);
-  await expect(cards.nth(0)).toContainText('未承認');
-  await expect(cards.nth(0)).toContainText('+0.25 Mona');
-  await expect(cards.nth(1)).toContainText('XMP');
-  await expect(cards.nth(2)).toContainText('−0.1 Mona');
-  await expect(cards.nth(2)).toContainText('2026');
-  await expect(page.getByRole('button', { name: '別の方法で取得する' })).toHaveCount(0);
-  expect(calls).toContain('esplora');
-  for (const heavy of ['cp:search_raw_transactions', 'cp:getrawtransaction_batch']) expect(calls).not.toContain(heavy);
-});
-
-test('履歴（esplora が落ちている）: 警告を出し、利用者が選ぶまで重い取得をしない。「取得しない」で閉じる', async ({ browser }) => {
-  const calls: string[] = [];
-  const { page } = await newContext(browser, 'app', { calls, history: () => ({ txids: [], txs: {}, sends: [] }) });
-  await createWallet(page);
-  await page.getByRole('link', { name: '履歴' }).click();
-  const warning = page.getByRole('alert').filter({ hasText: 'esplora' });
-  await expect(warning).toContainText('サーバーが停止している可能性');
-  await expect(warning).toContainText('大幅に時間がかかる');
-  expect(calls).not.toContain('cp:search_raw_transactions');
-  await page.getByRole('button', { name: '取得しない' }).click();
-  await expect(warning).toHaveCount(0);
-  expect(calls).not.toContain('cp:search_raw_transactions');
+  await expect(page.getByText('サーバーが停止している可能性')).toBeVisible();
+  down = false;
+  await page.getByRole('button', { name: '更新する' }).click();
+  await expect(page.locator('.card.history')).toHaveCount(1);
+  await expect(page.getByText('サーバーが停止している可能性')).toHaveCount(0);
 });
 
 test('履歴（ブラウザ）: 取得せず、アプリへ案内する', async ({ browser }) => {
@@ -196,7 +131,7 @@ test('履歴（ブラウザ）: 取得せず、アプリへ案内する', async 
   await page.getByRole('link', { name: '履歴' }).click();
   await expect(page.getByText('履歴はアプリでのみ取得できます')).toBeVisible();
   await expect(page.getByRole('link', { name: 'アプリを開く' })).toBeVisible();
-  expect(calls.filter((c) => c === 'cp:getrawtransaction_batch')).toHaveLength(0);
+  expect(calls).not.toContain('esplora');
 });
 
 test('履歴: 取引が無ければ、その旨を出す', async ({ browser }) => {
@@ -251,7 +186,7 @@ test('設定: esplora の URL を、API の URL と同じように保存・既�
   const { page } = await newContext(browser, 'app');
   await createWallet(page);
   await page.getByRole('link', { name: '設定' }).click();
-  const bb = page.getByPlaceholder('https://esplora.electrum-mona.org/api');
+  const bb = page.getByPlaceholder('https://mb.monachaya.party/esplora');
   await bb.fill('http://example.com/api'); // http は不可
   await page.getByRole('button', { name: '適用する' }).click();
   await expect(page.getByText('API の URL が正しくありません')).toBeVisible();
@@ -317,7 +252,7 @@ test('API が応答しない: 残高の読み込みが 2 分以上終わらな�
   await expect(page.getByRole('status')).toBeVisible();
   await page.clock.fastForward(70_000);
   await expect(page).toHaveURL(/#\/?settings/u);
-  const notice = page.getByRole('alert').filter({ hasText: 'Counterblock APIがオフラインです' });
+  const notice = page.getByRole('alert').filter({ hasText: 'API のサーバーがオフラインです' });
   await expect(notice).toBeVisible();
   await expect(notice).toHaveClass(/warn/u);
 });
@@ -330,7 +265,7 @@ test('API が応答する: 残高が出れば、設定画面にオフライン�
   await page.clock.fastForward(130_000);
   await expect(page.getByText('1.23456789 Mona')).toBeVisible(); // 移らない
   await page.getByRole('link', { name: '設定' }).click();
-  await expect(page.getByText('Counterblock APIがオフラインです')).toHaveCount(0);
+  await expect(page.getByText('API のサーバーがオフラインです')).toHaveCount(0);
 });
 
 // ---- モナカードのサムネイル（アプリの文脈だけ）。画像サーバーはモックで、1×1 の PNG を返す。

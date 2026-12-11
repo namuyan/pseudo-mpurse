@@ -27,7 +27,7 @@ test('保存と読み出し。壊れた値は既定に戻す', () => {
   assert.deepEqual([t.selected, t.termsAccepted], [null, false]);
 });
 
-test('ネットワークと API の URL: ネットワークごとに保存し、不正な値は使わない', () => {
+test('ネットワークと API のサーバーの URL: ネットワークごとに保存し、不正な値・API v1 の時代の値は使わない', () => {
   const kv = new MemoryKeyValue();
   const s = new Settings(kv);
   assert.equal(s.network, null);
@@ -37,8 +37,11 @@ test('ネットワークと API の URL: ネットワークごとに保存し、
   const t = new Settings(kv);
   assert.deepEqual([t.network, t.apiUrl('testnet'), t.apiUrl('mainnet')], ['testnet', 'https://example.com/_t_api', null]);
   kv.set('pseudo-mpurse/network', 'regtest');
-  kv.set('pseudo-mpurse/api-testnet', 'javascript:alert(1)');
+  kv.set('pseudo-mpurse/server-testnet', 'javascript:alert(1)');
   assert.deepEqual([t.network, t.apiUrl('testnet')], [null, null]);
+  // API v1 の時代のキー（counterblock の URL）は読まない
+  kv.set('pseudo-mpurse/api-mainnet', 'https://monapa.electrum-mona.org/_api');
+  assert.equal(t.apiUrl('mainnet'), null);
   t.setApiUrl('testnet', 'https://example.com/_t_api');
   t.setApiUrl('testnet', null);
   assert.equal(t.apiUrl('testnet'), null);

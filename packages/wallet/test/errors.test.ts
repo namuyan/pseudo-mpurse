@@ -4,14 +4,10 @@ import { describeError } from '../src/errors.ts';
 
 const rpc = (inner: string) => ({ jsonrpc: '2.0', id: 0, error: { code: -32000, message: 'Server error', data: { message: inner, type: 'Exception' } } });
 
-test('create_send: 残高不足（XMP など）', () => {
-  const inner = JSON.stringify({ message: 'Error composing send transaction via API: insufficient funds', code: -32001 });
-  assert.deepEqual(describeError(rpc(inner)), { key: 'error.insufficientFunds' });
-});
-
-test('create_send: MONA 不足は、必要な額を取り出す', () => {
-  const inner = JSON.stringify({ message: 'Error composing send transaction via API: Insufficient MONA at address MXXX. (Need approximately 0.01101 MONA.) Unconfirmed', code: -32001 });
-  assert.deepEqual(describeError(rpc(inner)), { key: 'error.insufficientMona', params: { value: '0.01101' } });
+test('compose（API v2 の { error }）: 残高不足（アセット・MONA）・MONA の UTXO が無い（2026-12-12 に実 API で確認した文言）', () => {
+  assert.deepEqual(describeError({ error: 'insufficient funds' }), { key: 'error.insufficientFunds' });
+  assert.deepEqual(describeError({ error: 'Insufficient funds for the target amount: 95877995117 < 999999999999999' }), { key: 'error.insufficientFunds' });
+  assert.deepEqual(describeError({ error: 'No UTXOs found for MXXX, provide UTXOs with the `inputs_set` parameter' }), { key: 'error.insufficientFunds' });
 });
 
 test('broadcast_tx: txn-mempool-conflict は「承認を待つ」', () => {

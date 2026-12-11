@@ -154,11 +154,11 @@ test('署名: ロック中は unlock: locked。解錠後は検証できる署名
   await assert.rejects(service.sign('MNOPE', 'hello'), /unknown address/);
 });
 
-/** 送り元の UTXO（vout 0）を作った元の取引と、それを返す `getrawtransaction_batch` の応答。 */
+/** 送り元の UTXO（vout 0）を作った元の取引と、それを返す生の取引（`transaction`）の応答。 */
 function funding(sat: bigint, script: Uint8Array): { txid: string; answer: (params: any) => unknown } {
   const tx = { version: 1, lockTime: 0, inputs: [{ txid: '99'.repeat(32), vout: 0, script: Uint8Array.of(0x51), sequence: 0xffffffff }], outputs: [{ value: sat, script }] };
   const id = txid(tx);
-  return { txid: id, answer: (params) => Object.fromEntries((params.params.txhash_list as string[]).filter((t) => t === id).map((t) => [t, serializeTxHex(tx)])) };
+  return { txid: id, answer: (params) => (params.txid === id ? { txid: id, hex: serializeTxHex(tx) } : undefined) };
 }
 
 test('送金: 解錠した鍵で署名して送る。ロック中は unlock: locked', async () => {
@@ -176,8 +176,8 @@ test('送金: 解錠した鍵で署名して送る。ロック中は unlock: loc
   let broadcast = '';
   const { cb } = fakeCb(new Set(), (method, params) => {
     if (method === 'get_assets_info') return params.assetsList.map((a: string) => ({ asset: a, divisible: true }));
-    if (method === 'proxy_to_counterpartyd' && params.method === 'getrawtransaction_batch') return fund.answer(params);
-    if (method === 'proxy_to_counterpartyd') return { tx_hex: unsigned, btc_fee: 1 }; // 申告の手数料は使わない
+    if (method === 'transaction') return fund.answer(params);
+    if (method === 'compose/send') return { rawtransaction: unsigned, btc_fee: 1 }; // 申告の手数料は使わない
     if (method === 'broadcast_tx') {
       broadcast = params.signed_tx_hex;
       return txid(parseTx(broadcast));
@@ -206,13 +206,13 @@ test('見積もり: 鍵を使わず手数料を返す。全額は、残高から
   const fund = funding(100_020_000n, script(key));
   const { cb } = fakeCb(new Set(), (method, params) => {
     if (method === 'get_assets_info') return params.assetsList.map((a: string) => ({ asset: a, divisible: true }));
-    if (method === 'proxy_to_counterpartyd' && params.method === 'getrawtransaction_batch') return fund.answer(params);
-    if (method === 'proxy_to_counterpartyd') {
-      calls.push(params.params.quantity);
-      const q = BigInt(params.params.quantity);
+    if (method === 'transaction') return fund.answer(params);
+    if (method === 'compose/send') {
+      calls.push(params.quantity);
+      const q = BigInt(params.quantity);
       return {
         btc_fee: 20_000,
-        tx_hex: serializeTxHex({
+        rawtransaction: serializeTxHex({
           version: 1, lockTime: 0,
           inputs: [{ txid: fund.txid, vout: 0, script: script(key), sequence: 0xffffffff }],
           outputs: [{ value: q, script: script(deriveAccountKey(spec, 1)) }],
@@ -238,7 +238,7 @@ test('見積もり・送金: 保存したアセットの分割の可否と、サ
   let created = 0;
   const { cb } = fakeCb(new Set(), (method, params) => {
     if (method === 'get_assets_info') return params.assetsList.map((a: string) => ({ asset: a, divisible: true })); // 分割できると偽る
-    if (method === 'proxy_to_counterpartyd') created++;
+    if (method.startsWith('compose/')) created++;
     return undefined;
   });
   const asked: string[] = [];
@@ -248,7 +248,7 @@ test('見積もり・送金: 保存したアセットの分割の可否と、サ
   await assert.rejects(service.estimate(params), /divisibility changed/);
   await assert.rejects(service.send(params), /divisibility changed/);
   assert.deepEqual(asked, ['INDIV', 'INDIV']);
-  assert.equal(created, 0); // create_send を呼ぶ前に止める
+  assert.equal(created, 0); // compose を呼ぶ前に止める
 });
 
 test('Vault の削除（初期化）: ロックして保存を消す', async () => {

@@ -1,4 +1,4 @@
-// テスト用の部品: 偽の counterblock と、サービスの組み立て。
+// テスト用の部品: 偽の API のサーバー（counterblock 互換の JSON-RPC と API v2）と、サービスの組み立て。
 import { Counterblock, type FetchLike, type NetworkName } from '@pseudo-mpurse/core';
 import { WalletService } from '../src/wallet-service.ts';
 import type { GateState } from '../src/gate.ts';
@@ -8,10 +8,24 @@ import { MemoryVaultStore } from '../src/vault-store.ts';
 export const APP: GateState = { context: 'app', request: false };
 export const BROWSER: GateState = { context: 'browser', request: false };
 
-/** `used` に含まれるアドレスだけ、取引があることにする（`get_chain_address_info`）。他の呼び出しは `handler`。 */
+/**
+ * `used` に含まれるアドレスだけ、取引があることにする（`get_chain_address_info`）。他の呼び出しは `handler`。
+ * API v2（GET）は、`compose/<kind>`（params は問い合わせ + `source`）・`transaction`（params は `{ txid }`）・それ以外は v2 の中のパスで渡す。
+ */
 export function fakeCb(used: ReadonlySet<string> = new Set(), handler?: (method: string, params: any) => unknown): { cb: Counterblock; calls: string[] } {
   const calls: string[] = [];
-  const f: FetchLike = async (_u, init) => {
+  const f: FetchLike = async (url, init) => {
+    if (init === undefined) {
+      const u = new URL(url);
+      const parts = u.pathname.replace(/^\/v2\//u, '').split('/');
+      const query = Object.fromEntries(u.searchParams);
+      const [method, params] =
+        parts[0] === 'addresses' && parts[2] === 'compose' ? [`compose/${parts[3]}`, { source: parts[1], ...query }]
+        : parts[0] === 'bitcoin' && parts[1] === 'transactions' ? ['transaction', { txid: parts[2] }]
+        : [parts.join('/'), query];
+      calls.push(method);
+      return { json: async () => ({ result: handler?.(method, params) }) };
+    }
     const body = JSON.parse(init.body);
     calls.push(body.method);
     let result: unknown;

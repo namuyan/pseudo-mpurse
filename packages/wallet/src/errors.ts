@@ -1,7 +1,7 @@
 // エラーの整形（05 章「`sendAsset` で実際に返る counterblock のエラー」）。**ウォレット自身の画面の表示だけ**に使う。
 // サイトへ reject する値は、参照実装との互換のため、整形せずそのまま返す。
 //
-// 入力は、`Error`（core・サービス層のもの）、`{ error: '…' }`、JSON-RPC の応答（`error.data.message` の中に JSON 文字列）、
+// 入力は、`Error`（core・サービス層のもの）、`{ error: '…' }`（API v2 のエラーもこの形）、JSON-RPC の応答（`error.data.message` の中に JSON 文字列）、
 // 文字列のいずれか。出力は、翻訳のキーとパラメータ（文言は i18n）。読めなければ `error.unknown` に生の文字列を渡す。
 
 export interface ErrorText {
@@ -45,11 +45,10 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^accounts: cannot remove a derived account$/u, 'error.cannotRemove'],
 ];
 
-/** counterblock のエラー理由の文字列（`create_send`・`broadcast_tx`）。 */
+/** サーバーのエラー理由の文字列（API v2 の compose・`broadcast_tx`）。 */
 function fromReason(reason: string): ErrorText | null {
-  const mona = /Insufficient MONA[\s\S]*?Need approximately ([0-9.]+) MONA/iu.exec(reason);
-  if (mona) return { key: 'error.insufficientMona', params: { value: mona[1] ?? '' } };
-  if (/insufficient funds/iu.test(reason)) return { key: 'error.insufficientFunds' };
+  // compose: アセットの不足は「insufficient funds」、MONA の不足は「Insufficient funds for the target amount」、MONA が無ければ「No UTXOs found」
+  if (/insufficient funds|No UTXOs found/iu.test(reason)) return { key: 'error.insufficientFunds' };
   if (/txn-mempool-conflict/u.test(reason)) return { key: 'error.mempoolConflict' };
   return null;
 }
@@ -85,7 +84,7 @@ export function describeError(e: unknown): ErrorText {
       }
       if (typeof err.message === 'string') return fromReason(err.message) ?? unknown(err.message);
     }
-    if (typeof o.error === 'string') return unknown(o.error);
+    if (typeof o.error === 'string') return fromReason(o.error) ?? unknown(o.error);
   }
   return unknown(String(e));
 }

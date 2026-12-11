@@ -4,7 +4,7 @@ import { createWallet, newContext } from './helpers.ts';
 
 const TR = 'mona1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqll5kut';
 
-test('Taproot: mona1p… は読めるが、有効化の前は送れない理由を出す（create_send は呼ばない）', async ({ browser }) => {
+test('Taproot: mona1p… は読めるが、有効化の前は送れない理由を出す（compose は呼ばない）', async ({ browser }) => {
   const calls: string[] = [];
   const { page } = await newContext(browser, 'app', { calls });
   await createWallet(page);
@@ -14,6 +14,6 @@ test('Taproot: mona1p… は読めるが、有効化の前は送れない理由�
   await page.getByRole('button', { name: '内容を確認する' }).click();
   await expect(page.getByText('Taproot のアドレス（mona1p…）には、まだ送れません')).toBeVisible();
   await expect(page.getByRole('button', { name: '送信', exact: true })).toBeDisabled();
-  expect(calls).toContain('cp:get_running_info');
-  expect(calls).not.toContain('cp:create_send');
+  expect(calls).toContain('get_chain_block_height');
+  expect(calls).not.toContain('v2:addresses/compose/send');
 });
