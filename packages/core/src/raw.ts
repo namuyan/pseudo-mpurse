@@ -8,6 +8,7 @@
 import { equalBytes } from '@noble/curves/utils.js';
 import { hash160, publicKey } from './address.ts';
 import type { Counterblock } from './counterblock.ts';
+import { classifyScript } from './script.ts';
 import { signInputs } from './tx-sign.ts';
 import { parseTx, serializeTxHex, txid, type Tx } from './tx.ts';
 import { verifyTx, type PrevOut, type Verdict, type VerifyOptions } from './verdict.ts';
@@ -83,7 +84,13 @@ export async function loadPrevOuts(
  * tx を読み、前の出力を取得して、判定する。形が不正な tx・API の失敗は例外。
  * witness 付きの形も読む（counterparty 9.x は、segwit の入力があると置き場所の witness を付けて返す。中身のある witness は判定が拒否する）。
  */
-export async function inspectRaw(cb: Pick<Counterblock, 'getRawTransactions'>, txHex: string, options: VerifyOptions): Promise<Inspected> {
+export async function inspectRaw(
+  cb: Pick<Counterblock, 'getRawTransactions'>,
+  txHex: string,
+  options: VerifyOptions,
+  /** 今のブロック高（P2TR への出力があり、`options.height` が無いときだけ呼ぶ。Taproot の有効化を確かめるため）。 */
+  heightOf?: () => Promise<number | null>,
+): Promise<Inspected> {
   let tx: Tx;
   try {
     tx = parseTx(txHex, { witness: true });
@@ -91,7 +98,11 @@ export async function inspectRaw(cb: Pick<Counterblock, 'getRawTransactions'>, t
     return fail('invalid transaction');
   }
   const prevouts = await loadPrevOuts(cb, tx);
-  return { tx, prevouts, verdict: verifyTx(tx, prevouts, options) };
+  let opts = options;
+  if (opts.height === undefined && heightOf && tx.outputs.some((o) => classifyScript(o.script).type === 'p2tr')) {
+    opts = { ...opts, height: await heightOf() };
+  }
+  return { tx, prevouts, verdict: verifyTx(tx, prevouts, opts) };
 }
 
 /** 判定が署名可のときだけ、すべての入力に署名する（署名できない入力が残れば例外）。署名済みの hex を返す。 */

@@ -234,6 +234,8 @@ function checkContext(ctx: SweepContext): { selfHash: Uint8Array; selfType: Acco
   if (!source || (source.type !== 'p2pkh' && source.type !== 'p2wpkh') || source.network !== ctx.network) return fail('invalid source address');
   const destination = decodeAddress(ctx.destination);
   if (!destination || destination.network !== ctx.network) return fail('invalid destination address');
+  // 引っ越しはアセット・発行権も移す。Monaparty の今の形は 32 バイトの送り先を入れられないので、P2TR へは引っ越せない
+  if (destination.type === 'p2tr') return fail('taproot destination is not supported');
   if (ctx.source === ctx.destination) return fail('the destination is the source');
   const feePerKb = toFeePerKb(ctx.feeRate);
   if (feePerKb === null) return fail('invalid fee rate');

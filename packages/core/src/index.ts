@@ -16,6 +16,7 @@ export {
   BIP84_PATH_MAINNET,
   BIP84_PATH_TESTNET,
   defaultBip84Path,
+  taprootActive,
 } from './networks.ts';
 export type { Network, NetworkName } from './networks.ts';
 export { electrum1Seed, electrum1WordsFromSeed, isValidElectrum1, splitElectrum1 } from './electrum1.ts';
@@ -56,7 +57,7 @@ export { Counterblock } from './counterblock.ts';
 export type { AssetInfoCache, CachedAssetInfo, CounterblockError, FetchLike, MpchainParams, RawBalance } from './counterblock.ts';
 export { MAX_TX_BYTES, parseTx, serializeTx, serializeTxHex, txid, vsize } from './tx.ts';
 export type { Tx, TxInput, TxOutput } from './tx.ts';
-export { classifyScript, MAX_NULLDATA_BYTES, p2pkhScript, p2shScript, p2wpkhScript } from './script.ts';
+export { classifyScript, MAX_NULLDATA_BYTES, p2pkhScript, p2shScript, p2trScript, p2wpkhScript } from './script.ts';
 export type { ScriptInfo } from './script.ts';
 export { SIGHASH_ALL, sighashAll, sighashWitnessV0, signInputs, signP2pkhInputs } from './tx-sign.ts';
 export type { SignResult } from './tx-sign.ts';

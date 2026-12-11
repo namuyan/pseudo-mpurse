@@ -48,7 +48,7 @@ export function signMessage(privateKey: Uint8Array, message: string, type: Accou
 export function verifyMessage(address: string, message: string, signature: string): boolean {
   try {
     const decoded = decodeAddress(address);
-    if (decoded === null || decoded.type === 'p2sh') return false;
+    if (decoded === null || (decoded.type !== 'p2pkh' && decoded.type !== 'p2wpkh')) return false; // P2SH・P2TR は検証できない
     const sig = base64.decode(signature.replace(/\s+/gu, ''));
     const header = sig[0];
     if (sig.length !== 65 || header === undefined) return false;

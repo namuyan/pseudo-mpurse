@@ -24,6 +24,8 @@ export type ScriptInfo =
   | { readonly type: 'nulldata'; readonly data: Uint8Array }
   | { readonly type: 'p2wpkh'; readonly hash: Uint8Array }
   | { readonly type: 'p2wsh'; readonly hash: Uint8Array }
+  /** witness v1（Taproot）。`hash` は 32 バイトの出力鍵（x-only）。 */
+  | { readonly type: 'p2tr'; readonly hash: Uint8Array }
   | { readonly type: 'nonstandard' };
 
 const NONSTANDARD: ScriptInfo = { type: 'nonstandard' };
@@ -52,6 +54,8 @@ export function classifyScript(script: Uint8Array): ScriptInfo {
   // witness v0: OP_0 <20> / OP_0 <32>
   if (n === 22 && script[0] === 0 && script[1] === 20) return { type: 'p2wpkh', hash: script.slice(2) };
   if (n === 34 && script[0] === 0 && script[1] === 32) return { type: 'p2wsh', hash: script.slice(2) };
+  // witness v1（Taproot）: OP_1 <32>
+  if (n === 34 && script[0] === OP_1 && script[1] === 32) return { type: 'p2tr', hash: script.slice(2) };
   // P2PK: <33|65> OP_CHECKSIG
   if ((n === 35 || n === 67) && script[0] === n - 2 && script[n - 1] === OP_CHECKSIG) {
     return { type: 'p2pk', pubkey: script.slice(1, n - 1) };
@@ -115,4 +119,10 @@ export function p2shScript(hash: Uint8Array): Uint8Array {
 export function p2wpkhScript(hash: Uint8Array): Uint8Array {
   if (hash.length !== 20) throw new Error('script: invalid hash length');
   return Uint8Array.of(0, 20, ...hash);
+}
+
+/** P2TR（witness v1）の scriptPubKey を作る（`OP_1 <32>`）。 */
+export function p2trScript(outputKey: Uint8Array): Uint8Array {
+  if (outputKey.length !== 32) throw new Error('script: invalid taproot output key length');
+  return Uint8Array.of(OP_1, 32, ...outputKey);
 }

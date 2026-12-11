@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils.js';
-import { bech32, bech32m } from '@scure/base';
+import { bech32 } from '@scure/base';
 import { address, addressColor, addressScript, decodeAddress, encodeAddress, hash160, publicKey } from '../src/address.ts';
 import { defaultBip84Path } from '../src/networks.ts';
 import { classifyScript, p2pkhScript, p2wpkhScript } from '../src/script.ts';
@@ -36,14 +36,14 @@ test('bech32（P2WPKH）: 実在のアドレスと往復する。人間可読部
   assert.equal(defaultBip84Path('testnet'), "m/84'/1'/0'/0/");
 });
 
-test('bech32: 不正なもの（チェックサム・大小の混在・別の人間可読部・P2WSH・witness v1 以降）は null', () => {
+test('bech32: 不正なもの（チェックサム・大小の混在・別の人間可読部・P2WSH・v1 を bech32 で書いたもの）は null', () => {
   const a = ONCHAIN.address;
   assert.equal(decodeAddress(a.slice(0, -1) + (a.endsWith('s') ? 'q' : 's')), null); // チェックサム
   assert.equal(decodeAddress(a.slice(0, 10) + a.slice(10).toUpperCase()), null); // 大小の混在
   assert.equal(decodeAddress(`bc1${a.slice(5)}`), null); // Bitcoin の人間可読部
-  // 32 バイトの program（P2WSH）と witness v1（Taproot、bech32m）は受け付けない
+  // 32 バイトの program の v0（P2WSH）と、v1 を bech32（m でない）で書いたものは受け付けない（Taproot は taproot.test.ts）
   assert.equal(decodeAddress(bech32.encode('mona', [0, ...bech32.toWords(new Uint8Array(32))])), null);
-  assert.equal(decodeAddress(bech32m.encode('mona', [1, ...bech32m.toWords(new Uint8Array(32))])), null);
+  assert.equal(decodeAddress(bech32.encode('mona', [1, ...bech32.toWords(new Uint8Array(32))])), null);
   assert.equal(decodeAddress(''), null);
   assert.equal(decodeAddress('mona1'), null);
 });

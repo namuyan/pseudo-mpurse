@@ -4,7 +4,8 @@
 // 規則（07 章の推奨を、Q10・Q13・Q14 の既定として採用）
 // - 入力はすべて「自分のアドレス」（P2PKH、または segwit のアカウントなら P2WPKH。06 章 2.6）で、tx の scriptSig 欄は前の出力の
 //   scriptPubKey か空（counterparty 9.x は前者、11.x は後者）。witness は空の置き場所だけ（Q10: 他人・multisig の入力は v1 では不可）
-// - 出力はすべて説明がつく: おつり（自分のアドレス）、MP か DAM のデータ出力、宛先（P2PKH・P2SH・P2WPKH）。説明のつかない出力があれば不可
+// - 出力はすべて説明がつく: おつり（自分のアドレス）、MP か DAM のデータ出力、宛先（P2PKH・P2SH・P2WPKH、Taproot の有効化の後は
+//   P2TR）。説明のつかない出力があれば不可。**有効化の前の P2TR への出力は不可**（`taproot-inactive`。誰でも使える出力になる）
 // - データは MP か DAM のどちらか 1 つとして、完全に解釈できる。どちらにも読める tx、P2SH エンコード、未対応の種別は不可
 // - MP の sweep は既定で不可（Q14）。他人宛ての MONA は、データのある取引では少額（データの出力の上限）まで、
 //   DAM の THREAD_TIPPING の投げ銭先（vout k）だけ任意の額。データの無い取引は、宛先と額を承認画面に出して利用者が決める
@@ -15,7 +16,7 @@ import { parseDam, type DamMessage } from './dam.ts';
 import { decodeMp, mpAddress, type MpMessage } from './mp.ts';
 import { classifyScript, type ScriptInfo } from './script.ts';
 import { MAX_DATA_OUTPUT_SAT } from './send.ts';
-import type { NetworkName } from './networks.ts';
+import { taprootActive, type NetworkName } from './networks.ts';
 import { vsize, type Tx, type TxInput } from './tx.ts';
 
 export interface PrevOut {
@@ -29,6 +30,7 @@ export type Problem =
   | 'foreign-input' // 自分のアドレスではない入力（他人・multisig・P2SH・自分の別の種類のアドレスなど）
   | 'input-script-mismatch' // 入力の scriptSig 欄が、前の出力の scriptPubKey でも空でもない。witness に中身がある
   | 'unexplained-output' // おつり・データ・宛先のどれでもない出力
+  | 'taproot-inactive' // Taproot の有効化の前（または高さが分からないとき）に、P2TR へ送る出力（誰でも使える出力になる）
   | 'data-ambiguous' // MP と DAM のどちらにも読める
   | 'data-undecodable' // MP のデータがあるが解釈できない（P2SH エンコードなど）
   | 'mp-unsupported' // 未対応の MP の種別
@@ -77,6 +79,8 @@ export interface VerifyOptions {
   readonly selfHash: Uint8Array;
   /** 自分のアドレスの種類（既定は P2PKH）。 */
   readonly selfType?: AccountType;
+  /** 今のブロック高（P2TR への出力があるときだけ要る。無ければ、P2TR への出力は `taproot-inactive`）。 */
+  readonly height?: number | null | undefined;
   /** MP の sweep を許す（既定は不可。Q14）。 */
   readonly allowSweep?: boolean;
   /** 手数料の上限（satoshi）の絶対値と、1 バイトあたりの上限。 */
@@ -171,8 +175,9 @@ export function verifyTx(tx: Tx, prevouts: readonly PrevOut[], options: VerifyOp
     const info: ScriptInfo = classifyScript(out.script);
     if (equal(out.script, selfScript)) {
       toSelf += out.value;
-    } else if (info.type === 'p2pkh' || info.type === 'p2sh' || info.type === 'p2wpkh') {
+    } else if (info.type === 'p2pkh' || info.type === 'p2sh' || info.type === 'p2wpkh' || info.type === 'p2tr') {
       // 自分の鍵の、別の種類のアドレス（P2PKH ⇄ P2WPKH）も「他人」として見せる（別のアドレス・別の残高）
+      if (info.type === 'p2tr' && !taprootActive(options.network, options.height)) problems.add('taproot-inactive');
       toOthers.push({ address: encodeAddress(info.hash, info.type, options.network), value: out.value });
       const limited = kind !== 'plain' && i !== tippingOutput && !paymentOutputs.has(i);
       if (limited && out.value > MAX_DATA_OUTPUT_SAT) problems.add('pays-others');
@@ -206,7 +211,7 @@ export function verifyTx(tx: Tx, prevouts: readonly PrevOut[], options: VerifyOp
 /** 出力の送り先（P2PKH・P2SH・P2WPKH）。ほかは null。 */
 function outputAddress(script: Uint8Array, network: NetworkName): string | null {
   const info = classifyScript(script);
-  if (info.type === 'p2pkh' || info.type === 'p2sh' || info.type === 'p2wpkh') return encodeAddress(info.hash, info.type, network);
+  if (info.type === 'p2pkh' || info.type === 'p2sh' || info.type === 'p2wpkh' || info.type === 'p2tr') return encodeAddress(info.hash, info.type, network);
   return null;
 }
 
