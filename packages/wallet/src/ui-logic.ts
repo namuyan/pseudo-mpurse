@@ -141,12 +141,13 @@ export function passwordState(password: string, confirm: string): PasswordState 
 
 /**
  * アドレスを、先頭 6 文字・中間・末尾 6 文字に分ける（先頭と末尾を強調表示する。08 章 4）。短いときは中間が空。
- * segwit（bech32）のアドレスは、どれも同じ `mona1q`（testnet は `tmona1q`）で始まり、照合の役に立たないので、それを `prefix`
+ * segwit・Taproot（bech32・bech32m）のアドレスは、どれも同じ `mona1q`・`mona1p`（testnet は `tmona1…`）で始まり、照合の役に立たないので、それを `prefix`
  * （強調しない）に分け、その後ろの 6 文字を先頭とする。
  */
 export function splitAddress(address: string): { prefix: string; head: string; middle: string; tail: string } {
-  const m = /^(t?mona1q)/iu.exec(address);
-  const prefix = m && decodeAddress(address)?.type === 'p2wpkh' ? m[1]! : '';
+  const m = /^(t?mona1[qp])/iu.exec(address);
+  const type = decodeAddress(address)?.type;
+  const prefix = m && (type === 'p2wpkh' || type === 'p2tr') ? m[1]! : '';
   const rest = address.slice(prefix.length);
   if (rest.length <= 12) return { prefix, head: rest, middle: '', tail: '' };
   return { prefix, head: rest.slice(0, 6), middle: rest.slice(6, -6), tail: rest.slice(-6) };
@@ -195,6 +196,7 @@ export function sendFormProblem(form: SendForm, network: NetworkName): MessageKe
   const to = decodeAddress(form.to.trim());
   if (!to || to.network !== network) return 'error.invalidAddress';
   if (form.asset.trim() === '') return 'error.noAsset';
+  if (to.type === 'p2tr' && form.asset.trim() !== 'MONA') return 'error.taprootMonaOnly'; // 有効化の確認は送金の確認のとき（高さが要る）
   const amount = toDecimal(form.amount);
   if (amount === null || amount.n <= 0n) return 'error.invalidAmount';
   if (form.memoType === 'hex' && !/^(?:[0-9a-fA-F]{2})*$/u.test(form.memoValue)) return 'error.invalidMemo';
@@ -314,7 +316,7 @@ export function parsePayment(text: string, network: NetworkName): Payment | null
   let address = m ? (m[1] ?? '') : t;
   const decoded = decodeAddress(address);
   if (!decoded || decoded.network !== network) return null;
-  if (decoded.type === 'p2wpkh') address = address.toLowerCase(); // QR では大文字の bech32 もある。表示と送金は小文字で
+  if (decoded.type === 'p2wpkh' || decoded.type === 'p2tr') address = address.toLowerCase(); // QR では大文字の bech32 もある。表示と送金は小文字で
   if (!m || m[2] === undefined) return { address };
   const params = new URLSearchParams(m[2]);
   for (const key of params.keys()) if (key.toLowerCase().startsWith('req-')) return null;

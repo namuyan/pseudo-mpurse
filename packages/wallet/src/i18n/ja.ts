@@ -225,6 +225,9 @@ export const ja = {
   'receive.segwitNote': 'SegWit（mona1…）のアドレスです。対応していないサイト・取引所からは送れないことがあります。',
   'approve.segwitNote': 'このアカウントは SegWit（mona1…）です。サイトが対応していないと、正しく動かないことがあります。',
   'error.segwitNeedsBip39': 'SegWit のアカウントをシードから作れるのは、BIP39 のシードフレーズのときだけです（秘密鍵のインポートでは作れます）。',
+  'error.taprootInactive': 'Taproot のアドレス（mona1p…）には、まだ送れません。Monacoin で Taproot が有効になっていないため、送ると誰でも使える出力になってしまいます。',
+  'error.taprootMonaOnly': 'Taproot のアドレス（mona1p…）へは、MONA だけを送れます（アセットは送れません）。',
+  'error.taprootSweep': 'Taproot のアドレス（mona1p…）へは引っ越せません。従来か SegWit のアドレスを指定してください。',
 
   // エクスポート（アプリだけ）
   'export.title': 'エクスポート',
@@ -413,6 +416,7 @@ export const ja = {
   'raw.problem.foreign-input': 'このアカウント以外の入力を含みます',
   'raw.problem.input-script-mismatch': '入力の内容が前の出力と一致しません',
   'raw.problem.unexplained-output': '用途の分からない出力を含みます',
+  'raw.problem.taproot-inactive': 'Taproot のアドレスへの出力を含みます（Monacoin で有効になる前なので、誰でも使える出力になります）',
   'raw.problem.data-ambiguous': '埋め込みデータが MP と DAM の両方に読めます',
   'raw.problem.data-undecodable': '埋め込みデータを読めません',
   'raw.problem.mp-unsupported': '未対応の Monaparty の取引です',

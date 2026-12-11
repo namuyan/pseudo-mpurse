@@ -213,6 +213,9 @@ export const en = {
   'receive.segwitNote': 'This is a SegWit (mona1…) address. Sites and exchanges that do not support it may fail to send to it.',
   'approve.segwitNote': 'This account is SegWit (mona1…). It may not work correctly if the site does not support it.',
   'error.segwitNeedsBip39': 'SegWit accounts can be derived from the seed only for a BIP39 seed phrase (you can still import a private key as SegWit).',
+  'error.taprootInactive': 'You cannot send to a Taproot address (mona1p…) yet. Taproot is not active on Monacoin, so the output could be spent by anyone.',
+  'error.taprootMonaOnly': 'Only MONA can be sent to a Taproot address (mona1p…), not assets.',
+  'error.taprootSweep': 'You cannot move funds to a Taproot address (mona1p…). Use a legacy or SegWit address.',
 
   'export.title': 'Export',
   'export.seed': 'Show Seed Phrase',
@@ -395,6 +398,7 @@ export const en = {
   'raw.problem.foreign-input': 'Contains inputs not owned by this account',
   'raw.problem.input-script-mismatch': 'An input does not match its previous output',
   'raw.problem.unexplained-output': 'Contains an output with no recognised purpose',
+  'raw.problem.taproot-inactive': 'Contains an output to a Taproot address (Taproot is not active on Monacoin yet, so anyone could spend it)',
   'raw.problem.data-ambiguous': 'Embedded data reads as both Monaparty and DeAskMona',
   'raw.problem.data-undecodable': 'Embedded data cannot be decoded',
   'raw.problem.mp-unsupported': 'Unsupported Monaparty transaction',

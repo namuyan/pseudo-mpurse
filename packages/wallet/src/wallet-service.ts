@@ -343,7 +343,8 @@ export class WalletService {
   private sendOptions(): SendOptions {
     if (this.prevouts.size > 1000) this.prevouts.clear();
     const known = this.deps.knownDivisible;
-    return known ? { prevouts: this.prevouts, knownDivisible: known } : { prevouts: this.prevouts };
+    const height = () => blockHeight(this.deps.cb); // 宛先が P2TR のときだけ呼ばれる（Taproot の有効化の確認）
+    return known ? { prevouts: this.prevouts, knownDivisible: known, height } : { prevouts: this.prevouts, height };
   }
 
   /** MONA を、手数料を払って最大いくら送れるか（satoshi）。`balanceSat` は MONA の残高。 */
@@ -353,7 +354,7 @@ export class WalletService {
     return findMaxSendAmount(balanceSat, rate, async (sat) => {
       const amount = `${Math.floor(sat / 1e8)}.${String(sat % 1e8).padStart(8, '0')}`;
       // 探索は見積もりだけ（何度も試すので、前の出力は取らない）。選んだ額は、確認の画面で `estimate` が検証する
-      return estimateSendFee(this.deps.cb, { ...params, asset: 'MONA', amount, network: this.deps.network });
+      return estimateSendFee(this.deps.cb, { ...params, asset: 'MONA', amount, network: this.deps.network }, { height: () => blockHeight(this.deps.cb) });
     });
   }
 
@@ -367,14 +368,14 @@ export class WalletService {
   /** 生の取引を読んで判定する（署名しない。鍵は使わない）。判定は署名の直前にもう一度行う。 */
   async inspectRaw(address: string, txHex: string): Promise<Inspected> {
     assertAllowed('spend', this.deps.gate());
-    return inspectRaw(this.deps.cb, txHex, this.verifyOptions(address));
+    return inspectRaw(this.deps.cb, txHex, this.verifyOptions(address), () => blockHeight(this.deps.cb));
   }
 
   /** 生の取引に署名する（署名済み hex を返す）。判定が不可なら例外。 */
   async signRaw(address: string, txHex: string): Promise<string> {
     assertAllowed('spend', this.deps.gate());
     const options = this.verifyOptions(address);
-    const inspected = await inspectRaw(this.deps.cb, txHex, options);
+    const inspected = await inspectRaw(this.deps.cb, txHex, options, () => blockHeight(this.deps.cb));
     return this.deps.session.withKey(address, (key) => signInspected(inspected, key, options).hex);
   }
 
@@ -382,7 +383,7 @@ export class WalletService {
   async sendRaw(address: string, txHex: string): Promise<{ tx_hash: string }> {
     assertAllowed('spend', this.deps.gate());
     const options = this.verifyOptions(address);
-    const inspected = await inspectRaw(this.deps.cb, txHex, options);
+    const inspected = await inspectRaw(this.deps.cb, txHex, options, () => blockHeight(this.deps.cb));
     return this.deps.session.withKey(address, (key) => sendInspected(this.deps.cb, inspected, key, options));
   }
 
