@@ -16,7 +16,7 @@ Monacoin の送受金に加えて、Monaparty（MP）のアセットの送受金
 
 | 部分 | 状況 |
 |---|---|
-| `core`（鍵・導出・署名・Vault・転送の暗号・counterblock クライアント・取引の組み立て、署名、送信・履歴の取得） | 実装済み。参照実装のテストベクタと一致を確認し、mainnet の少額で実送金も確認済み |
+| `core`（鍵・導出・署名・Vault・転送の暗号・API のクライアント（monapablock）・取引の組み立て、署名、送信・履歴の取得） | 実装済み。参照実装のテストベクタと一致を確認し、mainnet の少額で実送金も確認済み |
 | `wallet`（画面・PWA） | 実装済み（日本語・英語）。残高・送金（Mona・アセット）・履歴・受け取り（QR・請求書）・メッセージの署名・アカウント管理・エクスポート・ブラウザへの転送・引っ越し（Sweep）・モナカードのサムネイル・設定。Mainnet と Testnet は設定で切り替える |
 | `shim`（`window.mpurse` の提供） | 実装済み。拡張機能がある環境での挙動（特に Firefox）は調査中 |
 | 取引の検証（Monaparty・DeAskMona）と `signRawTransaction` | 実装済み。新しい MP の種別などの実機の確認が残っている |
@@ -59,8 +59,7 @@ vercel.json   配信のヘッダ（CSP など）の設定
 
 | 通信先 | 用途 |
 |---|---|
-| `monapa.electrum-mona.org`・`testnet-monapa.electrum-mona.org`（Counterblock） | 残高・アセットの情報・取引の組み立てと送信・Monaparty の履歴 |
-| `esplora.electrum-mona.org` | MONA の取引の履歴（アプリだけ） |
+| `mb.monachaya.party`・`mb-t.monachaya.party`（monapablock。Monaparty v11） | 残高・アセットの情報（counterblock 互換の `/api/`）・取引の組み立てと元の取引の取得・アセットの履歴（Counterparty API v2 の `/v2`）・送信・MONA の取引の履歴（`/esplora`。アプリだけ） |
 | `monachaya.party`（`/ipfs/<CID>`） | モナカードの画像（サムネイル。アプリだけ） |
 
 どれも、クライアント側で呼び出しの頻度を自主的に制限しています（直近 60 秒の呼び出しが 20 回に達したら、次は直前の呼び出しから 2 秒あける）。設定画面で別の URL を指定できますが、公開版は CSP によりこれ以外へは通信できません。
