@@ -5,7 +5,8 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { bech32, bech32m } from '@scure/base';
 import { address, addressColor, addressScript, decodeAddress, encodeAddress, hash160, publicKey } from '../src/address.ts';
-import { Counterblock, type FetchLike } from '../src/counterblock.ts';
+import type { Counterblock } from '../src/counterblock.ts';
+import { fakeServer, rawTx, type Call } from './_server.ts';
 import { verifyMessage } from '../src/message.ts';
 import { getNetwork, taprootActive } from '../src/networks.ts';
 import { inspectRaw } from '../src/raw.ts';
@@ -65,16 +66,13 @@ const unsigned = (outputs: TxOutput[]): string =>
 const toTaproot: TxOutput[] = [{ value: 10_000_000n, script: p2trScript(OUTPUT_KEY) }, { value: 89_970_000n, script: p2pkhScript(SELF) }];
 
 function server(log: string[]): Counterblock {
-  const f: FetchLike = async (_u, init) => {
-    const body = JSON.parse(init.body);
-    const method = body.method === 'proxy_to_counterpartyd' ? body.params.method : body.method;
+  const calls: Call[] = [];
+  return fakeServer(({ method, params }) => {
     log.push(method);
-    let result: unknown = null;
-    if (method === 'getrawtransaction_batch') result = { [FUND_ID]: serializeTxHex(FUND) };
-    else if (method === 'create_send') result = { tx_hex: unsigned(toTaproot), btc_fee: 1 };
-    return { json: async () => ({ jsonrpc: '2.0', id: 0, result }) };
-  };
-  return new Counterblock('http://x', f);
+    if (method === 'transaction') return rawTx(new Map([[FUND_ID, serializeTxHex(FUND)]]), params.txid);
+    if (method === 'compose/send') return { rawtransaction: unsigned(toTaproot), btc_fee: 1 };
+    return null;
+  }, calls);
 }
 
 for (const network of ['mainnet', 'testnet'] as const) {
@@ -100,7 +98,7 @@ test('送金: P2TR へは MONA だけ。mainnet の今の高さでは、サー�
   await assert.rejects(buildSend(server(log), params, true, { height }), /sendAsset: taproot is not active/);
   await assert.rejects(estimateSendFee(server(log), params, { height }), /taproot is not active/);
   await assert.rejects(buildSend(server(log), params), /taproot is not active/); // 高さの手段が無い
-  assert.ok(!log.includes('create_send'));
+  assert.ok(!log.includes('compose/send'));
   await assert.rejects(buildSend(server(log), { ...params, asset: 'XMP' }, true, { height }), /taproot destination supports MONA only/);
   assert.equal(asked, 2);
   // 宛先が P2PKH なら高さを聞かない

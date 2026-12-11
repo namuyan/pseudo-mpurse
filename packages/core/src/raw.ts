@@ -1,5 +1,5 @@
 // 生の取引（`signRawTransaction` / `sendRawTransaction`）の検証と署名（07 章）。送金（`send.ts`）も、同じ前の出力の取得と判定を使う。
-// 前の出力（scriptPubKey と金額）は、その出力を作った取引の生データを `getrawtransaction_batch` で取り、
+// 前の出力（scriptPubKey と金額）は、その出力を作った取引の生データを API v2（`/bitcoin/transactions/<txid>`）で取り、
 // **txid がハッシュで一致することを確かめてから**、その取引の出力から読む。署名する入力の種類（P2PKH・P2WPKH）も、この前の出力で決める。
 // P2PKH の署名（旧来の sighash）は入力の金額を含まないので、
 // 金額を API の申告のまま使うと、サーバーは「入力を少なく申告して、手数料に回した分を隠す」ことができる。ハッシュで確かめれば、
@@ -15,7 +15,7 @@ import { verifyTx, type PrevOut, type Verdict, type VerifyOptions } from './verd
 
 /** 前の出力を取得する入力の上限（入力ごとに元の取引を取るので）。 */
 export const MAX_RAW_INPUTS = 20;
-/** `getrawtransaction_batch` の 1 回で取る取引の数。 */
+/** `getRawTransactions` の 1 回に渡す取引の数。 */
 export const PREV_TX_BATCH = 20;
 
 export interface Inspected {
@@ -46,7 +46,7 @@ function verifiedTx(id: string, hex: unknown): Tx {
 }
 
 /**
- * tx の各入力の前の出力を取得する（元の取引を `getrawtransaction_batch` で `PREV_TX_BATCH` 件ずつ取り、txid を照合する。`cache` にあるものは取らない）。
+ * tx の各入力の前の出力を取得する（元の取引を `PREV_TX_BATCH` 件ずつ取り、txid を照合する。`cache` にあるものは取らない）。
  * 入力が `maxInputs` を超える tx・元の取引が取れない・txid が合わない・その番号の出力が無いときは例外。
  */
 export async function loadPrevOuts(

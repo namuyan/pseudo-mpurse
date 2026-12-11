@@ -1,4 +1,7 @@
-// counterblock の JSON-RPC クライアント（参照実装 `extension_scripts/util.mpchain.ts` の移植。05 章）。
+// Monaparty の API クライアント（参照実装 `extension_scripts/util.mpchain.ts` の移植。05 章）。サーバーは monapablock（Monaparty v11）で、
+// 2 つの入口を使う（API v1 と `proxy_to_counterpartyd` は使わない。2026-12-12）:
+// - `<サーバー>/api/`: counterblock 互換の JSON-RPC（`cb`。残高・アセット・チェーンの情報・ブロードキャスト）
+// - `<サーバー>/v2`: counterparty-core の API v2（`v2`。取引の組み立て（compose）・表の読み取り・生の取引）
 //
 // 戻り値の形（`mona_balance`・`quantity`・`divisible` など）と、reject の値の形は、参照実装と同じにする。
 // reject の値は文字列とは限らない: `{ error: 'api dead' }`・`{ error: 'Invalid argument' }`、または JSON-RPC の
@@ -12,11 +15,25 @@
 
 import { parseDecimal, shiftDecimal, toFixed, type Decimal } from './decimal.ts';
 
-/** `fetch` の最小の型（core は DOM の型に依存しない）。テストでは差し替える。 */
+/** `fetch` の最小の型（core は DOM の型に依存しない）。`init` が無ければ GET（API v2）。テストでは差し替える。 */
 export type FetchLike = (
   url: string,
-  init: { method: 'POST'; headers: Record<string, string>; body: string },
+  init?: { method: 'POST'; headers: Record<string, string>; body: string },
 ) => Promise<{ json(): Promise<unknown> }>;
+
+/** API v2 の問い合わせの値（`undefined` は送らない）。 */
+export type V2Query = Record<string, string | number | boolean | undefined>;
+
+/** compose（取引の組み立て）の結果。`hex` は未署名の取引で、信用しない（呼び出し側が検証する）。`fee` はサーバーの見積もり（satoshi）。 */
+export interface Composed {
+  readonly hex: string;
+  readonly fee: number;
+}
+
+const TXID = /^[0-9a-f]{64}$/u;
+/** API v2 の一覧を、続き（`next_cursor`）をたどって全件取るときの 1 回の件数と、たどる回数の上限。 */
+const V2_PAGE = 1000;
+const V2_MAX_PAGES = 20;
 
 export interface CounterblockError {
   readonly error: unknown;
@@ -82,11 +99,12 @@ export interface MpchainParams {
 }
 
 export class Counterblock {
+  /** サーバーの URL（`https://mb.monachaya.party` など。末尾の `/` は除く）。 */
   readonly url: string;
   private readonly fetchFn: FetchLike;
 
   constructor(url: string, fetchFn?: FetchLike) {
-    this.url = url;
+    this.url = url.replace(/\/+$/u, '');
     this.fetchFn = fetchFn ?? ((globalThis as { fetch?: FetchLike }).fetch as FetchLike);
     if (!this.fetchFn) throw new Error('counterblock: fetch is not available');
   }
@@ -94,7 +112,7 @@ export class Counterblock {
   private async httpPost(body: string): Promise<{ result?: unknown }> {
     let json: unknown;
     try {
-      const response = await this.fetchFn(this.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+      const response = await this.fetchFn(`${this.url}/api/`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
       json = await response.json();
     } catch {
       return fail('api dead');
@@ -111,10 +129,58 @@ export class Counterblock {
     return json.result;
   }
 
-  /** counterparty-server のメソッドを、counterblock の経由で呼ぶ。 */
-  async cp(method: string, params: unknown): Promise<any> {
-    if (!isObject(params)) return fail('Invalid argument');
-    return this.cb('proxy_to_counterpartyd', { method, params });
+  /** API v2 を GET で呼び、応答の全体を返す。エラーは、サーバーの応答（`{ error: '…' }`）をそのまま投げる（呼び出し側が文言を読む）。 */
+  private async getV2(path: string, query: V2Query): Promise<Json> {
+    const qs = Object.entries(query)
+      .flatMap(([k, v]) => (v === undefined ? [] : [`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`]))
+      .join('&');
+    let json: unknown;
+    try {
+      json = await (await this.fetchFn(`${this.url}/v2${path}${qs ? `?${qs}` : ''}`)).json();
+    } catch {
+      return fail('api dead');
+    }
+    if (!isObject(json)) return fail('api dead');
+    if ('error' in json) throw json;
+    return json;
+  }
+
+  /** API v2 を呼び、`result` を返す。`path` は `/addresses/…` のような v2 の中のパス（値は呼び出し側が確かめたもの）。 */
+  async v2(path: string, query: V2Query = {}): Promise<any> {
+    return (await this.getV2(path, query))['result'];
+  }
+
+  /** API v2 の一覧を全件取る（`next_cursor` をたどる。`V2_MAX_PAGES` を超えたら例外）。 */
+  async v2All(path: string, query: V2Query = {}): Promise<Json[]> {
+    const out: Json[] = [];
+    let cursor: string | number | undefined;
+    for (let page = 0; page < V2_MAX_PAGES; page++) {
+      const json = await this.getV2(path, { ...query, limit: V2_PAGE, cursor });
+      if (!Array.isArray(json['result'])) return fail('Unexpected response');
+      out.push(...json['result'].filter(isObject));
+      const next = json['next_cursor'];
+      if (typeof next !== 'string' && typeof next !== 'number') return out;
+      cursor = next;
+    }
+    return fail('Unexpected response');
+  }
+
+  /**
+   * 取引を組み立てる（`/v2/addresses/<source>/compose/<kind>`）。UTXO は、`lock` が false ならロックしない。未承認の UTXO も使う。
+   * `feeRate`: 手数料率（satoshi/vbyte）。
+   */
+  async compose(source: string, kind: 'send' | 'sweep' | 'issuance', params: V2Query, feeRate: number, lock = false): Promise<Composed> {
+    const result: unknown = await this.v2(`/addresses/${encodeURIComponent(source)}/compose/${kind}`, {
+      ...params,
+      sat_per_vbyte: feeRate,
+      allow_unconfirmed_inputs: true,
+      disable_utxo_locks: !lock,
+      verbose: true,
+    });
+    const hex = isObject(result) ? result['rawtransaction'] : undefined;
+    const fee = isObject(result) ? result['btc_fee'] : undefined;
+    if (typeof hex !== 'string' || typeof fee !== 'number' || !Number.isSafeInteger(fee) || fee < 0) return fail('Unexpected compose response');
+    return { hex, fee };
   }
 
   /** `window.mpurse.mpchain()` の入口。counterblock で答えられるメソッドだけを持つ。 */
@@ -136,7 +202,7 @@ export class Counterblock {
       case 'send_tx':
         return has('tx_hex') ? this.sendTx(p.tx_hex!) : fail('Invalid argument');
       default:
-        return fail(`Method not supported: ${method}. Use counterBlock() or counterParty() instead.`);
+        return fail(`Method not supported: ${method}. Use counterBlock() instead.`);
     }
   }
 
@@ -252,10 +318,9 @@ export class Counterblock {
     return { address, asset, quantity: found ? formatAmount(found, info ? info.divisible !== false : true) : ZERO };
   }
 
-  /** そのアドレスが関わる、未確認の取引。 */
+  /** そのアドレスが関わる、未確認の取引（API v2 の mempool のイベント）。 */
   async getMempool(address: string, page: number, limit: number): Promise<any> {
-    const mempool: unknown[] = (await this.cp('get_mempool', {})) || [];
-    const mine = mempool.filter((entry) => JSON.stringify(entry).includes(`"${address}"`));
+    const mine = await this.v2All('/addresses/mempool', { addresses: address });
     const start = (Math.max(page, 1) - 1) * limit;
     return { address, total: mine.length, data: mine.slice(start, start + limit) };
   }
@@ -269,36 +334,24 @@ export class Counterblock {
     return fail('Unexpected broadcast response');
   }
 
-  createSend(
-    source: string,
-    destination: string,
-    asset: string,
-    quantity: number,
-    memo: string,
-    memoIsHex: boolean,
-    feePerKb: number,
-    disableUtxoLocks: boolean,
-  ): Promise<any> {
-    return this.cp('create_send', {
-      source,
-      destination,
-      asset,
-      quantity,
-      memo,
-      memo_is_hex: memoIsHex,
-      fee_per_kb: feePerKb,
-      allow_unconfirmed_inputs: true,
-      extended_tx_info: true,
-      disable_utxo_locks: disableUtxoLocks,
-    });
+  /** 今のブロック高（`get_chain_block_height`）。取れなければ null。 */
+  async blockHeight(): Promise<number | null> {
+    const h: unknown = await this.cb('get_chain_block_height', {});
+    return typeof h === 'number' && Number.isSafeInteger(h) && h >= 0 ? h : null;
   }
 
   /**
-   * 取引の生データ（16 進）をまとめて取る（`getrawtransaction_batch`、verbose なし）。応答は `{ <txid>: <16 進> }`。
-   * 無い txid が 1 つでもあると、全体がエラーになる（2026-12-10 に実 API で確認）。中身は信用せず、呼び出し側が txid を照合する。
+   * 取引の生データ（16 進）を取る（API v2 の `/bitcoin/transactions/<txid>` を 1 件ずつ）。応答は `{ <txid>: <16 進> }`。
+   * 中身は信用せず、呼び出し側が txid を照合する（`raw.ts`）。
    */
-  getRawTransactions(txids: readonly string[]): Promise<any> {
-    return this.cp('getrawtransaction_batch', { txhash_list: [...txids], verbose: false });
+  async getRawTransactions(txids: readonly string[]): Promise<unknown> {
+    const out: Record<string, unknown> = {};
+    for (const id of txids) {
+      if (!TXID.test(id)) return fail('Invalid argument');
+      const result: unknown = await this.v2(`/bitcoin/transactions/${id}`);
+      out[id] = isObject(result) ? result['hex'] : undefined;
+    }
+    return out;
   }
 
   private async getNormalizedBalances(address: string): Promise<Balance[]> {

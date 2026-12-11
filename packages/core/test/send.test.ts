@@ -4,7 +4,8 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { address, decodeAddress, hash160, publicKey } from '../src/address.ts';
 import { arc4 } from '../src/arc4.ts';
-import { Counterblock, type FetchLike } from '../src/counterblock.ts';
+import { Counterblock } from '../src/counterblock.ts';
+import { fakeServer, rawTx, type Call } from './_server.ts';
 import { MP_PREFIX } from '../src/mp.ts';
 import type { PrevOutCache } from '../src/raw.ts';
 import { checkSendOutputs, buildSend, estimateSendFee, MAX_SEND_INPUTS, sendAsset, type SendParams } from '../src/send.ts';
@@ -55,11 +56,11 @@ const unsigned = (outputs: TxOutput[], inputKeys: Uint8Array[] = [K0, K0], fund:
     inputs: inputKeys.map((k, i) => ({ txid: txid(fund), vout: i, script: p2pkhScript(hash160(publicKey(k))), sequence: 0xffffffff })),
   });
 
-interface Rec { method: string; params: any }
+type Rec = Call;
 interface ServerOptions {
-  /** `getrawtransaction_batch` が答える元の取引。既定は `FUND`。 */
+  /** 生の取引（`transaction`）で答える元の取引。既定は `FUND`。 */
   readonly funds?: readonly Tx[];
-  /** `getrawtransaction_batch` の応答を差し替える。 */
+  /** 生の取引の応答を差し替える（txid → hex）。 */
   readonly rawTxs?: (ids: readonly string[]) => unknown;
   readonly assetInfo?: (asset: string) => unknown;
   /** 送り元の残高（`get_normalized_balances`）。既定は `BALANCES`。 */
@@ -72,23 +73,17 @@ const BALANCES = [
   { asset: 'INDIV', quantity: 1000 },
   { asset: `A${SUB}`, quantity: 1000 },
 ];
-/** create_send は `createSendResult` を返し、broadcast_tx は受け取った tx の txid を返す偽のサーバー。 */
-function server(createSendResult: unknown, log: Rec[] = [], broadcast?: (hex: string) => unknown, options: ServerOptions = {}): Counterblock {
-  const f: FetchLike = async (_u, init) => {
-    const body = JSON.parse(init.body);
-    log.push({ method: body.method === 'proxy_to_counterpartyd' ? body.params.method : body.method, params: body.params });
-    let result: unknown;
-    if (body.method === 'get_assets_info') result = body.params.assetsList.map((a: string) => options.assetInfo?.(a) ?? { asset: a, divisible: a !== 'INDIV' });
-    else if (body.method === 'get_normalized_balances') result = options.balances ?? BALANCES;
-    else if (body.method === 'proxy_to_counterpartyd' && body.params.method === 'getrawtransaction_batch') {
-      const ids: string[] = body.params.params.txhash_list;
-      const funds = new Map((options.funds ?? [FUND]).map((t) => [txid(t), serializeTxHex(t)]));
-      result = options.rawTxs ? options.rawTxs(ids) : Object.fromEntries(ids.filter((id) => funds.has(id)).map((id) => [id, funds.get(id)]));
-    } else if (body.method === 'proxy_to_counterpartyd') result = createSendResult;
-    else if (body.method === 'broadcast_tx') result = broadcast ? broadcast(body.params.signed_tx_hex) : txid(parseTx(body.params.signed_tx_hex));
-    return { json: async () => ({ jsonrpc: '2.0', id: 0, result }) };
-  };
-  return new Counterblock('http://x', f);
+/** compose は `composed` を返し、broadcast_tx は受け取った tx の txid を返す偽のサーバー。 */
+function server(composed: unknown, log: Rec[] = [], broadcast?: (hex: string) => unknown, options: ServerOptions = {}): Counterblock {
+  const funds = new Map((options.funds ?? [FUND]).map((t) => [txid(t), serializeTxHex(t)]));
+  return fakeServer(({ method, params }) => {
+    if (method === 'get_assets_info') return params.assetsList.map((a: string) => options.assetInfo?.(a) ?? { asset: a, divisible: a !== 'INDIV' });
+    if (method === 'get_normalized_balances') return options.balances ?? BALANCES;
+    if (method === 'transaction') return options.rawTxs ? { hex: (options.rawTxs([params.txid]) as Record<string, unknown>)[params.txid] } : rawTx(funds, params.txid);
+    if (method === 'compose/send') return composed;
+    if (method === 'broadcast_tx') return broadcast ? broadcast(params.signed_tx_hex) : txid(parseTx(params.signed_tx_hex));
+    return undefined;
+  }, log);
 }
 const base: SendParams = { network: 'mainnet', source: SRC, destination: DST, asset: 'MONA', amount: '1.5', feeRate: 101 };
 /** 入力 2 つ（248,022,600 sat）− 出力（248,000,000 sat）= 手数料 22,600 sat。 */
@@ -97,14 +92,14 @@ const monaTx = (): string => unsigned([out(K1, 150_000_000n), out(K0, 98_000_000
 const CHANGE = 248_007_600n;
 const tokenTx = (payload: TxOutput, more: TxOutput[] = []): string => unsigned([payload, ...more, out(K0, CHANGE)]);
 
-test('MONA の送金: create_send の引数、全入力の署名、ブロードキャスト、txid', async () => {
+test('MONA の送金: compose の引数、全入力の署名、ブロードキャスト、txid', async () => {
   const log: Rec[] = [];
-  const cb = server({ tx_hex: monaTx(), btc_fee: 1 }, log); // サーバーが申告する手数料（1）は使わない
+  const cb = server({ rawtransaction: monaTx(), btc_fee: 1 }, log); // サーバーが申告する手数料（1）は使わない
   const res = await sendAsset(cb, base, K0);
-  const createSend = log.find((l) => l.method === 'create_send')!;
-  assert.deepEqual(createSend.params.params, {
-    source: SRC, destination: DST, asset: 'MONA', quantity: 150_000_000, memo: '', memo_is_hex: false,
-    fee_per_kb: 101_000, allow_unconfirmed_inputs: true, extended_tx_info: true, disable_utxo_locks: false,
+  const createSend = log.find((l) => l.method === 'compose/send')!;
+  assert.deepEqual(createSend.params, {
+    source: SRC, destination: DST, asset: 'MONA', quantity: '150000000',
+    sat_per_vbyte: '101', allow_unconfirmed_inputs: 'true', disable_utxo_locks: 'false', verbose: 'true',
   });
   const sentHex = log.find((l) => l.method === 'broadcast_tx')!.params.signed_tx_hex as string;
   const sent = parseTx(sentHex);
@@ -115,20 +110,20 @@ test('MONA の送金: create_send の引数、全入力の署名、ブロード�
 
 test('見積もり（buildSend）は UTXO をロックしない。トークンの送金とメモの引数。手数料は tx から計算する', async () => {
   const log: Rec[] = [];
-  const cb = server({ tx_hex: tokenTx(enhanced(XMP, 200_000_000n, K1, [0xab, 0xcd])), btc_fee: 1 }, log);
+  const cb = server({ rawtransaction: tokenTx(enhanced(XMP, 200_000_000n, K1, [0xab, 0xcd])), btc_fee: 1 }, log);
   const built = await buildSend(cb, { ...base, asset: 'XMP', amount: 2, memoType: 'hex', memoValue: 'ABcd' });
   assert.equal(built.quantity, 200_000_000);
   assert.equal(built.fee, 15000); // 入力 − 出力（サーバーの申告の 1 ではない）
-  const p = log.find((l) => l.method === 'create_send')!.params.params;
-  assert.deepEqual([p.memo, p.memo_is_hex, p.disable_utxo_locks, p.quantity], ['ABcd', true, true, 200_000_000]);
+  const p = log.find((l) => l.method === 'compose/send')!.params;
+  assert.deepEqual([p.memo, p.memo_is_hex, p.disable_utxo_locks, p.quantity], ['ABcd', 'true', 'true', '200000000']);
   // indivisible は整数のまま、plain のメモ
   const log2: Rec[] = [];
   const hi = [...new TextEncoder().encode('hi')];
-  await buildSend(server({ tx_hex: tokenTx(enhanced(INDIV, 3n, K1, hi)), btc_fee: 1 }, log2), { ...base, asset: 'INDIV', amount: '3', memoType: 'plain', memoValue: 'hi' });
-  const p2 = log2.find((l) => l.method === 'create_send')!.params.params;
-  assert.deepEqual([p2.quantity, p2.memo, p2.memo_is_hex], [3, 'hi', false]);
+  await buildSend(server({ rawtransaction: tokenTx(enhanced(INDIV, 3n, K1, hi)), btc_fee: 1 }, log2), { ...base, asset: 'INDIV', amount: '3', memoType: 'plain', memoValue: 'hi' });
+  const p2 = log2.find((l) => l.method === 'compose/send')!.params;
+  assert.deepEqual([p2.quantity, p2.memo, p2.memo_is_hex], ['3', 'hi', 'false']);
   // 旧い send（送り先は出力）も、依頼どおりなら通る
-  await buildSend(server({ tx_hex: unsigned([out(K1, 5460n), classic(XMP, 200_000_000n), out(K0, CHANGE - 5460n)]), btc_fee: 1 }), { ...base, asset: 'XMP', amount: 2 });
+  await buildSend(server({ rawtransaction: unsigned([out(K1, 5460n), classic(XMP, 200_000_000n), out(K0, CHANGE - 5460n)]), btc_fee: 1 }), { ...base, asset: 'XMP', amount: 2 });
 });
 
 test('アセットの送金: 埋め込まれたメッセージが依頼と違えば、署名しない', async () => {
@@ -152,19 +147,19 @@ test('アセットの送金: 埋め込まれたメッセージが依頼と違え
     ['おつりを減らして手数料に回す', unsigned([enhanced(XMP, q, K1), out(K0, 1000n)]), /rejected \(.*fee-too-high/],
   ];
   for (const [name, txHex, m, patch] of cases) {
-    await assert.rejects(sendAsset(server({ tx_hex: txHex, btc_fee: 15000 }), { ...token, ...patch }, K0), m, name);
-    await assert.rejects(buildSend(server({ tx_hex: txHex, btc_fee: 15000 }), { ...token, ...patch }), m, `${name}（見積もり）`);
+    await assert.rejects(sendAsset(server({ rawtransaction: txHex, btc_fee: 15000 }), { ...token, ...patch }, K0), m, name);
+    await assert.rejects(buildSend(server({ rawtransaction: txHex, btc_fee: 15000 }), { ...token, ...patch }), m, `${name}（見積もり）`);
   }
   // 入力の金額が合わない（出力のほうが多い）
   const small = funding(100_000_000n);
   const over = unsigned([out(K1, 150_000_000n), out(K0, 98_000_000n)], [K0, K0], small);
-  await assert.rejects(buildSend(server({ tx_hex: over, btc_fee: 1 }, [], undefined, { funds: [small] }), base), /rejected \(.*fee-negative/);
+  await assert.rejects(buildSend(server({ rawtransaction: over, btc_fee: 1 }, [], undefined, { funds: [small] }), base), /rejected \(.*fee-negative/);
 });
 
 test('MONA の送金: おつりを減らして手数料に回した tx には署名しない', async () => {
   const burn = unsigned([out(K1, 150_000_000n), out(K0, 1000n)]); // 約 0.98 MONA が手数料になる
-  await assert.rejects(sendAsset(server({ tx_hex: burn, btc_fee: 22600 }), base, K0), /rejected \(.*fee-too-high/);
-  await assert.rejects(buildSend(server({ tx_hex: burn, btc_fee: 22600 }), base), /rejected \(.*fee-too-high/);
+  await assert.rejects(sendAsset(server({ rawtransaction: burn, btc_fee: 22600 }), base, K0), /rejected \(.*fee-too-high/);
+  await assert.rejects(buildSend(server({ rawtransaction: burn, btc_fee: 22600 }), base), /rejected \(.*fee-too-high/);
 });
 
 test('前の出力の金額を偽れない: 元の取引の txid を照合する（おつりを手数料に回し、入力を少なく申告しても見破る）', async () => {
@@ -172,14 +167,16 @@ test('前の出力の金額を偽れない: 元の取引の txid を照合する
   // 入力を 0.75 MONA ずつと申告すれば、手数料はふつうに見える。しかし、その取引の txid は入力が指す txid と違う
   const lie = funding(75_011_300n);
   const rawTxs = (ids: readonly string[]) => Object.fromEntries(ids.map((id) => [id, serializeTxHex(lie)]));
-  await assert.rejects(sendAsset(server({ tx_hex: burn, btc_fee: 22600 }, [], undefined, { rawTxs }), base, K0), /previous transaction mismatch/);
-  // 元の取引が取れなければ、送らない
-  await assert.rejects(buildSend(server({ tx_hex: monaTx(), btc_fee: 1 }, [], undefined, { funds: [] }), base), /previous transaction not found/);
+  await assert.rejects(sendAsset(server({ rawtransaction: burn, btc_fee: 22600 }, [], undefined, { rawTxs }), base, K0), /previous transaction mismatch/);
+  // 元の取引が取れなければ（サーバーのエラー）、送らない
+  await assert.rejects(buildSend(server({ rawtransaction: monaTx(), btc_fee: 1 }, [], undefined, { funds: [] }), base), { error: 'No result returned' });
+  // 応答に生データが無ければ、送らない
+  await assert.rejects(buildSend(server({ rawtransaction: monaTx(), btc_fee: 1 }, [], undefined, { rawTxs: () => ({}) }), base), /previous transaction not found/);
 });
 
 test('アセットの数量: 分割の可否が真偽値でない・以前と違う・残高を超えるなら、送らない', async () => {
   const send = (txHex: string, params: Partial<SendParams>, options: ServerOptions = {}, known?: (a: string) => boolean | undefined) =>
-    buildSend(server({ tx_hex: txHex, btc_fee: 1 }, [], undefined, options), { ...base, ...params }, true, known ? { knownDivisible: known } : {});
+    buildSend(server({ rawtransaction: txHex, btc_fee: 1 }, [], undefined, options), { ...base, ...params }, true, known ? { knownDivisible: known } : {});
   const indiv = tokenTx(enhanced(INDIV, 3n, K1));
   await send(indiv, { asset: 'INDIV', amount: '3' }, {}, () => false); // 以前と同じ（分割できない）
   // 分割できない INDIV を「分割できる」と偽ると、「3」は 300,000,000 単位になる: 以前に見た値と違うので送らない
@@ -198,7 +195,7 @@ test('アセットの数量: 分割の可否が真偽値でない・以前と違
   }
   // MONA の送金は、アセットの残高を見ない
   const log: Rec[] = [];
-  await buildSend(server({ tx_hex: monaTx(), btc_fee: 1 }, log), base, true, { knownDivisible: () => false });
+  await buildSend(server({ rawtransaction: monaTx(), btc_fee: 1 }, log), base, true, { knownDivisible: () => false });
   assert.equal(log.some((l) => l.method === 'get_normalized_balances'), false);
 });
 
@@ -206,35 +203,35 @@ test('サブアセットを表示名で指定したときだけ、サーバー�
   const numeric = SUB;
   const info = (asset: string) => ({ asset: `A${numeric}`, asset_longname: asset, divisible: false });
   const tx = tokenTx(enhanced(numeric, 3n, K1));
-  await buildSend(server({ tx_hex: tx, btc_fee: 1 }, [], undefined, { assetInfo: info }), { ...base, asset: 'PARENT.child', amount: '3' });
+  await buildSend(server({ rawtransaction: tx, btc_fee: 1 }, [], undefined, { assetInfo: info }), { ...base, asset: 'PARENT.child', amount: '3' });
   // 表示名でない依頼に、別の名前を答える
   const lie = (): unknown => ({ asset: 'XMP', divisible: false });
-  await assert.rejects(buildSend(server({ tx_hex: tokenTx(enhanced(XMP, 3n, K1)), btc_fee: 1 }, [], undefined, { assetInfo: lie }), { ...base, asset: 'INDIV', amount: '3' }), /unexpected asset info/);
+  await assert.rejects(buildSend(server({ rawtransaction: tokenTx(enhanced(XMP, 3n, K1)), btc_fee: 1 }, [], undefined, { assetInfo: lie }), { ...base, asset: 'INDIV', amount: '3' }), /unexpected asset info/);
   // 表示名の依頼に、A… でない名前・違う表示名を答える
   const lie2 = (asset: string): unknown => ({ asset: 'XMP', asset_longname: asset, divisible: false });
-  await assert.rejects(buildSend(server({ tx_hex: tx, btc_fee: 1 }, [], undefined, { assetInfo: lie2 }), { ...base, asset: 'PARENT.child', amount: '3' }), /unexpected asset info/);
+  await assert.rejects(buildSend(server({ rawtransaction: tx, btc_fee: 1 }, [], undefined, { assetInfo: lie2 }), { ...base, asset: 'PARENT.child', amount: '3' }), /unexpected asset info/);
   const lie3 = (): unknown => ({ asset: `A${numeric}`, asset_longname: 'OTHER.name', divisible: false });
-  await assert.rejects(buildSend(server({ tx_hex: tx, btc_fee: 1 }, [], undefined, { assetInfo: lie3 }), { ...base, asset: 'PARENT.child', amount: '3' }), /unexpected asset info/);
+  await assert.rejects(buildSend(server({ rawtransaction: tx, btc_fee: 1 }, [], undefined, { assetInfo: lie3 }), { ...base, asset: 'PARENT.child', amount: '3' }), /unexpected asset info/);
 });
 
 test('estimateSendFee は前の出力を取らない。buildSend は、取得済みの前の出力を取り直さない。入力が多すぎる tx は拒否する', async () => {
-  const count = (log: Rec[]): number => log.filter((l) => l.method === 'getrawtransaction_batch').length;
+  const count = (log: Rec[]): number => log.filter((l) => l.method === 'transaction').length;
   const log: Rec[] = [];
-  assert.equal(await estimateSendFee(server({ tx_hex: monaTx(), btc_fee: 22600 }, log), base), 22600);
+  assert.equal(await estimateSendFee(server({ rawtransaction: monaTx(), btc_fee: 22600 }, log), base), 22600);
   assert.equal(count(log), 0);
   const cache: PrevOutCache = new Map();
   const log2: Rec[] = [];
-  const cb = server({ tx_hex: monaTx(), btc_fee: 1 }, log2);
+  const cb = server({ rawtransaction: monaTx(), btc_fee: 1 }, log2);
   await buildSend(cb, base, true, { prevouts: cache });
   assert.equal(count(log2), 1); // 入力 2 つは同じ元の取引なので、1 回で取る
   await sendAsset(cb, base, K0, { prevouts: cache });
   assert.equal(count(log2), 1);
   const many = unsigned([out(K1, 150_000_000n), out(K0, 1n)], Array.from({ length: MAX_SEND_INPUTS + 1 }, () => K0));
-  await assert.rejects(buildSend(server({ tx_hex: many, btc_fee: 1 }), base), /too many inputs/);
+  await assert.rejects(buildSend(server({ rawtransaction: many, btc_fee: 1 }), base), /too many inputs/);
 });
 
 test('パラメータの検査: アドレス・ネットワーク・数量・メモ・手数料率', async () => {
-  const cb = server({ tx_hex: monaTx(), btc_fee: 1 });
+  const cb = server({ rawtransaction: monaTx(), btc_fee: 1 });
   const bad = (patch: Partial<SendParams>, m: RegExp) => assert.rejects(buildSend(cb, { ...base, ...patch }), m);
   await bad({ source: 'x' }, /invalid source address/);
   await bad({ source: DST.replace(/^M/u, 'N') }, /invalid source address/);
@@ -264,30 +261,30 @@ test('サーバーの tx を信用しない: 宛先以外への出力・金額�
     ['標準でない出力', [out(K1, 150_000_000n), { value: 0n, script: Uint8Array.of(0x51) }], /unexpected output/],
   ];
   for (const [name, outputs, m] of cases) {
-    await assert.rejects(sendAsset(server({ tx_hex: unsigned(outputs), btc_fee: 1 }), base, K0), m, name);
+    await assert.rejects(sendAsset(server({ rawtransaction: unsigned(outputs), btc_fee: 1 }), base, K0), m, name);
   }
   // トークン: 宛先への金額が大きい、multisig の金額が大きい
   const token = { ...base, asset: 'XMP' };
-  await assert.rejects(sendAsset(server({ tx_hex: unsigned([out(K1, 100_001n), out(K0, 1n)]), btc_fee: 1 }), token, K0), /unexpected amount/);
+  await assert.rejects(sendAsset(server({ rawtransaction: unsigned([out(K1, 100_001n), out(K0, 1n)]), btc_fee: 1 }), token, K0), /unexpected amount/);
   const k = publicKey(K2);
   const script = Uint8Array.of(0x51, 33, ...k, 33, ...k, 0x52, 0xae);
   const okTx = unsigned([out(K1, 5460n), { value: 100_000n, script }, out(K0, 1n)]);
   // 上限ちょうどは、出力の形の検査（checkSendOutputs）は通る。ただし MP のデータとして読めないので、署名はしない
   checkSendOutputs(parseTx(okTx), { source: decodeAddress(SRC)!, destination: decodeAddress(DST)!, asset: 'XMP', quantity: 1 });
-  await assert.rejects(buildSend(server({ tx_hex: okTx, btc_fee: 1 }), token), /rejected \(.*unexplained-output/);
+  await assert.rejects(buildSend(server({ rawtransaction: okTx, btc_fee: 1 }), token), /rejected \(.*unexplained-output/);
   const bigTx = unsigned([out(K1, 5460n), { value: 100_001n, script }, out(K0, 1n)]);
-  await assert.rejects(buildSend(server({ tx_hex: bigTx, btc_fee: 1 }), token), /unexpected output/);
+  await assert.rejects(buildSend(server({ rawtransaction: bigTx, btc_fee: 1 }), token), /unexpected output/);
 });
 
 test('署名できない入力が残る tx、鍵の不一致、不正な応答、txid の不一致は拒否する', async () => {
   const ok = [out(K1, 150_000_000n), out(K0, 98_000_000n)];
-  await assert.rejects(sendAsset(server({ tx_hex: unsigned(ok, [K0, K2]), btc_fee: 1 }), base, K0), /rejected \(.*foreign-input|rejected \(.*input-script-mismatch/);
-  await assert.rejects(sendAsset(server({ tx_hex: unsigned(ok), btc_fee: 1 }), base, K2), /does not match the source/);
-  for (const r of [null, {}, { tx_hex: 5, btc_fee: 1 }, { tx_hex: unsigned(ok), btc_fee: -1 }, { tx_hex: unsigned(ok), btc_fee: 1.5 }, { tx_hex: unsigned(ok), btc_fee: '1' }]) {
-    await assert.rejects(buildSend(server(r), base), /unexpected create_send response/);
+  await assert.rejects(sendAsset(server({ rawtransaction: unsigned(ok, [K0, K2]), btc_fee: 1 }), base, K0), /rejected \(.*foreign-input|rejected \(.*input-script-mismatch/);
+  await assert.rejects(sendAsset(server({ rawtransaction: unsigned(ok), btc_fee: 1 }), base, K2), /does not match the source/);
+  for (const r of [null, {}, { rawtransaction: 5, btc_fee: 1 }, { rawtransaction: unsigned(ok), btc_fee: -1 }, { rawtransaction: unsigned(ok), btc_fee: 1.5 }, { rawtransaction: unsigned(ok), btc_fee: '1' }]) {
+    await assert.rejects(buildSend(server(r), base), { error: 'Unexpected compose response' });
   }
-  await assert.rejects(buildSend(server({ tx_hex: '0100', btc_fee: 1 }), base), /^Error: tx: /);
-  await assert.rejects(sendAsset(server({ tx_hex: unsigned(ok), btc_fee: 1 }, [], () => 'ff'.repeat(32)), base, K0), /txid mismatch/);
+  await assert.rejects(buildSend(server({ rawtransaction: '0100', btc_fee: 1 }), base), /^Error: tx: /);
+  await assert.rejects(sendAsset(server({ rawtransaction: unsigned(ok), btc_fee: 1 }, [], () => 'ff'.repeat(32)), base, K0), /txid mismatch/);
   // サーバーのエラー（{ error }）はそのまま通る
   const failing = new Counterblock('http://x', async () => ({ json: async () => ({ error: { code: -32000, message: 'Insufficient' } }) }));
   await assert.rejects(sendAsset(failing, base, K0), (e: any) => e.error?.message === 'Insufficient');

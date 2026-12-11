@@ -5,6 +5,7 @@ import { hexToBytes } from '@noble/hashes/utils.js';
 import { address, hash160, publicKey } from '../src/address.ts';
 import { arc4 } from '../src/arc4.ts';
 import type { Counterblock } from '../src/counterblock.ts';
+import { fakeServer, rawTx, type Call } from './_server.ts';
 import { assetName, mpAddress, MP_PREFIX } from '../src/mp.ts';
 import {
   blockHeight,
@@ -168,26 +169,21 @@ test('checkSweepIntent: 送信はアセット・全量・送り先、移転は�
 });
 
 // ---- 取引の作成
-const fakeCb = (txHex: string, calls: unknown[][] = []) =>
-  ({
-    async cp(method: string, params: unknown) {
-      calls.push([method, params]);
-      return { tx_hex: txHex, btc_fee: 1000 };
-    },
-    async getRawTransactions(ids: readonly string[]) {
-      return Object.fromEntries(ids.filter((id) => id === KEY_TXID).map((id) => [id, serializeTxHex(FUND)]));
-    },
-  }) as unknown as Counterblock;
+const fakeCb = (txHex: string, calls: Call[] = []) =>
+  fakeServer(({ method, params }) => {
+    if (method.startsWith('compose/')) return { rawtransaction: txHex, btc_fee: 1000 };
+    if (method === 'transaction') return rawTx(new Map([[KEY_TXID, serializeTxHex(FUND)]]), params.txid);
+    return undefined;
+  }, calls);
 const CTX = { network: 'mainnet', source: SOURCE, destination: DEST, feeRate: 101 } as const;
 
-test('buildSweepStep: create_sweep の tx を判定・照合して返し、署名できる。中身が違えば例外', async () => {
-  const calls: unknown[][] = [];
+test('buildSweepStep: compose/sweep の tx を判定・照合して返し、署名できる。中身が違えば例外', async () => {
+  const calls: Call[] = [];
   const built = await buildSweepStep(fakeCb(serializeTxHex(mpTx(sweepBody(DEST_HASH, 3))), calls), { kind: 'mp-sweep' }, CTX);
-  assert.equal(calls[0]![0], 'create_sweep');
-  assert.deepEqual(
-    { ...(calls[0]![1] as object) },
-    { source: SOURCE, destination: DEST, flags: 3, memo: null, fee_per_kb: 101_000, allow_unconfirmed_inputs: true, extended_tx_info: true, disable_utxo_locks: false },
-  );
+  assert.deepEqual(calls[0], {
+    method: 'compose/sweep',
+    params: { source: SOURCE, destination: DEST, flags: '3', sat_per_vbyte: '101', allow_unconfirmed_inputs: 'true', disable_utxo_locks: 'false', verbose: 'true' },
+  });
   const signed = signSweepStep(built, KEY, CTX);
   assert.equal(parseTx(signed.hex).inputs.length, 1);
   assert.match(signed.txid, /^[0-9a-f]{64}$/u);
@@ -196,49 +192,42 @@ test('buildSweepStep: create_sweep の tx を判定・照合して返し、署�
   await assert.rejects(buildSweepStep(fakeCb(''), { kind: 'mp-sweep' }, { ...CTX, destination: SOURCE }), /the destination is the source/u);
 });
 
-test('buildSweepStep: create_issuance に現在のフラグと説明を渡す', async () => {
-  const calls: unknown[][] = [];
+test('buildSweepStep: compose/issuance に現在のフラグと説明を渡す', async () => {
+  const calls: Call[] = [];
   const o = owned('MONANA');
   await buildSweepStep(fakeCb(serializeTxHex(mpTx(transferBody('MONANA', 1, 'desc'), p2pkh(DEST_HASH))), calls), { kind: 'transfer', owned: o }, CTX);
-  const p = calls[0]![1] as Record<string, unknown>;
-  assert.equal(calls[0]![0], 'create_issuance');
+  const p = calls[0]!.params as Record<string, unknown>;
+  assert.equal(calls[0]!.method, 'compose/issuance');
   assert.deepEqual(
     [p['asset'], p['quantity'], p['transfer_destination'], p['description'], p['divisible'], p['listed'], p['reassignable'], p['vendable'], p['fungible']],
-    ['MONANA', 0, DEST, 'desc', true, true, true, true, true],
+    ['MONANA', '0', DEST, 'desc', 'true', 'true', 'true', 'true', 'true'],
   );
 });
 
 // ---- 状態・承認の読み取り
-test('loadSweepState: 残高の行（0 を含む）、現在も発行者のアセットだけ、注文・ディスペンサーの有無', async () => {
-  const cb = {
-    async monaBalanceSat() {
-      return 123;
-    },
-    async cp(method: string, params: { assets?: string[] }) {
-      switch (method) {
-        case 'get_balances':
-          return [{ address: SOURCE, asset: 'XMP', quantity: 7 }, { address: SOURCE, asset: 'GONE', quantity: 0 }];
-        case 'get_issuances':
-          return [
-            { issuer: SOURCE, asset: 'KEPT', fungible: 1 },
-            { issuer: SOURCE, asset: 'GIVEN', fungible: 1 },
-            { issuer: SOURCE, asset: 'NFT', fungible: 0 },
-          ];
-        case 'get_asset_info':
-          assert.deepEqual(params.assets, ['KEPT', 'GIVEN', 'NFT']);
-          return [
-            { asset: 'KEPT', owner: SOURCE, divisible: false, listed: true, reassignable: false, vendable: true, description: 'd', asset_longname: null },
-            { asset: 'GIVEN', owner: OTHER, divisible: true, listed: true, reassignable: true, vendable: true, description: '' },
-            { asset: 'NFT', owner: SOURCE, divisible: false, listed: true, reassignable: true, vendable: true, description: '' },
-          ];
-        case 'get_orders':
-          return [{}];
-        case 'get_dispensers':
-          return [];
-      }
-      throw new Error(method);
-    },
-  } as unknown as Counterblock;
+test('loadSweepState: 残高の行（0 を含む）、現在の所有者が自分のアセット、注文・ディスペンサーの有無', async () => {
+  const calls: Call[] = [];
+  const cb = fakeServer(({ method, params }) => {
+    if (method === 'get_chain_address_info') return [{ addr: SOURCE, info: { balanceSat: 123 } }];
+    assert.equal(params.address, SOURCE);
+    switch (method) {
+      case 'addresses/balances':
+        return [{ address: SOURCE, asset: 'XMP', quantity: 7 }, { address: SOURCE, asset: 'GONE', quantity: 0 }, { address: OTHER, asset: 'X', quantity: 1 }];
+      case 'addresses/assets/owned':
+        return [
+          { asset: 'KEPT', owner: SOURCE, divisible: false, listed: true, reassignable: false, vendable: true, fungible: true, description: 'd', asset_longname: null },
+          { asset: 'GIVEN', owner: OTHER, divisible: true, listed: true, reassignable: true, vendable: true, fungible: true, description: '' },
+          { asset: 'NFT', owner: SOURCE, divisible: false, listed: true, reassignable: true, vendable: true, fungible: false, description: '' },
+        ];
+      case 'addresses/orders':
+        assert.equal(params.status, 'open');
+        return [{}];
+      case 'addresses/dispensers':
+        assert.equal(params.status, 'open');
+        return [];
+    }
+    throw new Error(method);
+  }, calls);
   const s = await loadSweepState(cb, SOURCE);
   assert.equal(s.monaSat, 123);
   assert.deepEqual(s.balances, [{ asset: 'XMP', quantity: 7n }, { asset: 'GONE', quantity: 0n }]);
@@ -257,10 +246,8 @@ test('txConfirmations: 承認数、未承認は 0、見つからなければ nul
   assert.equal(await txConfirmations(cb([]), 'aa'), null);
 });
 
-test('blockHeight: bitcoin_block_count、無ければ last_block.block_index、形が違えば null', async () => {
-  const cb = (result: unknown) => ({ async cp() { return result; } }) as unknown as Counterblock;
-  assert.equal(await blockHeight(cb({ bitcoin_block_count: 4171945, last_block: { block_index: 4171940 } })), 4171945);
-  assert.equal(await blockHeight(cb({ last_block: { block_index: 4171940 } })), 4171940);
-  assert.equal(await blockHeight(cb(null)), null);
-  assert.equal(await blockHeight(cb({})), null);
+test('blockHeight: get_chain_block_height。数でなければ null', async () => {
+  assert.equal(await blockHeight(fakeServer(() => 4171945)), 4171945);
+  assert.equal(await blockHeight(fakeServer(() => null)), null);
+  assert.equal(await blockHeight(fakeServer(() => -1)), null);
 });

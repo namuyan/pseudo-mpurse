@@ -4,7 +4,8 @@ import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { address, decodeAddress, hash160, publicKey } from '../src/address.ts';
 import { arc4 } from '../src/arc4.ts';
-import { Counterblock, type FetchLike } from '../src/counterblock.ts';
+import type { Counterblock } from '../src/counterblock.ts';
+import { fakeServer, rawTx, type Call } from './_server.ts';
 import { signMessage, verifyMessage } from '../src/message.ts';
 import { MP_PREFIX } from '../src/mp.ts';
 import { inspectRaw, signInspected } from '../src/raw.ts';
@@ -43,21 +44,16 @@ function unsigned(outputs: TxOutput[], shape: 'v9' | 'v11', inputs = 1): string 
   });
 }
 
-interface Rec { method: string; params: any }
-function server(createResult: unknown, log: Rec[] = []): Counterblock {
-  const f: FetchLike = async (_u, init) => {
-    const body = JSON.parse(init.body);
-    const method = body.method === 'proxy_to_counterpartyd' ? body.params.method : body.method;
-    log.push({ method, params: body.params });
-    let result: unknown;
-    if (body.method === 'get_assets_info') result = body.params.assetsList.map((a: string) => ({ asset: a, divisible: true }));
-    else if (body.method === 'get_normalized_balances') result = [{ asset: 'XMP', quantity: 1_000_000_000 }];
-    else if (method === 'getrawtransaction_batch') result = Object.fromEntries(body.params.params.txhash_list.filter((id: string) => id === FUND_ID).map((id: string) => [id, serializeTxHex(FUND)]));
-    else if (body.method === 'proxy_to_counterpartyd') result = createResult;
-    else if (body.method === 'broadcast_tx') result = txid(parseTx(body.params.signed_tx_hex, { witness: true }));
-    return { json: async () => ({ jsonrpc: '2.0', id: 0, result }) };
-  };
-  return new Counterblock('http://x', f);
+type Rec = Call;
+function server(composed: unknown, log: Rec[] = []): Counterblock {
+  return fakeServer(({ method, params }) => {
+    if (method === 'get_assets_info') return params.assetsList.map((a: string) => ({ asset: a, divisible: true }));
+    if (method === 'get_normalized_balances') return [{ asset: 'XMP', quantity: 1_000_000_000 }];
+    if (method === 'transaction') return rawTx(new Map([[FUND_ID, serializeTxHex(FUND)]]), params.txid);
+    if (method === 'compose/send') return composed;
+    if (method === 'broadcast_tx') return txid(parseTx(params.signed_tx_hex, { witness: true }));
+    return undefined;
+  }, log);
 }
 
 const base: SendParams = { network: 'mainnet', source: SRC, destination: DST_LEGACY, asset: 'MONA', amount: '0.5', feeRate: 200 };
@@ -67,7 +63,7 @@ for (const shape of ['v9', 'v11'] as const) {
   test(`segwit の送り元から MONA を送る（${shape} の形）: 検証・BIP143 の署名・txid の照合`, async () => {
     const log: Rec[] = [];
     const hex = unsigned([pay(H1, 50_000_000n, false), pay(H0, 49_970_000n, true)], shape);
-    const res = await sendAsset(server({ tx_hex: hex, btc_fee: 1 }, log), base, K0);
+    const res = await sendAsset(server({ rawtransaction: hex, btc_fee: 1 }, log), base, K0);
     assert.equal(res.fee, 30_000);
     const sentHex = log.find((l) => l.method === 'broadcast_tx')!.params.signed_tx_hex as string;
     const sent = parseTx(sentHex, { witness: true });
@@ -83,12 +79,12 @@ for (const shape of ['v9', 'v11'] as const) {
 
 test('segwit の送り元: おつりが別の種類（自分の P2PKH）なら「他人への支払い」になり、送らない。鍵とアドレスの種類の食い違いも拒否', async () => {
   const toLegacySelf = unsigned([pay(H1, 50_000_000n, false), pay(H0, 49_970_000n, false)], 'v9');
-  await assert.rejects(sendAsset(server({ tx_hex: toLegacySelf, btc_fee: 1 }), base, K0), /unexpected output|pays others/);
+  await assert.rejects(sendAsset(server({ rawtransaction: toLegacySelf, btc_fee: 1 }), base, K0), /unexpected output|pays others/);
   // 送り元が P2PKH なのに、P2WPKH の UTXO を使う tx（自分の鍵でも別のアドレス）は署名しない
   const legacySource = { ...base, source: SRC_LEGACY };
   const hex = unsigned([pay(H1, 50_000_000n, false), pay(H0, 49_970_000n, false)], 'v11');
-  await assert.rejects(buildSend(server({ tx_hex: hex, btc_fee: 1 }), legacySource), /rejected \(foreign-input/);
-  await assert.rejects(sendAsset(server({ tx_hex: hex, btc_fee: 1 }), base, K1), /the key does not match/);
+  await assert.rejects(buildSend(server({ rawtransaction: hex, btc_fee: 1 }), legacySource), /rejected \(foreign-input/);
+  await assert.rejects(sendAsset(server({ rawtransaction: hex, btc_fee: 1 }), base, K1), /the key does not match/);
 });
 
 test('segwit の宛先（mona1…）へアセットを送る: enhanced_send の送り先（0x80 の短い形）が依頼と一致する', async () => {
@@ -98,13 +94,13 @@ test('segwit の宛先（mona1…）へアセットを送る: enhanced_send の�
   // ARC4 の鍵は最初の入力の txid（= FUND_ID）
   const hex = unsigned([data, pay(H0, 99_970_000n, true)], 'v9');
   const params: SendParams = { ...base, destination: DST, asset: 'XMP', amount: '0.00012345' };
-  const built = await buildSend(server({ tx_hex: hex, btc_fee: 1 }), params);
+  const built = await buildSend(server({ rawtransaction: hex, btc_fee: 1 }), params);
   assert.equal(built.fee, 30_000);
   // 送り先が違う（自分の P2PKH）メッセージは拒否する
   const other = [2, ...u64(1n), ...u64(12_345n), 50, ...H1];
   const enc2 = arc4(hexBytes(FUND_ID), Uint8Array.from([...MP_PREFIX, ...other]));
   const hex2 = unsigned([{ value: 0n, script: Uint8Array.from([0x6a, enc2.length, ...enc2]) }, pay(H0, 99_970_000n, true)], 'v9');
-  await assert.rejects(buildSend(server({ tx_hex: hex2, btc_fee: 1 }), params), /unexpected recipient/);
+  await assert.rejects(buildSend(server({ rawtransaction: hex2, btc_fee: 1 }), params), /unexpected recipient/);
 });
 
 test('生の取引（signRawTransaction）: segwit のアカウントで判定し、署名する。witness に中身のある tx は拒否する', async () => {

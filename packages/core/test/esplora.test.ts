@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Esplora, EsploraError, ESPLORA_PAGE } from '../src/esplora.ts';
-import { Counterblock, type FetchLike } from '../src/counterblock.ts';
+import { Counterblock } from '../src/counterblock.ts';
+import { fakeFetch, type Call } from './_server.ts';
 import { loadHistory, type HistoryItem } from '../src/history.ts';
 
 const ME = 'MMeAddress';
@@ -39,23 +40,22 @@ const es = (bodies: unknown | unknown[], log: string[] = [], status = 200): Espl
   });
 };
 
+// API v2 の `/addresses/<a>/sends`（verbose。行にブロックの時刻）
 const SENDS = [
-  { status: 'valid', tx_hash: C, source: ME, destination: X, asset: 'XMP', quantity: 1000000, block_index: 7 },
-  { status: 'valid', tx_hash: C, source: ME, destination: Y, asset: 'ZZZ', quantity: 7 },
+  { status: 'valid', tx_hash: C, source: ME, destination: X, asset: 'XMP', quantity: 1000000, block_index: 7, block_time: 3000 },
+  { status: 'valid', tx_hash: C, source: ME, destination: Y, asset: 'ZZZ', quantity: 7, block_index: 7, block_time: 3000 },
 ];
 
-function server(calls: string[] = [], sends: unknown[] = SENDS): FetchLike {
-  return async (_url, init) => {
-    const body = JSON.parse(init.body);
-    const method = body.method === 'proxy_to_counterpartyd' ? body.params.method : body.method;
+/** `status`: `get_chain_txns_status` の答え（保存済みの未承認の確認）。 */
+function server(calls: string[] = [], sends: unknown[] = SENDS, status: unknown[] = []): Counterblock {
+  const log: Call[] = [];
+  return new Counterblock('http://x', fakeFetch(({ method, params }) => {
     calls.push(method);
-    let result: unknown;
-    if (method === 'get_sends') {
-      result = sends;
-    } else if (method === 'get_blocks') result = [{ block_index: 150, block_time: 2500 }];
-    else if (method === 'get_assets_info') result = [{ asset: 'XMP', divisible: true }, { asset: 'ZZZ', divisible: false }];
-    return { json: async () => ({ jsonrpc: '2.0', id: 0, result }) };
-  };
+    if (method === 'addresses/sends') return params.address === ME && params.verbose === 'true' ? sends : [];
+    if (method === 'get_assets_info') return [{ asset: 'XMP', divisible: true }, { asset: 'ZZZ', divisible: false }];
+    if (method === 'get_chain_txns_status') return status;
+    return undefined;
+  }, log));
 }
 
 test('esplora: 取引を読む（承認済みは時刻、未承認は null。データの出力は hasData）。URL の形', async () => {
@@ -108,7 +108,7 @@ test('esplora: 形が違う応答・HTTP エラー・接続の失敗は EsploraE
 
 test('履歴（esplora）: 送金・受取・データ・MP の送金（複数）・未承認。esplora の順を保つ。Counterblock は 2 回だけ', async () => {
   const calls: string[] = [];
-  const items = await loadHistory(new Counterblock('http://x', server(calls)), ME, 20, [], es(TXS));
+  const items = await loadHistory(server(calls), es(TXS), ME, 20, []);
   assert.deepEqual(items.map((i) => [i.txid, i.direction, i.kind, i.pending, i.time]), [
     [F, 'in', 'mona', true, null],
     [D, 'out', 'other', true, null],
@@ -123,34 +123,48 @@ test('履歴（esplora）: 送金・受取・データ・MP の送金（複数�
     { counterparty: X, asset: 'XMP', amount: '0.01000000' },
     { counterparty: Y, asset: 'ZZZ', amount: '7' },
   ]);
-  assert.deepEqual(calls, ['get_sends', 'get_assets_info']); // last_txns・search_raw_transactions・取引の取得は要らない
+  assert.deepEqual(calls, ['addresses/sends', 'get_assets_info']); // 取引の取得は要らない
 });
 
-test('履歴（esplora）: 取引が無ければ Counterblock は get_sends だけ。保存済みの未承認（アセット）は、esplora が見せるデータの取引より優先する', async () => {
+test('履歴（esplora）: 取引が無ければ API は sends だけ。保存済みの未承認（アセット）は、esplora が見せるデータの取引より優先する', async () => {
   const calls: string[] = [];
-  assert.deepEqual(await loadHistory(new Counterblock('http://x', server(calls, [])), ME, 20, [], es([])), []);
-  assert.deepEqual(calls, ['get_sends']); // アセットは esplora に出ないことがあるので、get_sends だけは見る
+  assert.deepEqual(await loadHistory(server(calls, []), es([]), ME, 20, []), []);
+  assert.deepEqual(calls, ['addresses/sends']); // アセットは esplora に出ないことがあるので、sends だけは見る
   const local: HistoryItem = { txid: D, time: null, pending: true, direction: 'out', kind: 'asset', legs: [{ counterparty: X, asset: 'XMP', amount: '1.00000000' }] };
-  const items = await loadHistory(new Counterblock('http://x', server()), ME, 20, [local], es(TXS));
+  const items = await loadHistory(server(), es(TXS), ME, 20, [local]);
   assert.deepEqual(items.find((i) => i.txid === D), local);
 });
 
 test('履歴（esplora）: esplora が使えなければ EsploraError を投げる（勝手に別の経路へ切り替えない）', async () => {
   const calls: string[] = [];
-  await assert.rejects(loadHistory(new Counterblock('http://x', server(calls)), ME, 20, [], es([], [], 503)), EsploraError);
+  await assert.rejects(loadHistory(server(calls), es([], [], 503), ME, 20, []), EsploraError);
   assert.deepEqual(calls, []);
 });
 
 test('履歴（esplora）: enhanced_send で受け取ったアセット（自分宛ての出力が無く、esplora に出ない）も、高さの順に足す。esplora が空でも出る', async () => {
   const E = id('e');
-  const received = { status: 'valid', tx_hash: E, source: Y, destination: ME, asset: 'ZZZ', quantity: 5, block_index: 150 };
+  const received = { status: 'valid', tx_hash: E, source: Y, destination: ME, asset: 'ZZZ', quantity: 5, block_index: 150, block_time: 2500 };
   const calls: string[] = [];
-  const items = await loadHistory(new Counterblock('http://x', server(calls, [...SENDS, received])), ME, 20, [], es(TXS));
+  const items = await loadHistory(server(calls, [...SENDS, received]), es(TXS), ME, 20, []);
   assert.deepEqual(items.map((i) => i.txid), [F, D, E, C, B, A]); // 未承認が先頭、次に高さ 150 の E、高さ 100 の C・B・A
   const got = items.find((i) => i.txid === E)!;
   assert.deepEqual([got.direction, got.kind, got.pending, got.time], ['in', 'asset', false, 2500]);
   assert.deepEqual(got.legs, [{ counterparty: Y, asset: 'ZZZ', amount: '5' }]);
   // limit で切る（esplora・get_sends とも新しい順に取るので、合わせた上位 limit 件は正しい）
-  assert.deepEqual((await loadHistory(new Counterblock('http://x', server([], [received])), ME, 20, [], es([]))).map((i) => i.txid), [E]);
-  assert.deepEqual((await loadHistory(new Counterblock('http://x', server([], [...SENDS, received])), ME, 3, [], es(TXS))).map((i) => i.txid), [F, D, E]);
+  assert.deepEqual((await loadHistory(server([], [received]), es([]), ME, 20, [])).map((i) => i.txid), [E]);
+  assert.deepEqual((await loadHistory(server([], [...SENDS, received]), es(TXS), ME, 3, [])).map((i) => i.txid), [F, D, E]);
+});
+
+test('履歴（esplora）: esplora に出ない保存済みの未承認は、まだ未承認（承認数 0 で見つかる）なら先頭に残す。承認済み・見つからないものは捨てる', async () => {
+  const mk = (txid: string): HistoryItem => ({ txid, time: null, pending: true, direction: 'out', kind: 'asset', legs: [] });
+  const [P, Q, R] = [id('1'), id('2'), id('3')];
+  const calls: string[] = [];
+  const status = [{ tx_hash: P, confirmations: 0 }, { tx_hash: Q, confirmations: 3 }]; // R は見つからない
+  const items = await loadHistory(server(calls, [], status), es([tx(A, [vin(ME)], [vout(10000000, X)], 1000)]), ME, 20, [mk(P), mk(Q), mk(R)]);
+  assert.deepEqual(items.map((i) => [i.txid, i.pending]), [[P, true], [A, false]]);
+  assert.ok(calls.includes('get_chain_txns_status'));
+  // 保存済みの未承認が無ければ、確かめない
+  const calls2: string[] = [];
+  await loadHistory(server(calls2, []), es([]), ME, 20, []);
+  assert.ok(!calls2.includes('get_chain_txns_status'));
 });
