@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { AddressCache, type StorageLike } from '../src/address-cache.ts';
 import { UpdateEmitter } from '../src/emitter.ts';
 import { install, type ReadyKind, type WindowLike } from '../src/install.ts';
-import { PseudoMpurse } from '../src/mpurse.ts';
+import { COUNTERPARTY_RETIRED, PseudoMpurse } from '../src/mpurse.ts';
 import { ForceFlag, makeLog } from '../src/debug.ts';
 import { WALLET } from './_fake.ts';
 
@@ -73,7 +73,6 @@ function setup(real: any = undefined, userActive?: () => boolean) {
     cache,
     cb: {
       cb: async (method) => { cbCalls.push(`cb:${method}`); return 1; },
-      cp: async (method) => { cbCalls.push(`cp:${method}`); return 2; },
       mp: async (method) => { cbCalls.push(`mp:${method}`); return 3; },
     },
     version: '9.9.9',
@@ -138,12 +137,12 @@ test('承認・署名の系は、引数をオブジェクトにしてウォレ�
   await assert.rejects(m.signMessage('x'), /x/);
 });
 
-test('読み取り系は、ウォレットを通さず API へつなぐ', async () => {
+test('読み取り系は、ウォレットを通さず API へつなぐ。counterParty（API v1）は廃止で、常に { error } で reject する', async () => {
   const { m, requests, cbCalls } = setup({ current: undefined });
   assert.equal(await m.counterBlock('get_assets_info', {}), 1);
-  assert.equal(await m.counterParty('get_balances', {}), 2);
+  await assert.rejects(m.counterParty('get_balances', {}), { error: COUNTERPARTY_RETIRED });
   assert.equal(await m.mpchain('balance', {}), 3);
-  assert.deepEqual(cbCalls, ['cb:get_assets_info', 'cp:get_balances', 'mp:balance']);
+  assert.deepEqual(cbCalls, ['cb:get_assets_info', 'mp:balance']);
   assert.equal(requests.length, 0);
 });
 
@@ -297,7 +296,7 @@ test('pseudoInfo と pseudoForce: 状態を読める。強制で委譲をやめ�
   const m = new PseudoMpurse({
     client: { request: async () => ({ result: ADDR, address: ADDR }) },
     cache,
-    cb: { cb: async () => 1, cp: async () => 2, mp: async () => 3 },
+    cb: { cb: async () => 1, mp: async () => 3 },
     version: '0.1.0',
     real: () => (force.get() ? undefined : real),
     info: { protocol: 1, network: 'testnet', walletOrigin: WALLET, debug: true },

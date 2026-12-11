@@ -7,7 +7,7 @@
 // Windows のシェルでは環境変数の指定が面倒なので、同じ値を引数でも渡せる:
 //   npm run build -w @pseudo-mpurse/shim -- --origin=https://monakeys.org
 // ネットワークはビルドで指定しない。シムは、読み込んだ <script> タグに `is_testnet` 属性があれば Testnet、無ければ Mainnet として動く
-// （src/index.ts）。読み取り系（counterBlock など）の API は、ネットワークごとの公開サーバーを両方埋め込む。
+// （src/index.ts）。読み取り系（counterBlock など）の API は、ネットワークごとの公開サーバー（monapablock）を両方埋め込む。
 
 import { build } from 'esbuild';
 import { readFile } from 'node:fs/promises';
@@ -32,9 +32,10 @@ if (new URL(origin).origin !== origin) {
   throw new Error(`PSEUDO_MPURSE_WALLET_ORIGIN はオリジンだけを指定してください: ${origin}`);
 }
 
+// monapablock（Monaparty v11）のサーバー。counterblock 互換の JSON-RPC は `<URL>/api/`（シム 0.1.x は、旧い counterblock の URL を埋め込んでいる）
 const API_URLS = {
-  mainnet: 'https://monapa.electrum-mona.org/_api',
-  testnet: 'https://testnet-monapa.electrum-mona.org/_t_api',
+  mainnet: 'https://mb.monachaya.party',
+  testnet: 'https://mb-t.monachaya.party',
 };
 
 await build({

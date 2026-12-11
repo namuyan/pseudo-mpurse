@@ -2,7 +2,8 @@
 //
 // - 本物（拡張機能）が後から現れても動くよう、**各メソッドは呼び出し時に本物の有無を確かめ、あれば委譲する**（03 章 1）。
 // - 承認・署名の系は、ウォレットのポップアップへ取り次ぐ（`WalletClient`）。鍵・シード・パスワードは扱わない。
-// - 読み取り系（`mpchain`・`counterBlock`・`counterParty`）は、鍵が不要なので、サイトのオリジンから API へ直接つなぐ。
+// - 読み取り系（`mpchain`・`counterBlock`）は、鍵が不要なので、サイトのオリジンから API（monapablock）へ直接つなぐ。
+//   `counterParty`（API v1 の中継）は、v1 の廃止に合わせて、本物が無ければ常に reject する（シム 0.2.0）。
 
 import type { Counterblock } from '@pseudo-mpurse/core';
 import type { Method, Network } from '@pseudo-mpurse/protocol';
@@ -10,6 +11,9 @@ import type { AddressCache } from './address-cache.ts';
 import type { WalletClient } from './client.ts';
 import type { ForceFlag, Log } from './debug.ts';
 import { UpdateEmitter } from './emitter.ts';
+
+/** `counterParty()` の reject の値（`{ error }`）。 */
+export const COUNTERPARTY_RETIRED = 'counterParty() is not available: the Counterparty API v1 is retired. Use counterBlock() or the API v2.';
 
 /** `pseudoInfo` の固定の部分（ビルド時の値と <script> の属性）。 */
 export interface StaticInfo {
@@ -35,7 +39,7 @@ export interface PseudoInfo extends StaticInfo {
 export interface PseudoDeps {
   readonly client: Pick<WalletClient, 'request'>;
   readonly cache: AddressCache;
-  readonly cb: Pick<Counterblock, 'cb' | 'cp' | 'mp'>;
+  readonly cb: Pick<Counterblock, 'cb' | 'mp'>;
   readonly version: string;
   /** 使うべき本物の `window.mpurse`（拡張機能）。無いとき・強制中は undefined。呼び出しのたびに評価する。 */
   readonly real: () => any;
@@ -137,9 +141,10 @@ export class PseudoMpurse {
     return real ? real.counterBlock(method, params) : this.deps.cb.cb(method, params);
   }
 
+  /** API v1 は廃止された（monapablock は中継しない）。名前は互換のために残し、本物が無ければ `{ error }` で reject する。 */
   counterParty(method: string, params: unknown): Promise<any> {
     const real = this.deps.real();
-    return real ? real.counterParty(method, params) : this.deps.cb.cp(method, params);
+    return real ? real.counterParty(method, params) : Promise.reject({ error: COUNTERPARTY_RETIRED });
   }
 
   /**
