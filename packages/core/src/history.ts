@@ -89,7 +89,7 @@ function parseTx(v: unknown): Tx | null {
   return { time, inputs, outputs, hasData, confirmations };
 }
 
-type Client = Pick<Counterblock, 'cb' | 'cp'>;
+type Client = Pick<Counterblock, 'cb' | 'cp' | 'v2' | 'apiVersion'>;
 
 async function fetchBatches(client: Client, txids: readonly string[], out: Map<string, Tx>): Promise<void> {
   for (let i = 0; i < txids.length; i += BATCH) {
@@ -167,6 +167,8 @@ interface Send {
   readonly asset: string;
   readonly quantity: bigint;
   readonly block: number | null;
+  /** ブロックの時刻（API v2 の行にある。v1 は無いので `get_blocks` で取る）。 */
+  readonly time: number | null;
 }
 
 const SENDS_FILTER = (address: string) => ({
@@ -176,11 +178,13 @@ const SENDS_FILTER = (address: string) => ({
   order_dir: 'desc',
 });
 
-function fetchSends(client: Client, address: string, limit: number): Promise<unknown> {
+/** そのアドレスが送った・受け取った MP の送金（新しい順に `limit` 件。API v2 は `/addresses/<a>/sends`、v1 は `get_sends`）。 */
+async function fetchSends(client: Client, address: string, limit: number): Promise<unknown> {
+  if ((await client.apiVersion()) === 'v2') return client.v2(`/addresses/${encodeURIComponent(address)}/sends`, { limit, verbose: true });
   return client.cp('get_sends', { ...SENDS_FILTER(address), limit });
 }
 
-/** `get_sends` の行を、txid ごとにまとめる（無効な送金は除く）。 */
+/** 送金の行（`get_sends`・API v2 の `sends`）を、txid ごとにまとめる（無効な送金は除く）。 */
 function parseSends(rows: unknown): Map<string, Send[]> {
   const sends = new Map<string, Send[]>();
   for (const r of asArray(rows)) {
@@ -188,7 +192,14 @@ function parseSends(rows: unknown): Map<string, Send[]> {
     const quantity = typeof r['quantity'] === 'number' && Number.isSafeInteger(r['quantity']) ? BigInt(r['quantity']) : null;
     if (quantity === null || typeof r['source'] !== 'string' || typeof r['destination'] !== 'string' || typeof r['asset'] !== 'string') continue;
     const list = sends.get(r['tx_hash']) ?? [];
-    list.push({ source: r['source'], destination: r['destination'], asset: r['asset'], quantity, block: typeof r['block_index'] === 'number' ? r['block_index'] : null });
+    list.push({
+      source: r['source'],
+      destination: r['destination'],
+      asset: r['asset'],
+      quantity,
+      block: typeof r['block_index'] === 'number' ? r['block_index'] : null,
+      time: typeof r['block_time'] === 'number' ? r['block_time'] : null,
+    });
     sends.set(r['tx_hash'], list);
   }
   return sends;
@@ -260,11 +271,12 @@ function monaItem(txid: string, time: number | null, pending: boolean, address: 
 async function loadViaEsplora(client: Client, esplora: Esplora, address: string, limit: number, known: readonly HistoryItem[]): Promise<HistoryItem[]> {
   const txs = await esplora.addressTxs(address, limit);
   const sends = parseSends(await fetchSends(client, address, limit));
-  if (txs.length === 0 && sends.size === 0) return [];
+  if (txs.length === 0 && sends.size === 0) return stillPending(client, known.filter((i) => i.pending));
   const inEsplora = new Set(txs.map((t) => t.txid));
   const extra = [...sends].filter(([txid]) => !inEsplora.has(txid));
   const divisible = await fetchDivisible(client, [...sends.values()].flat().map((s) => s.asset));
-  const blockTimes = await fetchBlockTimes(client, [...new Set(extra.flatMap(([, list]) => list.flatMap((s) => (s.block === null ? [] : [s.block]))))]);
+  // 時刻の無い行（v1）だけ、ブロックの時刻を取る
+  const blockTimes = await fetchBlockTimes(client, [...new Set(extra.flatMap(([, list]) => list.flatMap((s) => (s.block === null || s.time !== null ? [] : [s.block]))))]);
   const local = new Map(known.filter((i) => i.pending).map((i) => [i.txid, i]));
   const entries: { height: number; item: HistoryItem }[] = txs.flatMap((t) => {
     const height = t.height ?? Infinity; // 未承認は先頭
@@ -276,11 +288,26 @@ async function loadViaEsplora(client: Client, esplora: Esplora, address: string,
     return item === null ? [] : [{ height, item }];
   });
   for (const [txid, list] of extra) {
-    const block = list.find((s) => s.block !== null)?.block ?? null;
-    if (block === null) continue;
-    entries.push({ height: block, item: assetItem(txid, blockTimes.get(block) ?? null, false, address, list, divisible) });
+    const first = list.find((s) => s.block !== null);
+    if (first === undefined || first.block === null) continue;
+    entries.push({ height: first.block, item: assetItem(txid, first.time ?? blockTimes.get(first.block) ?? null, false, address, list, divisible) });
   }
-  return entries.sort((a, b) => b.height - a.height).slice(0, limit).map((e) => e.item); // sort は安定（同じ高さは esplora の順）
+  const found = entries.sort((a, b) => b.height - a.height).slice(0, limit).map((e) => e.item); // sort は安定（同じ高さは esplora の順）
+  // esplora に出ない保存済みの未承認（承認済みだけを返す esplora もある）は、まだ未承認なら先頭に残す
+  const seen = new Set(found.map((i) => i.txid));
+  return [...(await stillPending(client, known.filter((i) => i.pending && !seen.has(i.txid)))), ...found];
+}
+
+/** 保存済みの未承認のうち、まだ未承認（`get_chain_txns_status` で承認数 0）のもの。確かめられなければ残さない。 */
+async function stillPending(client: Client, items: readonly HistoryItem[]): Promise<HistoryItem[]> {
+  if (items.length === 0) return [];
+  try {
+    const result: unknown = await client.cb('get_chain_txns_status', { txn_hashes: items.map((i) => i.txid) });
+    const waiting = new Set(asArray(result).flatMap((r) => (isObject(r) && typeof r['tx_hash'] === 'string' && !(Number(r['confirmations']) > 0) ? [r['tx_hash']] : [])));
+    return items.filter((i) => waiting.has(i.txid));
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -288,10 +315,12 @@ async function loadViaEsplora(client: Client, esplora: Esplora, address: string,
  * 取引の多いアドレスで重くならないよう、重い `search_raw_transactions`（全取引）は、時刻が要る取引（`known` に無い MONA だけの取引、
  * 保存済みの未承認）があるときだけ呼ぶ。新しい取引が無ければ、`get_chain_address_info` の 1 回で終わる。
  * `esplora` があれば esplora の経路（`loadViaEsplora`。`known` は保存済みの未承認の引き継ぎだけに使う）。
+ * esplora の無い経路は API v1（`search_raw_transactions` など）だけで、API v2 のサーバーでは `{ error: 'history needs esplora' }`。
  * （`get_raw_transactions` は MP の取引だけで、MONA だけの取引を含まず、内部で多数の問い合わせをするので使わない。12 章 V16）
  */
 export async function loadHistory(client: Client, address: string, limit = 20, known: readonly HistoryItem[] = [], esplora?: Esplora): Promise<HistoryItem[]> {
   if (esplora !== undefined) return loadViaEsplora(client, esplora, address, limit, known);
+  if ((await client.apiVersion()) === 'v2') throw { error: 'history needs esplora' };
   const info = await client.cb('get_chain_address_info', { addresses: [address], with_uxtos: false, with_last_txn_hashes: limit });
   const last = isObject(asArray(info)[0]) ? (asArray(info)[0] as Json)['last_txns'] : [];
   const confirmedIds = asArray(last).filter((t): t is string => typeof t === 'string' && TXID.test(t)).slice(0, limit);

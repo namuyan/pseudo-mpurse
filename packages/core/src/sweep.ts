@@ -131,6 +131,35 @@ const quantityOf = (v: unknown): bigint => {
 /** そのアドレスの状態をチェーンから読む（counterblock・counterparty）。 */
 export async function loadSweepState(cb: Counterblock, address: string): Promise<SweepState> {
   const monaSat = await cb.monaBalanceSat(address);
+  const rest = (await cb.apiVersion()) === 'v2' ? await loadV2(cb, address) : await loadV1(cb, address);
+  return { monaSat, ...rest, owned: [...rest.owned].sort((a, b) => (a.asset < b.asset ? -1 : a.asset > b.asset ? 1 : 0)) };
+}
+
+/** API v2 で読む。発行権は、現在の所有者（owner）が自分のアセット。 */
+async function loadV2(cb: Counterblock, address: string): Promise<Omit<SweepState, 'monaSat'>> {
+  const path = `/addresses/${encodeURIComponent(address)}`;
+  const balances = (await cb.v2All(`${path}/balances`))
+    .filter((r) => r['address'] === address && typeof r['asset'] === 'string' && r['asset'] !== 'MONA')
+    .map((r) => ({ asset: r['asset'] as string, quantity: quantityOf(r['quantity']) }));
+  const owned: OwnedAsset[] = (await cb.v2All(`${path}/assets/owned`))
+    .filter((r) => r['owner'] === address && typeof r['asset'] === 'string')
+    .map((r) => ({
+      asset: r['asset'] as string,
+      longname: typeof r['asset_longname'] === 'string' ? r['asset_longname'] : '',
+      divisible: r['divisible'] === true,
+      listed: r['listed'] === true,
+      reassignable: r['reassignable'] === true,
+      vendable: r['vendable'] === true,
+      fungible: r['fungible'] !== false,
+      description: typeof r['description'] === 'string' ? r['description'] : '',
+    }));
+  const orders: unknown = await cb.v2(`${path}/orders`, { status: 'open', limit: 1 });
+  const dispensers: unknown = await cb.v2(`${path}/dispensers`, { status: 'open', limit: 1 });
+  return { balances, owned, openOrders: Array.isArray(orders) && orders.length > 0, openDispensers: Array.isArray(dispensers) && dispensers.length > 0 };
+}
+
+/** API v1（`proxy_to_counterpartyd` のテーブル）で読む。 */
+async function loadV1(cb: Counterblock, address: string): Promise<Omit<SweepState, 'monaSat'>> {
   const balances = (await table(cb, 'balances', [{ field: 'address', op: '==', value: address }]))
     .filter((r) => r['address'] === address && typeof r['asset'] === 'string' && r['asset'] !== 'MONA')
     .map((r) => ({ asset: r['asset'] as string, quantity: quantityOf(r['quantity']) }));
@@ -166,9 +195,8 @@ export async function loadSweepState(cb: Counterblock, address: string): Promise
   const orders = await cb.cp('get_orders', { filters: [{ field: 'source', op: '==', value: address }, { field: 'status', op: '==', value: 'open' }], filterop: 'AND', limit: 1 });
   const dispensers = await cb.cp('get_dispensers', { filters: [{ field: 'source', op: '==', value: address }, { field: 'status', op: '==', value: 0 }], filterop: 'AND', limit: 1 });
   return {
-    monaSat,
     balances,
-    owned: owned.sort((a, b) => (a.asset < b.asset ? -1 : a.asset > b.asset ? 1 : 0)),
+    owned,
     openOrders: Array.isArray(orders) && orders.length > 0,
     openDispensers: Array.isArray(dispensers) && dispensers.length > 0,
   };
@@ -248,8 +276,7 @@ const satToAmount = (sat: number): string => `${Math.floor(sat / 1e8)}.${String(
 export async function buildSweepStep(cb: Counterblock, step: SweepStep, ctx: SweepContext, monaSat?: number): Promise<BuiltStep> {
   const { selfHash, selfType, feePerKb } = checkContext(ctx);
   if (step.kind === 'send' && (step.quantity <= 0n || step.quantity > BigInt(Number.MAX_SAFE_INTEGER))) return fail('invalid quantity');
-  const common = { fee_per_kb: feePerKb, allow_unconfirmed_inputs: true, extended_tx_info: true, disable_utxo_locks: false };
-  let created: unknown;
+  let hex: string;
   switch (step.kind) {
     case 'mona': {
       if (monaSat === undefined) return fail('the MONA balance is required');
@@ -260,23 +287,14 @@ export async function buildSweepStep(cb: Counterblock, step: SweepStep, ctx: Swe
       return { step, tx: built.tx, amountSat, prevouts: built.prevouts ?? [] };
     }
     case 'mp-sweep':
-      created = await cb.cp('create_sweep', { source: ctx.source, destination: ctx.destination, flags: SWEEP_FLAGS, memo: null, ...common });
+      ({ hex } = await cb.compose(ctx.source, 'sweep', { destination: ctx.destination, flags: SWEEP_FLAGS }, feePerKb, true));
       break;
     case 'send':
-      created = await cb.cp('create_send', {
-        source: ctx.source,
-        destination: ctx.destination,
-        asset: step.asset,
-        quantity: Number(step.quantity),
-        memo: null,
-        memo_is_hex: false,
-        ...common,
-      });
+      ({ hex } = await cb.compose(ctx.source, 'send', { destination: ctx.destination, asset: step.asset, quantity: Number(step.quantity) }, feePerKb, true));
       break;
     case 'transfer': {
       const o = step.owned;
-      created = await cb.cp('create_issuance', {
-        source: ctx.source,
+      ({ hex } = await cb.compose(ctx.source, 'issuance', {
         asset: o.asset,
         quantity: 0,
         divisible: o.divisible,
@@ -286,13 +304,10 @@ export async function buildSweepStep(cb: Counterblock, step: SweepStep, ctx: Swe
         reassignable: o.reassignable,
         vendable: o.vendable,
         fungible: o.fungible,
-        ...common,
-      });
+      }, feePerKb, true));
       break;
     }
   }
-  const hex = (created as { tx_hex?: unknown } | null)?.tx_hex;
-  if (typeof hex !== 'string') return fail('unexpected create response');
   const inspected = await inspectRaw(cb, hex, { network: ctx.network, selfHash, selfType, allowSweep: step.kind === 'mp-sweep' });
   checkSweepIntent(inspected, step, ctx.destination);
   return { step, tx: inspected.tx, inspected };
@@ -317,14 +332,9 @@ export async function broadcastSweepStep(cb: Pick<Counterblock, 'sendTx'>, signe
   if (sent.tx_hash !== signed.txid) fail(`txid mismatch (sent ${signed.txid}, server returned ${String(sent.tx_hash)})`);
 }
 
-/** ノードのブロック高（`get_running_info` の `bitcoin_block_count`。無ければ `last_block.block_index`）。取れなければ null。 */
-export async function blockHeight(cb: Pick<Counterblock, 'cp'>): Promise<number | null> {
-  const r: unknown = await cb.cp('get_running_info', {});
-  if (typeof r !== 'object' || r === null) return null;
-  const info = r as Row;
-  if (typeof info['bitcoin_block_count'] === 'number') return info['bitcoin_block_count'];
-  const last = info['last_block'];
-  return typeof last === 'object' && last !== null && typeof (last as Row)['block_index'] === 'number' ? ((last as Row)['block_index'] as number) : null;
+/** ノードのブロック高（`get_chain_block_height`）。取れなければ null。 */
+export function blockHeight(cb: Pick<Counterblock, 'blockHeight'>): Promise<number | null> {
+  return cb.blockHeight();
 }
 
 /** 取引の承認数（`get_chain_txns_status`）。見つからなければ null（未送信・破棄）。 */

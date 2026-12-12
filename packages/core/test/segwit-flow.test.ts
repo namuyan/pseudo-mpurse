@@ -46,7 +46,7 @@ function unsigned(outputs: TxOutput[], shape: 'v9' | 'v11', inputs = 1): string 
 interface Rec { method: string; params: any }
 function server(createResult: unknown, log: Rec[] = []): Counterblock {
   const f: FetchLike = async (_u, init) => {
-    const body = JSON.parse(init.body);
+    const body = JSON.parse(init!.body);
     const method = body.method === 'proxy_to_counterpartyd' ? body.params.method : body.method;
     log.push({ method, params: body.params });
     let result: unknown;
@@ -57,7 +57,7 @@ function server(createResult: unknown, log: Rec[] = []): Counterblock {
     else if (body.method === 'broadcast_tx') result = txid(parseTx(body.params.signed_tx_hex, { witness: true }));
     return { json: async () => ({ jsonrpc: '2.0', id: 0, result }) };
   };
-  return new Counterblock('http://x', f);
+  return new Counterblock('http://x', f, { version: 'v1' });
 }
 
 const base: SendParams = { network: 'mainnet', source: SRC, destination: DST_LEGACY, asset: 'MONA', amount: '0.5', feeRate: 200 };

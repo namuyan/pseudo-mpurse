@@ -1,13 +1,13 @@
-// `sendAsset` の処理（05 章）: 数量の変換 → `create_send` → 署名 → `broadcast_tx`。
+// `sendAsset` の処理（05 章）: 数量の変換 → 取引の組み立て（API v2 の compose・v1 の `create_send`） → 署名 → `broadcast_tx`。
 //
-// `create_send` が返す tx は、サーバーが組み立てたもので、信用しない。署名の前に、
+// サーバーが返す未署名の tx は、サーバーが組み立てたもので、信用しない。署名の前に、
 //  1. 出力の形（`checkSendOutputs`）: 宛先・自分（おつり）・データ運搬（OP_RETURN・multisig）だけで、宛先への金額が依頼どおり
 //  2. 生の取引と同じ判定（`verifyTx`。07 章）: 入力がすべて送り元のアドレス（P2PKH か P2WPKH）、説明のつかない出力が無い、手数料が上限内
 //  3. 依頼との照合（`checkSendIntent`）: MONA の送金にデータが無い。アセットの送金は、埋め込まれた Monaparty のメッセージが
 //     依頼と同じアセット・数量・送り先・メモの送金で、ほかへは払わない
 // を確かめる（`buildSend`）。2 と 3 が無いと、サーバーは、形だけ合った別の中身（別のアセットを第三者へ送るメッセージ、
 // おつりを減らして手数料に回した取引）に署名させられる。
-// 前の出力（金額）は、元の取引を `getrawtransaction_batch` で取り、txid をハッシュで照合してから読む（`raw.ts` の `loadPrevOuts`。
+// 前の出力（金額）は、元の取引を取り寄せ（API v2 の取引・v1 の `getrawtransaction_batch`）、txid をハッシュで照合してから読む（`raw.ts` の `loadPrevOuts`。
 // 金額をサーバーの申告のまま使うと、2 の手数料の検査をすり抜けられる）。「全額」の探索のように何度も試すところは、
 // 1 だけを確かめる `estimateSendFee` を使う（**その結果には署名しない**）。
 //
@@ -53,7 +53,7 @@ export interface BuiltSend {
   readonly txHex: string;
   /** 手数料（satoshi）。`buildSend` は、入力の金額 − 出力の金額で計算した値（サーバーの申告ではない）。`estimateSendFee` はサーバーの見積もり。 */
   readonly fee: number;
-  /** `create_send` に渡した数量（最小単位）。 */
+  /** 組み立てに渡した数量（最小単位）。 */
   readonly quantity: number;
   /** 照合済みの前の出力（入力と同じ順。`buildSend` だけ）。署名で使う。 */
   readonly prevouts?: readonly PrevOut[];
@@ -233,7 +233,7 @@ export function checkSendIntent(v: Verdict, intent: SendIntent): void {
   if (v.flow.dataTotal > MAX_SEND_DATA_TOTAL_SAT) return fail('unexpected data outputs');
 }
 
-/** `create_send` を呼び、応答の形と、出力の形（`checkSendOutputs`）を確かめる。 */
+/** 取引を組み立て（API v2 の compose/send、v1 の create_send）、出力の形（`checkSendOutputs`）を確かめる。 */
 async function createChecked(
   cb: Counterblock,
   params: SendParams,
@@ -243,19 +243,15 @@ async function createChecked(
   const c = await checkParams(cb, params, options);
   // 宛先は正規の表記で渡す（bech32 は小文字。QR などの大文字の表記も受け付けるが、サーバーには小文字で渡す）
   const destination = encodeAddress(c.destination.hash, c.destination.type, params.network);
-  const result = await cb.createSend(params.source, destination, params.asset, c.quantity, c.memo, c.memoIsHex, c.feePerKb, disableUtxoLocks);
-  const txHex: unknown = result?.tx_hex;
-  const fee: unknown = result?.btc_fee;
-  if (typeof txHex !== 'string' || typeof fee !== 'number' || !Number.isSafeInteger(fee) || fee < 0) {
-    return fail('unexpected create_send response');
-  }
+  const memo = c.memo === '' ? {} : { memo: c.memo, memo_is_hex: c.memoIsHex };
+  const { hex: txHex, fee } = await cb.compose(params.source, 'send', { destination, asset: params.asset, quantity: c.quantity, ...memo }, c.feePerKb, !disableUtxoLocks);
   const tx = parseTx(txHex, { witness: true }); // segwit の送り元: 9.x は置き場所の witness を付ける（中身があれば判定が拒否する）
   checkSendOutputs(tx, { source: c.source, destination: c.destination, asset: params.asset, quantity: c.quantity });
   return { tx, txHex, fee, quantity: c.quantity, checked: c };
 }
 
 /**
- * 手数料の見積もりだけを取る（`create_send` で試しの tx を作り、サーバーの見積もりを返す。UTXO はロックしない）。
+ * 手数料の見積もりだけを取る（試しの tx を組み立て、サーバーの見積もりを返す。UTXO はロックしない）。
  * 「全額」の探索のように、何度も試すところで使う。前の出力を取らないので、**この結果の tx には署名しない**（署名するのは `buildSend` の結果だけ）。
  */
 export async function estimateSendFee(cb: Counterblock, params: SendParams, options: Pick<SendOptions, 'height'> = {}): Promise<number> {
@@ -263,7 +259,7 @@ export async function estimateSendFee(cb: Counterblock, params: SendParams, opti
 }
 
 /**
- * 未署名の送金 tx を作り（`create_send`）、署名してよいかを確かめる。画面での確認・手数料の表示と、送金に使う。
+ * 未署名の送金 tx を作り（`Counterblock.compose`）、署名してよいかを確かめる。画面での確認・手数料の表示と、送金に使う。
  * 既定では UTXO をロックしない（`disable_utxo_locks: true`）。
  * 返す `fee` は、入力の金額 − 出力の金額（入力の金額は、ハッシュを確かめた元の取引から読む。サーバーの申告は使わない）。
  */

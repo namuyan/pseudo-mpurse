@@ -66,7 +66,7 @@ const toTaproot: TxOutput[] = [{ value: 10_000_000n, script: p2trScript(OUTPUT_K
 
 function server(log: string[]): Counterblock {
   const f: FetchLike = async (_u, init) => {
-    const body = JSON.parse(init.body);
+    const body = JSON.parse(init!.body);
     const method = body.method === 'proxy_to_counterpartyd' ? body.params.method : body.method;
     log.push(method);
     let result: unknown = null;
@@ -74,7 +74,7 @@ function server(log: string[]): Counterblock {
     else if (method === 'create_send') result = { tx_hex: unsigned(toTaproot), btc_fee: 1 };
     return { json: async () => ({ jsonrpc: '2.0', id: 0, result }) };
   };
-  return new Counterblock('http://x', f);
+  return new Counterblock('http://x', f, { version: 'v1' });
 }
 
 for (const network of ['mainnet', 'testnet'] as const) {
