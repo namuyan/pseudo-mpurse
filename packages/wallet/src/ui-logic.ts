@@ -385,3 +385,22 @@ export function sweepFeeEstimateSat(steps: readonly { readonly kind: string }[],
 export function accountLabel(a: { readonly name: string; readonly type?: 'p2pkh' | 'p2wpkh' }): string {
   return a.type === 'p2wpkh' ? `${a.name} [SegWit]` : a.name;
 }
+
+/**
+ * 未承認の MONA の増減の表示（`+0.1`・`-0.1`）。0（`0`・`0.00000000` など）や読めないものは null（表示しない）。
+ * 値は `get_chain_address_info` の `unconfirmedBalance`（mempool で受け取った分 − 使った分）。
+ */
+export function pendingMonaText(unconfirmed: string): string | null {
+  const t = unconfirmed.trim();
+  if (!/^-?\d+(\.\d+)?$/u.test(t) || /^-?0+(\.0+)?$/u.test(t)) return null;
+  return t.startsWith('-') ? t : `+${t}`;
+}
+
+/**
+ * 未承認の増減だけがあって、まだ残高の一覧に無いアセット（受け取り中の新しいアセットや、残高 0 の XMP）。数量は 0 として並べる。
+ * `held` は全件の残高（`getAllBalances`。ページに分けて取る前の一覧）。
+ */
+export function pendingOnlyAssets(held: readonly { readonly asset?: unknown; readonly quantity?: unknown }[], deltas: ReadonlyMap<string, string>): AssetBalance[] {
+  const have = new Set(held.filter((b) => Number(b.quantity) > 0).map((b) => String(b.asset)));
+  return [...deltas.keys()].filter((a) => a !== 'MONA' && !have.has(a)).map((asset) => ({ asset, quantity: '0' }));
+}

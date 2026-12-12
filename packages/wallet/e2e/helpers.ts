@@ -34,7 +34,7 @@ interface MockOptions {
   readonly used?: ReadonlySet<string>;
   /** 呼ばれたメソッドの記録（JSON-RPC はメソッド名、v1 は `cp:<メソッド>`、v2 は `v2:<パス>`（アドレスは除く）、esplora・IPFS は `esplora`・`ipfs`）。 */
   readonly calls?: string[];
-  /** true にすると、残高の問い合わせに答えない（API が死んでいる状態）。 */
+  /** true にすると、API（`/api`・`/v2/`）のどの問い合わせにも答えない（API が死んでいる状態）。 */
   readonly hang?: boolean;
   /** ブロードキャストされた tx。 */
   readonly broadcast?: string[];
@@ -48,6 +48,8 @@ interface MockOptions {
   /** サブアセット 1 つを持っている（API ではアセット ID `A` + 数字。表示名 `longname`・説明 `description`）。 */
   readonly sub?: { readonly asset: string; readonly longname: string; readonly description: string };
   readonly history?: (me: string) => { txids: string[]; txs: Record<string, unknown>; sends: unknown[]; mempool?: string[]; search?: unknown[] };
+  /** 未承認（mempool）: MONA の未承認の増減（satoshi）と、API v2 の `/addresses/mempool` のイベント。 */
+  readonly pending?: { readonly unconfirmedSat?: number; readonly events?: (me: string) => unknown[] };
 }
 
 /** 履歴の画面で、esplora が落ちているときの警告に答えて、従来の経路（Counterblock）で取得する。 */
@@ -109,6 +111,7 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
     const req = route.request();
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     if (opts.v1) return route.fulfill({ status: 404, headers: cors, body: 'Not Found' });
+    if (opts.hang) return; // API が死んでいる（monapablock は /api と /v2 が同じサーバー。どれも応答しない）
     const url = new URL(req.url());
     const parts = url.pathname.replace(/^\/v2\/?/u, '').split('/').filter((p) => p !== '').map(decodeURIComponent);
     const q = Object.fromEntries(url.searchParams);
@@ -128,6 +131,8 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
       }
       case 'addresses/sends':
         return route.fulfill(json({ result: opts.history?.(address).sends ?? [], next_cursor: null }));
+      case 'addresses/mempool':
+        return route.fulfill(json({ result: opts.pending?.events?.(q['addresses'] ?? '') ?? [], next_cursor: null }));
       default:
         return route.fulfill(json({ result: [], next_cursor: null })); // 引っ越しの計画（アセット・発行権なし）・mempool
     }
@@ -137,7 +142,7 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     const body = JSON.parse(req.postData() ?? '{}') as { method: string; params: any };
     opts.calls?.push(body.method === 'proxy_to_counterpartyd' ? `cp:${body.params.method}` : body.method);
-    if (opts.hang && (body.method === 'get_chain_address_info' || body.method === 'get_normalized_balances')) return; // 応答しない
+    if (opts.hang) return; // 応答しない（API が死んでいる）
     let result: unknown = null;
     // monapablock は API v1 を中継しない（実サーバーと同じエラー）
     if (body.method === 'proxy_to_counterpartyd' && !opts.v1) {
@@ -150,7 +155,7 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
       case 'get_chain_address_info':
         result = (body.params.addresses as string[]).map((addr) => ({
           addr,
-          info: { balanceSat: 123_456_789, unconfirmedBalanceSat: 0 },
+          info: { balanceSat: 123_456_789, unconfirmedBalanceSat: opts.pending?.unconfirmedSat ?? 0 },
           last_txns: opts.history ? opts.history(addr).txids : opts.used?.has(addr) ? ['aa'] : [],
         }));
         if (opts.history) historyAddress = (body.params.addresses as string[])[0]!;

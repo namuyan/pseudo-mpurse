@@ -1,7 +1,7 @@
 // ホーム・受け取り・送金・メッセージ署名の画面。残高は API から取得するので、どちらの文脈でも見られる。
 import { hasSweepJob } from './sweep.tsx';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { monacardCid, type RawBalance } from '@pseudo-mpurse/core';
+import { formatDelta, loadPendingAssets, monacardCid, type RawBalance } from '@pseudo-mpurse/core';
 import type { SendAssetParams } from '@pseudo-mpurse/protocol';
 import type { AccountInfo } from '../../accounts.ts';
 import { describeError, type ErrorText } from '../../errors.ts';
@@ -14,7 +14,7 @@ import { toDataUrl } from '../../thumbnail-shrink.ts';
 import type { CardAsset } from '../../thumbnails.ts';
 import {
   accountLabel,
-  amountText, ASSET_SEARCH_MIN, ASSET_SELECT_MAX, assetLabel, assetList, assetNote, searchAssets, DEFAULT_FEE_RATE, escapeInvisible, monaToSat, parsePayment, paymentAsset, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
+  amountText, pendingMonaText, pendingOnlyAssets, ASSET_SEARCH_MIN, ASSET_SELECT_MAX, assetLabel, assetList, assetNote, searchAssets, DEFAULT_FEE_RATE, escapeInvisible, monaToSat, parsePayment, paymentAsset, remainingMona, satToMona, sendFormProblem, type AssetBalance, type MemoType, type SendForm,
   API_OFFLINE_AFTER_MS,
 } from '../../ui-logic.ts';
 import { counterblockLimiter } from '../../limiters.ts';
@@ -33,6 +33,10 @@ interface Balances {
   cards: CardAsset[];
   /** XMP・MONA を除く、持っているアセットの全件数（`assets` は、そのうち取得済みの分）。 */
   total: number;
+  /** 未承認（mempool）の Monaparty の増減（アセット名 → `+1.5` など。表示だけ。API v2 のときだけ）。 */
+  pending: ReadonlyMap<string, string>;
+  /** 未承認の増減だけがあって、まだ残高に無いアセット（数量 0 として並べる）。 */
+  pendingOnly: AssetBalance[];
 }
 
 /** 残高画面で、1 回に取るアセットの数（`get_assets_info` の 1 回分）。 */
@@ -92,8 +96,12 @@ function useBalances(address: string | undefined, options: { all?: boolean } = {
     (async () => {
       try {
         await assetInfo.ready; // 保存済みのアセットの情報を読んでから（読めていれば、アセットの情報の API は呼ばない）
+        // 未承認の増減（表示だけ。取れなければ null）。残高の表示は待たせず、届いたら足す
+        const pendingP = loadPendingAssets(cb, address);
         const list = await cb.getAllBalances(address);
         const info = await cb.getAddressInfo(address, list);
+        let pending: ReadonlyMap<string, string> = new Map();
+        let pendingOnly: AssetBalance[] = [];
         held.current = { address, list, pages: 0 };
         let page = await fetchPage(address, list, 1, 'progress.assets');
         let assets = rowsOf(page.data);
@@ -106,10 +114,18 @@ function useBalances(address: string | undefined, options: { all?: boolean } = {
           setState({
             address,
             complete,
-            balances: { mona: String(info.mona_balance), unconfirmed: String(info.unconfirmed_mona_balance), xmp: String(info.xmp_balance), assets, cards, total: page.total },
+            balances: { mona: String(info.mona_balance), unconfirmed: String(info.unconfirmed_mona_balance), xmp: String(info.xmp_balance), assets, cards, total: page.total, pending, pendingOnly },
           });
         };
         publish(assets.length >= page.total);
+        void pendingP.then((p) => {
+          if (!live() || p === null || p.deltas.size === 0) return;
+          const m = new Map<string, string>();
+          for (const [asset, q] of p.deltas) m.set(asset, formatDelta(q, p.divisible.get(asset) ?? true));
+          pending = m;
+          pendingOnly = pendingOnlyAssets(list, m);
+          publish(assets.length >= page.total);
+        });
         while (options.all === true && live() && assets.length < page.total) {
           page = await fetchPage(address, list, held.current.pages + 1, 'progress.moreAssets');
           held.current.pages++;
@@ -202,7 +218,8 @@ export function Home() {
   const thumbUrls = useThumbnails(data?.cards);
   if (!selected) return null;
   const link = explorerUrl(explorer, 'address', selected.address);
-  const assets = data ? assetList(data.xmp, data.assets) : [];
+  const assets = data ? [...assetList(data.xmp, data.assets), ...data.pendingOnly] : [];
+  const incoming = data ? [...data.pending.values()].some((v) => v.startsWith('+')) : false;
   return (
     <Screen title={t('nav.balance')}>
       {!data && !error && <Spinner progress={progress ?? { label: 'progress.balances', done: 0, total: 0 }} />}
@@ -228,6 +245,9 @@ export function Home() {
       {data && (
         <>
           <p class="mona-balance mono">{data.mona} Mona</p>
+          {pendingMonaText(data.unconfirmed) !== null && (
+            <p class="pending-line mono">{t('home.pendingMona', { amount: pendingMonaText(data.unconfirmed)! })}</p>
+          )}
           <h2>{t('home.assets')}</h2>
           {data.total > BALANCE_PAGE && <p class="muted">{t('home.assetCount', { total: String(data.total) })}</p>}
           {assets.length === 0 && <p class="muted">{t('home.noAssets')}</p>}
@@ -240,9 +260,13 @@ export function Home() {
                   {gate.context === 'app' && a.note !== undefined && a.note !== '' && <span class="asset-note">{a.note}</span>}
                 </span>
               </span>
-              <span class="mono">{a.quantity}</span>
+              <span class="quantity">
+                <span class="mono">{a.quantity}</span>
+                {data.pending.has(a.asset) && <span class="pending-line mono">{t('home.pendingAsset', { amount: data.pending.get(a.asset)! })}</span>}
+              </span>
             </div>
           ))}
+          {incoming && <p class="muted">{t('home.pendingNote')}</p>}
           {data.assets.length < data.total && (
             <button class="secondary" disabled={loading} onClick={more}>{loading ? t('common.loading') : t('home.moreAssets', { loaded: String(data.assets.length), total: String(data.total) })}</button>
           )}
