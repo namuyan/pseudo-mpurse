@@ -32,9 +32,10 @@ if (new URL(origin).origin !== origin) {
   throw new Error(`PSEUDO_MPURSE_WALLET_ORIGIN はオリジンだけを指定してください: ${origin}`);
 }
 
+// counterblock の JSON-RPC の URL（monapablock。同じオリジンの /v2 の API v2 も使う。シム 0.1.1 までは旧来の counterblock）
 const API_URLS = {
-  mainnet: 'https://monapa.electrum-mona.org/_api',
-  testnet: 'https://testnet-monapa.electrum-mona.org/_t_api',
+  mainnet: 'https://mb.monachaya.party/api',
+  testnet: 'https://mb-t.monachaya.party/api',
 };
 
 await build({

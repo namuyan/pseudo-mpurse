@@ -1,4 +1,4 @@
-// テスト用の部品: 偽の counterblock と、サービスの組み立て。
+// テスト用の部品: 偽の counterblock（API v1 として使う）と、サービスの組み立て。
 import { Counterblock, type FetchLike, type NetworkName } from '@pseudo-mpurse/core';
 import { WalletService } from '../src/wallet-service.ts';
 import type { GateState } from '../src/gate.ts';
@@ -12,7 +12,7 @@ export const BROWSER: GateState = { context: 'browser', request: false };
 export function fakeCb(used: ReadonlySet<string> = new Set(), handler?: (method: string, params: any) => unknown): { cb: Counterblock; calls: string[] } {
   const calls: string[] = [];
   const f: FetchLike = async (_u, init) => {
-    const body = JSON.parse(init.body);
+    const body = JSON.parse(init!.body);
     calls.push(body.method);
     let result: unknown;
     if (body.method === 'get_chain_address_info') {
@@ -22,7 +22,7 @@ export function fakeCb(used: ReadonlySet<string> = new Set(), handler?: (method:
     }
     return { json: async () => ({ jsonrpc: '2.0', id: 0, result }) };
   };
-  return { cb: new Counterblock('http://fake', f), calls };
+  return { cb: new Counterblock('http://fake', f, { version: 'v1' }), calls };
 }
 
 export function setup(

@@ -25,7 +25,7 @@ test('引っ越し: Mona の全額を送り、再読み込みの後は同じ取�
   await expect(page.getByText(/送りました: Mona の全額を送る/u)).toBeVisible({ timeout: 30_000 });
   expect(broadcast).toHaveLength(1);
   await expect(page.getByText('4000000 ブロックから開始し、現在 4000000 ブロック（+0 経過）です。')).toBeVisible();
-  expect(calls).toContain('cp:get_balances');
+  expect(calls).toContain('v2:addresses/balances');
 
   await page.reload();
   await page.locator('input[type=password]').fill(PASSWORD);

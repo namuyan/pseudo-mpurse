@@ -54,7 +54,8 @@ function createServices() {
   // サイトが開いたポップアップ（/connect/）だけが、要求を受け付ける。
   const broker = new RequestBroker(readEnvironment().entry === 'connect' ? window.opener : null);
   const session = new UnlockSession(settings.autoLockMs);
-  const cb = new Counterblock(API_URL, rateLimited(counterblockLimiter, (url, init) => fetch(url, { ...init, credentials: 'omit', referrerPolicy: 'no-referrer' })));
+  // API v1 / v2 は、最初に使うときに判定する（ネットワークは API v2 の応答と照合する）
+  const cb = new Counterblock(API_URL, rateLimited(counterblockLimiter, (url, init) => fetch(url, { ...init, credentials: 'omit', referrerPolicy: 'no-referrer' })), { network: NETWORK });
   // アセットの情報（公開情報）は、両方の文脈で保存する。API の呼び出しを減らすため。送金の検証では、分割の可否の照合にも使う
   const assetInfo = new AssetInfoDb(new IdbAssetInfoStore(NETWORK));
   const service = new WalletService({

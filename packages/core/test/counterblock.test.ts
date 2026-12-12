@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Counterblock, type FetchLike } from '../src/counterblock.ts';
+import { ApiError, fakeFetch, fakeServer, type Call } from './_server.ts';
 
 const ADDR = 'MTestAddress1';
 
 /** メソッドごとの `result` を返す偽のサーバー。送られた要求（JSON）を `log` に残す。 */
 function server(results: Record<string, unknown>, log: any[] = []): FetchLike {
   return async (_url, init) => {
-    const body = JSON.parse(init.body);
+    const body = JSON.parse(init!.body);
     log.push(body);
     if (body.method === 'get_assets_info') {
       const list: string[] = body.params.assetsList;
@@ -63,8 +64,8 @@ test('mp: balances — MONA・XMP を除き、名前順。ページ分割。divi
   assert.deepEqual(page2.data.map((d: any) => d.asset), ['ZZZ']);
 });
 
-test('mp: balance / asset / mempool', async () => {
-  const cb = new Counterblock('http://x', server(results));
+test('mp: balance / asset / mempool（v1 は get_mempool をアドレスで絞る）', async () => {
+  const cb = new Counterblock('http://x', server(results), { version: 'v1' });
   assert.deepEqual(await cb.mp('balance', { address: ADDR, asset: 'MONA' }), { address: ADDR, asset: 'MONA', quantity: '0.98568725' });
   assert.deepEqual(await cb.mp('balance', { address: ADDR, asset: 'AAA' }), { address: ADDR, asset: 'AAA', quantity: '2.50000000' });
   assert.deepEqual(await cb.mp('balance', { address: ADDR, asset: 'NONE' }), { address: ADDR, asset: 'NONE', quantity: '0.00000000' });
@@ -110,25 +111,105 @@ test('api の失敗: JSON でない・null・ネットワーク例外は { error
   await assert.rejects(new Counterblock('http://x', raw({ code: 1 })).cb('m', {}), { code: 1 });
 });
 
-test('cb / cp / createSend / getRawTransactions: 送る要求の形', async () => {
+test('cp / getRawTransactions（v1）: proxy_to_counterpartyd で送る要求の形', async () => {
   const log: any[] = [];
-  const cb = new Counterblock('http://x', server({ 'cp:create_send': { tx_hex: '01', btc_fee: 22600 }, 'cp:getrawtransaction_batch': {} }, log));
-  await cb.createSend('MA', 'MB', 'XMP', 150_000_000, 'memo', false, 101_000, true);
+  const cb = new Counterblock('http://x', server({ 'cp:getrawtransaction_batch': {} }, log), { version: 'v1' });
+  const [a, b] = ['ab'.repeat(32), 'cd'.repeat(32)];
+  await cb.getRawTransactions([a, b]);
   assert.deepEqual(log[0], {
     jsonrpc: '2.0', id: 0, method: 'proxy_to_counterpartyd',
-    params: {
-      method: 'create_send',
-      params: {
-        source: 'MA', destination: 'MB', asset: 'XMP', quantity: 150_000_000, memo: 'memo', memo_is_hex: false,
-        fee_per_kb: 101_000, allow_unconfirmed_inputs: true, extended_tx_info: true, disable_utxo_locks: true,
-      },
-    },
+    params: { method: 'getrawtransaction_batch', params: { txhash_list: [a, b], verbose: false } },
   });
-  await cb.getRawTransactions(['ab', 'cd']);
-  assert.deepEqual(log[1], {
-    jsonrpc: '2.0', id: 0, method: 'proxy_to_counterpartyd',
-    params: { method: 'getrawtransaction_batch', params: { txhash_list: ['ab', 'cd'], verbose: false } },
+  await assert.rejects(cb.getRawTransactions(['../x']), { error: 'Invalid argument' });
+});
+
+// ---- API の判定（v1 / v2）
+/** 判定の材料を答える偽のサーバー。`height`: get_chain_block_height、`v2`: /v2/ の result（undefined なら 404 相当）、`v1`: get_running_info が答えるか。 */
+function detecting(opts: { height?: unknown; v2?: unknown; v1?: boolean }, log: Call[] = []): FetchLike {
+  return fakeFetch(({ method }) => {
+    if (method === 'get_chain_block_height') return opts.height ?? 4186299;
+    if (method === '') return opts.v2 === undefined ? new ApiError('Not Found') : opts.v2;
+    if (method === 'get_running_info') return opts.v1 ? { last_block: {} } : new ApiError('proxy_to_counterpartyd is disabled');
+    return undefined;
+  }, log);
+}
+
+test('apiVersion: counterblock か → /v2/ が答えれば v2（ネットワークを照合）→ proxy_to_counterpartyd が答えれば v1 → どれも無ければエラー', async () => {
+  const log: Call[] = [];
+  const v2 = new Counterblock('https://mb.example/api', detecting({ v2: { server_ready: true, network: 'mainnet' } }, log), { network: 'mainnet' });
+  assert.equal(await v2.apiVersion(), 'v2');
+  assert.equal(await v2.apiVersion(), 'v2');
+  assert.deepEqual(log.map((c) => c.method), ['get_chain_block_height', '']); // 2 回目は判定し直さない
+  assert.equal(v2.v2Url, 'https://mb.example/v2');
+
+  assert.equal(await new Counterblock('https://cb.example/_api', detecting({ v1: true })).apiVersion(), 'v1');
+  await assert.rejects(new Counterblock('http://x/api', detecting({ v2: { network: 'testnet' } }), { network: 'mainnet' }).apiVersion(), { error: 'API network mismatch' });
+  await assert.rejects(new Counterblock('http://x/api', detecting({ height: 'x', v1: true })).apiVersion(), { error: 'Not a Counterblock API' });
+  await assert.rejects(new Counterblock('http://x/api', detecting({})).apiVersion(), { error: 'No Counterparty API' });
+  // /v2/ が JSON を返さない（404 の HTML・CORS で失敗）ときは v2 ではない
+  const html: FetchLike = async (url, init) => (init === undefined ? { json: async () => { throw new SyntaxError('html'); } } : detecting({ v1: true })(url, init));
+  assert.equal(await new Counterblock('http://x/api', html).apiVersion(), 'v1');
+});
+
+test('apiVersion: 失敗は覚えず、次の呼び出しで判定し直す', async () => {
+  let up = false;
+  const f: FetchLike = async (url, init) => (up ? detecting({ v2: { network: 'mainnet' } })(url, init) : Promise.reject(new TypeError('offline')));
+  const cb = new Counterblock('http://x/api', f);
+  await assert.rejects(cb.apiVersion(), { error: 'api dead' });
+  up = true;
+  assert.equal(await cb.apiVersion(), 'v2');
+});
+
+test('compose: v2 は compose を GET（手数料は sat/vbyte）、v1 は create_*（memo を省けないので null）。応答の形が違えば例外', async () => {
+  const v2: Call[] = [];
+  const c2 = fakeServer(() => ({ rawtransaction: '01', btc_fee: 22600, psbt: 'x' }), v2);
+  assert.deepEqual(await c2.compose('MA', 'send', { destination: 'MB', asset: 'XMP', quantity: 150_000_000, memo: undefined }, 101_000), { hex: '01', fee: 22600 });
+  assert.deepEqual(v2[0], {
+    method: 'compose/send',
+    params: { source: 'MA', destination: 'MB', asset: 'XMP', quantity: '150000000', sat_per_vbyte: '101', allow_unconfirmed_inputs: 'true', disable_utxo_locks: 'true', verbose: 'true' },
   });
+  const v1: Call[] = [];
+  const c1 = fakeServer(() => ({ tx_hex: '02', btc_fee: 1 }), v1, 'v1');
+  assert.deepEqual(await c1.compose('MA', 'send', { destination: 'MB', asset: 'XMP', quantity: 5 }, 101_000, true), { hex: '02', fee: 1 });
+  assert.deepEqual(v1[0], {
+    method: 'create_send',
+    params: { source: 'MA', destination: 'MB', asset: 'XMP', quantity: 5, memo: null, fee_per_kb: 101_000, allow_unconfirmed_inputs: true, extended_tx_info: true, disable_utxo_locks: false },
+  });
+  await c1.compose('MA', 'issuance', { asset: 'A', quantity: 0 }, 1000);
+  assert.equal('memo' in v1[1]!.params, false);
+  for (const bad of [{ rawtransaction: 1, btc_fee: 1 }, { rawtransaction: '01' }, { rawtransaction: '01', btc_fee: -1 }, null]) {
+    await assert.rejects(fakeServer(() => bad).compose('MA', 'send', {}, 1000), { error: 'Unexpected compose response' });
+  }
+});
+
+test('v2: エラーの応答（{ error }）はそのまま reject。JSON でない・ネットワーク例外は api dead。v2All は next_cursor をたどる', async () => {
+  await assert.rejects(fakeServer(() => new ApiError('insufficient funds')).v2('/x'), { error: 'insufficient funds' });
+  await assert.rejects(new Counterblock('http://x/api', raw('text')).v2('/x'), { error: 'api dead' });
+  const urls: string[] = [];
+  const f: FetchLike = async (url) => {
+    urls.push(url);
+    const body = url.includes('cursor=') ? { result: [{ n: 3 }], next_cursor: null } : { result: [{ n: 1 }, { n: 2 }], next_cursor: 9 };
+    return { json: async () => body };
+  };
+  assert.deepEqual(await new Counterblock('http://x/api', f).v2All('/addresses/MA/balances', { verbose: true }), [{ n: 1 }, { n: 2 }, { n: 3 }]);
+  assert.deepEqual(urls, ['http://x/v2/addresses/MA/balances?verbose=true&limit=1000', 'http://x/v2/addresses/MA/balances?verbose=true&limit=1000&cursor=9']);
+});
+
+test('v2: getRawTransactions は /bitcoin/transactions を 1 件ずつ。mempool は /addresses/mempool。blockHeight は get_chain_block_height', async () => {
+  const log: Call[] = [];
+  const id = 'ab'.repeat(32);
+  const cb = fakeServer(({ method, params }) => {
+    if (method === 'transaction') return { txid: params.txid, hex: '00' };
+    if (method === 'addresses/mempool') return [{ tx_hash: 'a' }, { tx_hash: 'b' }];
+    if (method === 'get_chain_block_height') return 4186299;
+    return undefined;
+  }, log);
+  assert.deepEqual(await cb.getRawTransactions([id]), { [id]: '00' });
+  const mem = await cb.mp('mempool', { address: ADDR, page: 2, limit: 1 });
+  assert.deepEqual([mem.total, mem.data], [2, [{ tx_hash: 'b' }]]);
+  assert.equal(await cb.blockHeight(), 4186299);
+  assert.deepEqual(log.map((c) => c.method), ['transaction', 'addresses/mempool', 'get_chain_block_height']);
+  assert.equal(log[1]!.params.addresses, ADDR);
 });
 
 test('要求は POST・JSON（Content-Type と URL）', async () => {
@@ -163,7 +244,7 @@ test('getBalances: 300 件を 50 件ずつ（`all` を渡せば残高は取り�
   const names = Array.from({ length: 120 }, (_, i) => `ASSET${String(i).padStart(3, '0')}`);
   const methods: string[] = [];
   const f: FetchLike = async (_url, init) => {
-    const body = JSON.parse(init.body);
+    const body = JSON.parse(init!.body);
     methods.push(body.method);
     const result =
       body.method === 'get_normalized_balances'

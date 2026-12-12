@@ -24,12 +24,15 @@ export const nonCompliant = vectors.wallets.find((w) => w.name.includes('non-com
 export const ADDRESS_0 = wallet.accounts[0]![0];
 export const ADDRESS_1 = wallet.accounts[1]![0];
 
-const API = /\/_t?_?api$/u;
+/** counterblock の JSON-RPC（monapablock の `/api`、旧来の `/_api`・`/_t_api`）。 */
+const API = /\/(_t_|_)?api$/u;
 
 interface MockOptions {
+  /** true にすると、旧来の counterblock（`/v2/` が無く、`proxy_to_counterpartyd` の API v1 を使う）。既定は monapablock（API v2。v1 は無効）。 */
+  readonly v1?: boolean;
   /** 取引があるアドレス（アカウントの探索）。 */
   readonly used?: ReadonlySet<string>;
-  /** 呼ばれたメソッドの記録。 */
+  /** 呼ばれたメソッドの記録（JSON-RPC はメソッド名、v1 は `cp:<メソッド>`、v2 は `v2:<パス>`（アドレスは除く）、esplora・IPFS は `esplora`・`ipfs`）。 */
   readonly calls?: string[];
   /** true にすると、残高の問い合わせに答えない（API が死んでいる状態）。 */
   readonly hang?: boolean;
@@ -52,11 +55,38 @@ export async function fallbackHistory(page: Page): Promise<void> {
   await page.getByRole('button', { name: '別の方法で取得する' }).click();
 }
 
-/** counterblock の API を、固定の応答でモックする（CORS のプリフライトにも答える）。 */
+/**
+ * 送金の組み立てのモック（v1 の `create_send`・v2 の `compose/send`）: 未署名の tx と、その入力の元の取引（`funds` に入れる。
+ * 送金の検証が v1 の `getrawtransaction_batch`・v2 の `/bitcoin/transactions/<txid>` で取る）。元の取引の出力は、出力の合計 + 手数料 22,600 sat。
+ */
+function composeSend(funds: Map<string, string>, source: string, destination: string, quantity: bigint): { hex: string; fee: number } {
+  const src = decodeAddress(source)!;
+  const dst = decodeAddress(destination)!;
+  const fund = {
+    version: 1,
+    lockTime: 0,
+    inputs: [{ txid: '99'.repeat(32), vout: 0, script: Uint8Array.of(0x51), sequence: 0xffffffff }],
+    outputs: [{ value: quantity + 50_000_000n + 22_600n, script: p2pkhScript(src.hash) }],
+  };
+  funds.set(txid(fund), serializeTxHex(fund));
+  const hex = serializeTxHex({
+    version: 1,
+    lockTime: 0,
+    inputs: [{ txid: txid(fund), vout: 0, script: p2pkhScript(src.hash), sequence: 0xffffffff }],
+    outputs: [
+      { value: quantity, script: p2pkhScript(dst.hash) },
+      { value: 50_000_000n, script: p2pkhScript(src.hash) },
+    ],
+  });
+  return { hex, fee: 22_600 };
+}
+
+/** API のサーバー（counterblock の JSON-RPC・API v2）・esplora・画像サーバーを、固定の応答でモックする（CORS のプリフライトにも答える）。 */
 export async function mockApi(context: BrowserContext, opts: MockOptions = {}): Promise<void> {
   let historyAddress = '';
-  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, OPTIONS' };
-  await context.route(/esplora\.electrum-mona\.org\/(testnet\/)?api\/address\//u, async (route) => {
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
+  const json = (body: unknown, status = 200) => ({ status, headers: cors, contentType: 'application/json', body: JSON.stringify(body) });
+  await context.route(/(esplora\.electrum-mona\.org\/(testnet\/)?api|mb(-t)?\.monachaya\.party\/esplora)\/address\//u, async (route) => {
     const headers = { 'access-control-allow-origin': '*' };
     const parts = new URL(route.request().url()).pathname.split('/');
     const me = decodeURIComponent(parts[parts.indexOf('address') + 1] ?? '');
@@ -72,8 +102,36 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
     if (image === null) return route.fulfill({ status: 404, headers, body: 'no' });
     return route.fulfill({ status: 200, headers, contentType: 'image/png', body: image });
   });
-  /** `create_send` の tx の入力が使う UTXO の、元の取引（txid → 16 進）。送金の検証（`getrawtransaction_batch`、verbose なし）が取る。 */
+  /** 送金の tx の入力が使う UTXO の、元の取引（txid → 16 進）。 */
   const funds = new Map<string, string>();
+  // API v2（monapablock）。v1 のサーバーには無い（404）
+  await context.route(/\/v2(\/|$)/u, async (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    if (opts.v1) return route.fulfill({ status: 404, headers: cors, body: 'Not Found' });
+    const url = new URL(req.url());
+    const parts = url.pathname.replace(/^\/v2\/?/u, '').split('/').filter((p) => p !== '').map(decodeURIComponent);
+    const q = Object.fromEntries(url.searchParams);
+    const address = parts[0] === 'addresses' && parts.length > 2 ? parts[1]! : '';
+    const path = parts[0] === 'bitcoin' ? 'bitcoin/transactions' : address ? ['addresses', ...parts.slice(2)].join('/') : parts.join('/');
+    opts.calls?.push(`v2:${path}`);
+    switch (path) {
+      case '':
+        return route.fulfill(json({ result: { server_ready: true, network: url.hostname.startsWith('mb-t.') ? 'testnet' : 'mainnet', version: '11.5.0' } }));
+      case 'bitcoin/transactions': {
+        const hex = funds.get(parts[2]!);
+        return route.fulfill(hex === undefined ? json({ error: 'No result returned' }, 400) : json({ result: { txid: parts[2], hex } }));
+      }
+      case 'addresses/compose/send': {
+        const { hex, fee } = composeSend(funds, address, q['destination']!, BigInt(q['quantity']!));
+        return route.fulfill(json({ result: { rawtransaction: hex, btc_fee: fee } }));
+      }
+      case 'addresses/sends':
+        return route.fulfill(json({ result: opts.history?.(address).sends ?? [], next_cursor: null }));
+      default:
+        return route.fulfill(json({ result: [], next_cursor: null })); // 引っ越しの計画（アセット・発行権なし）・mempool
+    }
+  });
   await context.route(API, async (route) => {
     const req = route.request();
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
@@ -81,7 +139,14 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
     opts.calls?.push(body.method === 'proxy_to_counterpartyd' ? `cp:${body.params.method}` : body.method);
     if (opts.hang && (body.method === 'get_chain_address_info' || body.method === 'get_normalized_balances')) return; // 応答しない
     let result: unknown = null;
+    // monapablock は API v1 を中継しない（実サーバーと同じエラー）
+    if (body.method === 'proxy_to_counterpartyd' && !opts.v1) {
+      return route.fulfill(json({ jsonrpc: '2.0', id: 0, error: { message: 'Server error', data: { message: 'proxy_to_counterpartyd is disabled: the legacy API v1 is off' } } }));
+    }
     switch (body.method) {
+      case 'get_chain_block_height':
+        result = 4_000_000;
+        break;
       case 'get_chain_address_info':
         result = (body.params.addresses as string[]).map((addr) => ({
           addr,
@@ -126,28 +191,8 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
           result = { bitcoin_block_count: 4_000_000 };
         } else if (body.params.method === 'create_send') {
           const p = body.params.params as { source: string; destination: string; quantity: number };
-          const src = decodeAddress(p.source)!;
-          const dst = decodeAddress(p.destination)!;
-          // この tx の入力の元の取引（上の `getrawtransaction_batch` が答える）: 出力の合計 + 手数料 22,600 sat
-          const fund = {
-            version: 1,
-            lockTime: 0,
-            inputs: [{ txid: '99'.repeat(32), vout: 0, script: Uint8Array.of(0x51), sequence: 0xffffffff }],
-            outputs: [{ value: BigInt(p.quantity) + 50_000_000n + 22_600n, script: p2pkhScript(src.hash) }],
-          };
-          funds.set(txid(fund), serializeTxHex(fund));
-          result = {
-            btc_fee: 22_600,
-            tx_hex: serializeTxHex({
-              version: 1,
-              lockTime: 0,
-              inputs: [{ txid: txid(fund), vout: 0, script: p2pkhScript(src.hash), sequence: 0xffffffff }],
-              outputs: [
-                { value: BigInt(p.quantity), script: p2pkhScript(dst.hash) },
-                { value: 50_000_000n, script: p2pkhScript(src.hash) },
-              ],
-            }),
-          };
+          const { hex, fee } = composeSend(funds, p.source, p.destination, BigInt(p.quantity));
+          result = { btc_fee: fee, tx_hex: hex };
         }
         break;
       case 'get_chain_txns_status':
@@ -158,7 +203,7 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
         result = txid(parseTx(body.params.signed_tx_hex));
         break;
     }
-    return route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: 0, result }) });
+    return route.fulfill(json({ jsonrpc: '2.0', id: 0, result }));
   });
 }
 

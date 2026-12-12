@@ -7,7 +7,7 @@ const addr = (i: number): string => `addr${i}`;
 /** `used` の index のアドレスだけ、取引がある偽のサーバー。呼び出しの記録つき。 */
 function server(used: number[], calls: any[] = []): Counterblock {
   const f: FetchLike = async (_u, init) => {
-    const body = JSON.parse(init.body);
+    const body = JSON.parse(init!.body);
     calls.push(body.params);
     const result = (body.params.addresses as string[]).map((a) => ({
       addr: a, info: {}, last_txns: used.includes(Number(a.slice(4))) ? ['ab'.repeat(32)] : [],
