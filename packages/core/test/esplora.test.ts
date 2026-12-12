@@ -170,7 +170,7 @@ test('履歴（v2）: アセットの送金は /addresses/<a>/sends（行の時�
   const received = { status: 'valid', tx_hash: id('e'), source: Y, destination: ME, asset: 'ZZZ', quantity: 5, block_index: 150, block_time: 2500 };
   const items = await loadHistory(v2Server(calls, [received]), ME, 20, [], es([]));
   assert.deepEqual(items.map((i) => [i.txid, i.time, i.legs.map((l) => l.amount)]), [[id('e'), 2500, ['5']]]);
-  assert.deepEqual(calls.map((c) => c.method), ['addresses/sends', 'get_assets_info']);
+  assert.deepEqual(calls.map((c) => c.method), ['addresses/sends', 'addresses/mempool', 'get_assets_info']); // 未承認の送金（mempool）も見る
   assert.deepEqual([calls[0]!.params.limit, calls[0]!.params.verbose], ['20', 'true']);
 });
 
@@ -184,4 +184,26 @@ test('履歴: esplora に出ない保存済みの未承認は、まだ未承認�
 
 test('履歴（v2）: esplora の無い経路（API v1 だけ）は使えない', async () => {
   await assert.rejects(loadHistory(v2Server([], []), ME, 20, []), { error: 'history needs esplora' });
+});
+
+test('履歴（v2）: 未承認の MP の送金（mempool のイベント）は、esplora に出なくても先頭に未承認として出す。esplora の未承認のデータ取引はアセットの行にする', async () => {
+  const [IN, OUT] = [id('7'), id('8')];
+  const mempool = [
+    { tx_hash: IN, event: 'ENHANCED_SEND', params: { source: Y, destination: ME, asset: 'ZZZ', quantity: 3, status: 'valid' } }, // 自分宛ての出力なし
+    { tx_hash: OUT, event: 'ENHANCED_SEND', params: { source: ME, destination: X, asset: 'XMP', quantity: 150000000, status: 'valid' } },
+    { tx_hash: id('9'), event: 'ENHANCED_SEND', params: { source: Y, destination: ME, asset: 'ZZZ', quantity: 1, status: 'invalid: insufficient funds' } },
+  ];
+  const server = fakeServer(({ method }) => {
+    if (method === 'addresses/sends') return [];
+    if (method === 'addresses/mempool') return mempool;
+    if (method === 'get_assets_info') return [{ asset: 'XMP', divisible: true }, { asset: 'ZZZ', divisible: false }];
+    return undefined;
+  });
+  const pendingData = { ...tx(OUT, [vin(ME)], [{ scriptpubkey_type: 'op_return', value: 0 }, vout(5000000, ME)]), status: { confirmed: false } };
+  const items = await loadHistory(server, ME, 20, [], es([pendingData, tx(A, [vin(ME)], [vout(10000000, X)], 1000)]));
+  assert.deepEqual(items.map((i) => [i.txid, i.pending, i.kind, i.direction, i.legs.map((l) => `${l.asset}:${l.amount}`).join()]), [
+    [OUT, true, 'asset', 'out', 'XMP:1.50000000'],
+    [IN, true, 'asset', 'in', 'ZZZ:3'],
+    [A, false, 'mona', 'out', 'MONA:0.10000000'],
+  ]);
 });

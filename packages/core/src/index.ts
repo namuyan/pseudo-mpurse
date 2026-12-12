@@ -107,3 +107,5 @@ export {
 } from './sweep.ts';
 export type { BuiltStep, OwnedAsset, SweepContext, SweepPlan, SweepState, SweepStep } from './sweep.ts';
 export type { Inspected } from './raw.ts';
+export { formatDelta, loadPendingAssets, summarizeMempool } from './pending.ts';
+export type { PendingAssets, PendingSend } from './pending.ts';

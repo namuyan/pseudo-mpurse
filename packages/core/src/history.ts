@@ -22,6 +22,7 @@
 
 import type { Esplora } from './esplora.ts';
 import type { Counterblock } from './counterblock.ts';
+import { loadPendingAssets, type PendingSend } from './pending.ts';
 
 export interface HistoryLeg {
   /** 相手のアドレス（送金は受取人、受取は送り主）。分からなければ ''。 */
@@ -89,7 +90,7 @@ function parseTx(v: unknown): Tx | null {
   return { time, inputs, outputs, hasData, confirmations };
 }
 
-type Client = Pick<Counterblock, 'cb' | 'cp' | 'v2' | 'apiVersion'>;
+type Client = Pick<Counterblock, 'cb' | 'cp' | 'v2' | 'v2All' | 'apiVersion'>;
 
 async function fetchBatches(client: Client, txids: readonly string[], out: Map<string, Tx>): Promise<void> {
   for (let i = 0; i < txids.length; i += BATCH) {
@@ -271,16 +272,18 @@ function monaItem(txid: string, time: number | null, pending: boolean, address: 
 async function loadViaEsplora(client: Client, esplora: Esplora, address: string, limit: number, known: readonly HistoryItem[]): Promise<HistoryItem[]> {
   const txs = await esplora.addressTxs(address, limit);
   const sends = parseSends(await fetchSends(client, address, limit));
-  if (txs.length === 0 && sends.size === 0) return stillPending(client, known.filter((i) => i.pending));
+  // 未承認の MP の送金（API v2 の mempool のイベント。取れなければ無し）。承認済みの行が先にあれば、そちらを使う
+  const pendingSends = await fetchPendingSends(client, address, sends);
+  if (txs.length === 0 && sends.size === 0 && pendingSends.size === 0) return stillPending(client, known.filter((i) => i.pending));
   const inEsplora = new Set(txs.map((t) => t.txid));
   const extra = [...sends].filter(([txid]) => !inEsplora.has(txid));
-  const divisible = await fetchDivisible(client, [...sends.values()].flat().map((s) => s.asset));
+  const divisible = await fetchDivisible(client, [...sends.values(), ...pendingSends.values()].flat().map((s) => s.asset));
   // 時刻の無い行（v1）だけ、ブロックの時刻を取る
   const blockTimes = await fetchBlockTimes(client, [...new Set(extra.flatMap(([, list]) => list.flatMap((s) => (s.block === null || s.time !== null ? [] : [s.block]))))]);
   const local = new Map(known.filter((i) => i.pending).map((i) => [i.txid, i]));
   const entries: { height: number; item: HistoryItem }[] = txs.flatMap((t) => {
     const height = t.height ?? Infinity; // 未承認は先頭
-    const sent = sends.get(t.txid);
+    const sent = sends.get(t.txid) ?? (t.pending ? pendingSends.get(t.txid) : undefined);
     if (sent !== undefined) return [{ height, item: assetItem(t.txid, t.time, t.pending, address, sent, divisible) }];
     const saved = t.pending ? local.get(t.txid) : undefined;
     if (saved !== undefined) return [{ height, item: saved }];
@@ -292,10 +295,25 @@ async function loadViaEsplora(client: Client, esplora: Esplora, address: string,
     if (first === undefined || first.block === null) continue;
     entries.push({ height: first.block, item: assetItem(txid, first.time ?? blockTimes.get(first.block) ?? null, false, address, list, divisible) });
   }
+  // esplora に出ない未承認の MP の送金（自分宛ての出力の無い enhanced_send・MPMA の受取など）は先頭に
+  for (const [txid, list] of pendingSends) {
+    if (!inEsplora.has(txid)) entries.push({ height: Infinity, item: assetItem(txid, null, true, address, list, divisible) });
+  }
   const found = entries.sort((a, b) => b.height - a.height).slice(0, limit).map((e) => e.item); // sort は安定（同じ高さは esplora の順）
   // esplora に出ない保存済みの未承認（承認済みだけを返す esplora もある）は、まだ未承認なら先頭に残す
   const seen = new Set(found.map((i) => i.txid));
   return [...(await stillPending(client, known.filter((i) => i.pending && !seen.has(i.txid)))), ...found];
+}
+
+/** 未承認の MP の送金（`Send` の形。承認済みの `sends` にある取引は除く）。API v1・失敗は空。 */
+async function fetchPendingSends(client: Client, address: string, confirmed: ReadonlyMap<string, readonly Send[]>): Promise<Map<string, Send[]>> {
+  const pending = await loadPendingAssets(client, address);
+  const out = new Map<string, Send[]>();
+  if (pending === null) return out;
+  for (const [txid, list] of pending.sends) {
+    if (!confirmed.has(txid)) out.set(txid, list.map((p: PendingSend) => ({ ...p, block: null, time: null })));
+  }
+  return out;
 }
 
 /** 保存済みの未承認のうち、まだ未承認（`get_chain_txns_status` で承認数 0）のもの。確かめられなければ残さない。 */
