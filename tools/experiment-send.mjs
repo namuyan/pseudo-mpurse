@@ -1,4 +1,4 @@
-// 実験用アカウントで、`buildSend`・`sendAsset` を実際の counterblock に通す（Phase 2 の実送金の確認）。
+// 実験用アカウントで、`buildSend`・`sendAsset` を実際の Counterblock（既定は monapablock）に通す（Phase 2 の実送金の確認）。
 //
 //   node tools/experiment-send.mjs balances
 //   node tools/experiment-send.mjs build <送信元> <宛先> <アセット> <数量> [--memo 文字列] [--fee 101]
@@ -10,15 +10,15 @@
 // 既定の `./experiment-accounts.tsv` の順に決める。ネットワークは `--network testnet`（既定は mainnet）。
 //
 // `build` は UTXO をロックしない（実際の tx の形・手数料・出力の検査の結果を見るだけ）。`send` は、実際に送る。
-// 呼び出しは 3.2 秒おく（counterblock は知り合いのサイト。30 回/分以下）。終了コード: 成功 0、失敗 1。
+// 呼び出しは 3.2 秒おく（サーバーのレート制限の内側。monapablock は /api 60 回/30 秒・/v2 30 回/30 秒）。終了コード: 成功 0、失敗 1。
 import { readFileSync } from 'node:fs';
 import {
   Counterblock, buildSend, classifyScript, privateKeyFromWif, sendAsset,
 } from '../packages/core/src/index.ts';
 
 const ENDPOINTS = {
-  mainnet: 'https://monapa.electrum-mona.org/_api',
-  testnet: 'https://testnet-monapa.electrum-mona.org/_t_api',
+  mainnet: 'https://mb.monachaya.party/api', // 旧来の Counterblock（API v1）なら https://monapa.electrum-mona.org/_api
+  testnet: 'https://mb-t.monachaya.party/api',
 };
 const PAUSE_MS = 3200;
 
