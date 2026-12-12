@@ -4,7 +4,8 @@ import type { NetworkName } from '@pseudo-mpurse/core';
 import { defaultApiUrl, defaultEsploraUrl, defaultIpfsUrl } from '../../config.ts';
 import { AUTO_LOCK_CHOICES, isApiUrl } from '../../settings.ts';
 import { EXTERNAL_LINKS } from '../../routes.ts';
-import type { MessageKey } from '../../i18n.ts';
+import { errorMessage, type MessageKey } from '../../i18n.ts';
+import { describeError } from '../../errors.ts';
 import { readEnvironment } from '../../context.ts';
 import { useApp } from '../app.ts';
 import { ErrorLine, ExternalLink, PersistLine, Screen, useAction, useStorage } from '../components.tsx';
@@ -40,8 +41,16 @@ function ConnectedSites() {
 
 /** ネットワークと API の URL。ネットワークごとに別のウォレット（Vault）を持つので、切り替えると読み込み直す。 */
 function NetworkSettings() {
-  const { t, settings, network, apiOffline, gate } = useApp();
+  const { t, settings, network, apiOffline, gate, cb } = useApp();
   const [selected, setSelected] = useState<NetworkName>(network);
+  // 今の接続（保存済みの URL）が API v2 か v1 か（判定は URL ごとに 1 回。Counterblock が覚えている）
+  const [version, setVersion] = useState<string>(t('settings.apiVersion.checking'));
+  useEffect(() => {
+    cb.apiVersion().then(
+      (v) => setVersion(t(v === 'v2' ? 'settings.apiVersion.v2' : 'settings.apiVersion.v1')),
+      (e: unknown) => setVersion(t('settings.apiVersion.failed', { message: errorMessage(t, describeError(e)) })),
+    );
+  }, [cb]);
   const [url, setUrl] = useState(settings.apiUrl(network) ?? '');
   const [bb, setBb] = useState(settings.esploraUrl(network) ?? '');
   const [ipfs, setIpfs] = useState(settings.ipfsUrl(network) ?? '');
@@ -84,6 +93,7 @@ function NetworkSettings() {
       </select>
       <label>{t('settings.api')}</label>
       <input class="mono" autocomplete="off" spellcheck={false} placeholder={defaultApiUrl(selected)} value={url} onInput={(e) => { setUrl(e.currentTarget.value); setInvalid(false); }} />
+      {selected === network && <p class="muted" data-testid="api-version">{version}</p>}
       <label>{t('settings.esplora')}</label>
       <input class="mono" autocomplete="off" spellcheck={false} placeholder={defaultEsploraUrl(selected)} value={bb} onInput={(e) => { setBb(e.currentTarget.value); setInvalid(false); }} />
       {showIpfs && (
