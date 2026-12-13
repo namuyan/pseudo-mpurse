@@ -2,13 +2,14 @@
 //
 // - 本物（拡張機能）が後から現れても動くよう、**各メソッドは呼び出し時に本物の有無を確かめ、あれば委譲する**（03 章 1）。
 // - 承認・署名の系は、ウォレットのポップアップへ取り次ぐ（`WalletClient`）。鍵・シード・パスワードは扱わない。
-// - 読み取り系（`mpchain`・`counterBlock`・`counterParty`）は、鍵が不要なので、サイトのオリジンから API へ直接つなぐ。
+// - 読み取り系（`mpchain`・`counterBlock`・`counterParty`・`counterPartyV2`）は、鍵が不要なので、サイトのオリジンから API へ直接つなぐ。
 
 import type { Counterblock } from '@pseudo-mpurse/core';
 import type { Method, Network } from '@pseudo-mpurse/protocol';
 import type { AddressCache } from './address-cache.ts';
 import type { WalletClient } from './client.ts';
 import type { ForceFlag, Log } from './debug.ts';
+import type { CounterpartyV2 } from './v2.ts';
 import { UpdateEmitter } from './emitter.ts';
 
 /** `pseudoInfo` の固定の部分（ビルド時の値と <script> の属性）。 */
@@ -36,6 +37,7 @@ export interface PseudoDeps {
   readonly client: Pick<WalletClient, 'request'>;
   readonly cache: AddressCache;
   readonly cb: Pick<Counterblock, 'cb' | 'cp' | 'mp'>;
+  readonly v2: Pick<CounterpartyV2, 'call'>;
   readonly version: string;
   /** 使うべき本物の `window.mpurse`（拡張機能）。無いとき・強制中は undefined。呼び出しのたびに評価する。 */
   readonly real: () => any;
@@ -140,6 +142,15 @@ export class PseudoMpurse {
   counterParty(method: string, params: unknown): Promise<any> {
     const real = this.deps.real();
     return real ? real.counterParty(method, params) : this.deps.cb.cp(method, params);
+  }
+
+  /**
+   * Counterparty の API v2（`<API のオリジン>/v2<path>`）を GET で呼び、応答の JSON（`{ result, next_cursor?, … }`）を返す。
+   * PseudoMpurse だけの追加。**拡張機能が居ても委譲しない**（拡張機能版には無い。`window.pseudoMpurse.counterPartyV2` で常に使える）。
+   * レート制限（HTTP 429）は、待ってやり直す（v2.ts）。
+   */
+  counterPartyV2(path: string, params?: Record<string, unknown>): Promise<any> {
+    return this.deps.v2.call(path, params);
   }
 
   /**

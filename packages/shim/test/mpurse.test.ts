@@ -76,6 +76,7 @@ function setup(real: any = undefined, userActive?: () => boolean) {
       cp: async (method) => { cbCalls.push(`cp:${method}`); return 2; },
       mp: async (method) => { cbCalls.push(`mp:${method}`); return 3; },
     },
+    v2: { call: async (path) => { cbCalls.push(`v2:${String(path)}`); return { result: 4 }; } },
     version: '9.9.9',
     real: () => real.current,
     ...(userActive ? { userActive } : {}),
@@ -143,7 +144,8 @@ test('読み取り系は、ウォレットを通さず API へつなぐ', async 
   assert.equal(await m.counterBlock('get_assets_info', {}), 1);
   assert.equal(await m.counterParty('get_balances', {}), 2);
   assert.equal(await m.mpchain('balance', {}), 3);
-  assert.deepEqual(cbCalls, ['cb:get_assets_info', 'cp:get_balances', 'mp:balance']);
+  assert.deepEqual(await m.counterPartyV2('/assets/XMP'), { result: 4 });
+  assert.deepEqual(cbCalls, ['cb:get_assets_info', 'cp:get_balances', 'mp:balance', 'v2:/assets/XMP']);
   assert.equal(requests.length, 0);
 });
 
@@ -171,10 +173,12 @@ test('本物（拡張機能）が現れたら、すべてのメソッドが本�
   await m.counterBlock('a', {});
   await m.counterParty('a', {});
   assert.equal(log.length, 8);
+  // counterPartyV2 は拡張機能版に無いので、本物が居ても PseudoMpurse が答える
+  assert.deepEqual(await m.counterPartyV2('/assets/XMP'), { result: 4 });
+  assert.deepEqual(cbCalls, ['v2:/assets/XMP']);
   assert.equal(log[1], 'sendAsset:a,b,1,no,');
   assert.deepEqual(m.updateEmitter, { real: true });
   assert.equal(requests.length, 0);
-  assert.equal(cbCalls.length, 0);
 });
 
 // ---- install: 本物の検出（03 章 1）
@@ -298,6 +302,7 @@ test('pseudoInfo と pseudoForce: 状態を読める。強制で委譲をやめ�
     client: { request: async () => ({ result: ADDR, address: ADDR }) },
     cache,
     cb: { cb: async () => 1, cp: async () => 2, mp: async () => 3 },
+    v2: { call: async () => ({}) },
     version: '0.1.0',
     real: () => (force.get() ? undefined : real),
     info: { protocol: 1, network: 'testnet', walletOrigin: WALLET, debug: true },

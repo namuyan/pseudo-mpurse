@@ -15,6 +15,7 @@ import { WalletClient } from './client.ts';
 import { install, type ReadyKind, type WindowLike } from './install.ts';
 import { PseudoMpurse } from './mpurse.ts';
 import { createOverlay } from './overlay.ts';
+import { CounterpartyV2 } from './v2.ts';
 
 const script = typeof document === 'undefined' ? null : document.currentScript;
 const network: Network = networkOf(script);
@@ -73,6 +74,12 @@ function start(): void {
   const force = new ForceFlag(shimInfo.walletOrigin, storage);
   // API v1 / v2 は、最初に使うときに判定する（monapablock は v2。`counterParty()` の API v1 の中継は、サーバーが拒否する）
   const cb = new Counterblock(shimInfo.apiUrl, (url, init) => fetch(url, { ...init, credentials: 'omit', referrerPolicy: 'no-referrer' }), { network: shimInfo.network });
+  // `counterPartyV2()`: 同じオリジンの API v2。429 は待ってやり直す
+  const v2 = new CounterpartyV2(shimInfo.apiUrl, {
+    fetch: (url) => fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' }),
+    sleep: (ms) => new Promise((resolve) => window.setTimeout(resolve, ms)),
+    log,
+  });
   const emit = (kind: ReadyKind): void => {
     log(`mpurse#ready: ${kind}`, kind === 'pseudo' && force.get() ? '（pseudoForce が有効）' : undefined);
     win.dispatchEvent(new CustomEvent('mpurse#ready', { detail: { kind, version: shimInfo.version, network: shimInfo.network } }));
@@ -82,7 +89,7 @@ function start(): void {
   const userActive = (): boolean => navigator.userActivation?.isActive === true;
   install(
     win,
-    (real, detected) => new PseudoMpurse({ client, cache, cb, version: shimInfo.version, real, userActive, info, detected, force, log }),
+    (real, detected) => new PseudoMpurse({ client, cache, cb, v2, version: shimInfo.version, real, userActive, info, detected, force, log }),
     emit,
     () => force.get(),
   );

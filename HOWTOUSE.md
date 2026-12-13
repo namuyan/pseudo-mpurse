@@ -171,7 +171,7 @@ Monakeys（Mpurse 互換の `window.mpurse`）に対応したサイトで、ア�
 |---|---|
 | HTTPS | 必須（ウォレットは、サイトから `/connect/` をポップアップで開きます） |
 | `Cross-Origin-Opener-Policy` | `same-origin-allow-popups`、`unsafe-none`、または未設定。**`same-origin` では動きません**（ポップアップから結果を返せないため） |
-| CSP | `script-src` にウォレットのオリジンを追加します。`mpchain()` / `counterBlock()` / `counterParty()` を使う場合は、`connect-src` に Counterblock の URL も追加します（シム 0.1.2 以降は `https://mb.monachaya.party`・Testnet は `https://mb-t.monachaya.party`。0.1.1 までは `https://monapa.electrum-mona.org`・`https://testnet-monapa.electrum-mona.org`） |
+| CSP | `script-src` にウォレットのオリジンを追加します。`mpchain()` / `counterBlock()` / `counterParty()` / `counterPartyV2()` を使う場合は、`connect-src` に API の URL も追加します（シム 0.2.0 以降は `https://mb.monachaya.party`・Testnet は `https://mb-t.monachaya.party`。0.1.1 までは `https://monapa.electrum-mona.org`・`https://testnet-monapa.electrum-mona.org`） |
 | 呼び出し方 | 承認・署名・送金のメソッドは、**クリックなどの利用者の操作の中で**呼んでください。ブラウザは、利用者の操作を伴わないポップアップをブロックします |
 | SegWit | 利用者が SegWit のアカウント（`mona1q…`）で接続することがあります。アドレスの形（`^M` などの検査）、メッセージの署名の検証（header 39〜42。BIP137）が対応しているか確かめてください |
 
@@ -179,9 +179,29 @@ Monakeys（Mpurse 互換の `window.mpurse`）に対応したサイトで、ア�
 
 拡張機能版 Mpurse と同じです（`getAddress`、`sendAsset`、`signMessage`、`signRawTransaction`、`sendRawTransaction`、`mpchain`、`counterBlock`、`counterParty`）。エラーの値も、拡張機能版に合わせています。
 
-- **読み取り系（`mpchain()`・`counterBlock()`・`counterParty()`）の接続先**: シム 0.1.2 以降は monapablock（Monaparty v11）の Counterblock 互換の API です。0.1.1 までは旧来の Counterblock（Monaparty v9）で、配信を続けます。
-- **`counterParty()`（API v1 の中継）**: monapablock は API v1 を中継しないため、シム 0.1.2 以降ではサーバーのエラーで reject されます。Monaparty の情報は、`counterBlock()` か、サーバーの API v2（`https://mb.monachaya.party/v2/…`）を直接使ってください。
-- `mpchain('mempool', …)` の `data` は、シム 0.1.2 以降は API v2 の mempool のイベントの形です。
+- **読み取り系（`mpchain()`・`counterBlock()`・`counterParty()`）の接続先**: シム 0.2.0 以降は monapablock（Monaparty v11）の Counterblock 互換の API です。0.1.1 までは旧来の Counterblock（Monaparty v9）で、配信を続けます（0.1.2 は欠番）。
+- **`counterParty()`（API v1 の中継）**: monapablock は API v1 を中継しないため、シム 0.2.0 以降ではサーバーのエラーで reject されます。Monaparty の情報は、`counterBlock()` か、`counterPartyV2()`（下）を使ってください。
+- `mpchain('mempool', …)` の `data` は、シム 0.2.0 以降は API v2 の mempool のイベントの形です。
+- `counterBlock()` は、メソッドの名前・引数・応答の形をほぼ保っていますが、counterwallet 用のメソッドなど、monapablock に無いものがあります（違いは monapablock の [MIGRATION.md](https://github.com/namuyan/monapablock/blob/main/docs/MIGRATION.md)）。
+
+#### `counterPartyV2(path, params)`（シム 0.2.0 以降。Monakeys だけ）
+
+Counterparty の API v2 を、シムのネットワークの API（`https://mb.monachaya.party/v2`・Testnet は `https://mb-t.monachaya.party/v2`）へ GET で呼びます。`counterParty()` の代わりに使います。
+
+```js
+// 拡張機能が居ても使えるように、window.pseudoMpurse から呼ぶ
+const r = await window.pseudoMpurse.counterPartyV2('/addresses/MAddr.../balances', { limit: 100 });
+r.result;       // 残高の配列
+r.next_cursor;  // 続きがあれば、次の呼び出しの params.cursor に渡す
+```
+
+- `path`: `/v2` の後ろのパス（先頭の `/v2` は付けても付けなくてもかまいません）。`.`・`..`、`?`・`#` などは使えません（`{ error: 'Invalid argument' }`）。
+- `params`: 問い合わせの値。文字列・数・真偽と、その配列（`,` でつないで送ります。`addresses` などの複数指定）。`undefined`・`null` の項目は送りません。
+- 戻り値: API v2 の応答の JSON そのもの（`{ result, next_cursor, result_count }` など）。
+- **レート制限**: サーバーは IP ごとに回数を制限しています（monapablock の既定は 30 秒に 30 回）。制限に当たると（HTTP 429）、2・4・8・16 秒待ってやり直し、それでも当たればサーバーの応答（`{ error: 'Too many requests: …' }`）で reject します。たくさん呼ぶ処理は、まとめて取れる API（`addresses` の複数指定など）を使ってください。
+- エラー: サーバーのエラーは応答の JSON（`{ error: '…' }`）、通信できないときは `{ error: 'api dead' }` で reject します。
+- GET だけです。取引の送信は `sendRawTransaction()`（署名して送る）か `mpchain('send_tx', …)`（署名済み）を使ってください。取引の組み立て（`/addresses/<アドレス>/compose/<種類>`）は GET で使え、できた取引は `signRawTransaction()` などに渡せます。
+- 拡張機能版 Mpurse には無いメソッドです。拡張機能が居ると `window.mpurse` は拡張機能なので、**`window.pseudoMpurse.counterPartyV2` を使ってください**（拡張機能の有無によらず、Monakeys が API v2 を呼びます）。
 
 - `getAddress()`: 承認済みのサイトでは、呼び方で動きが変わります。
   - **利用者の操作の中**（ログインのボタンなど。`navigator.userActivation.isActive` が真）: ポップアップを開いてウォレットに問い合わせます。利用者はロックを解除します。アカウントが前回と同じなら、確認なしで答えます。
@@ -217,7 +237,8 @@ Monakeys（Mpurse 互換の `window.mpurse`）に対応したサイトで、ア�
 | `window.mpurse.pseudoDisconnect()` | 保存したアドレスを消す（次の `getAddress()` は、ウォレットに問い合わせる）。ウォレット側の承認は残るので、アカウントが同じなら確認なしで答える。承認の取り消しは、ウォレットの設定の「接続済みのサイト」で行う。サイトのログアウトで呼ぶとよい |
 | `window.mpurse.pseudoInfo` | シムの状態（読み取り専用。下の [デバッグ](#デバッグ)） |
 | `window.mpurse.pseudoForce(on)` | 拡張機能があっても Monakeys を使う（開発・試験用。下の [デバッグ](#デバッグ)） |
-| `window.pseudoMpurse` | シムの本体。拡張機能が使われているとき（`window.mpurse` が拡張機能のとき）も、ここから上の 3 つを使える |
+| `window.pseudoMpurse.counterPartyV2(path, params)` | Counterparty の API v2 を呼ぶ（シム 0.2.0 以降。上の [`counterPartyV2`](#counterpartyv2path-paramsシム-020-以降monakeys-だけ)）。拡張機能が居ても使える |
+| `window.pseudoMpurse` | シムの本体。拡張機能が使われているとき（`window.mpurse` が拡張機能のとき）も、ここから上のものを使える |
 | `window` の `mpurse#ready` イベント | `event.detail.kind` が `'pseudo'` または `'extension'`。`event.detail.version`（シムの版）と `event.detail.network`（`'mainnet'` か `'testnet'`）も付く |
 
 ```js
