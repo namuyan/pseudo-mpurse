@@ -1,7 +1,7 @@
 // エラーの整形（05 章「`sendAsset` で実際に返る counterblock のエラー」）。**ウォレット自身の画面の表示だけ**に使う。
 // サイトへ reject する値は、参照実装との互換のため、整形せずそのまま返す。
 //
-// 入力は、`Error`（core・サービス層のもの）、`{ error: '…' }`、JSON-RPC の応答（`error.data.message` の中に JSON 文字列）、
+// 入力は、`Error`（core・サービス層のもの）、`{ error: '…' }`（API v2 のエラーもこの形）、JSON-RPC の応答（`error.data.message` の中に JSON 文字列）、
 // 文字列のいずれか。出力は、翻訳のキーとパラメータ（文言は i18n）。読めなければ `error.unknown` に生の文字列を渡す。
 
 export interface ErrorText {
@@ -18,11 +18,17 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^vault: (invalid file|password does not meet)/u, 'error.invalidVaultFile'],
   [/^gate: /u, 'error.gateDenied'],
   [/^sendAsset: invalid (source|destination) address$/u, 'error.invalidAddress'],
+  [/^sendAsset: taproot is not active$/u, 'error.taprootInactive'],
+  [/^sendAsset: taproot destination supports MONA only$/u, 'error.taprootMonaOnly'],
+  [/^sweep: taproot destination is not supported$/u, 'error.taprootSweep'],
   [/^sendAsset: invalid amount$/u, 'error.invalidAmount'],
   [/^sendAsset: invalid (hex )?memo/u, 'error.invalidMemo'],
   [/^sendAsset: invalid fee rate$/u, 'error.invalidFee'],
   [/^sendAsset: unexpected /u, 'error.suspiciousTx'],
-  [/^sendAsset: (could not sign|the key does not match|txid mismatch)/u, 'error.suspiciousTx'],
+  [/^sendAsset: (could not sign|the key does not match|txid mismatch|rejected|pays others|not a Monaparty transaction)/u, 'error.suspiciousTx'],
+  [/^sendAsset: insufficient asset balance$/u, 'error.insufficientFunds'],
+  // 前の出力の元の取引が、txid と合わない・読めない（サーバーが中身を偽った）
+  [/^raw: (previous transaction mismatch|invalid previous transaction|previous output not found|unexpected previous transactions|previous transaction not found)$/u, 'error.suspiciousTx'],
   [/^transfer: invalid format$/u, 'error.transferFormat'],
   [/^transfer: decryption failed$/u, 'error.transferDecrypt'],
   [/^transfer: expired$/u, 'error.transferExpired'],
@@ -34,15 +40,19 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^wallet: network mismatch$/u, 'error.networkMismatch'],
   [/^wallet: a different vault already exists$/u, 'error.differentVault'],
   [/^accounts: already exists$/u, 'error.accountExists'],
+  [/^accounts: segwit accounts need a BIP39 seed$/u, 'error.segwitNeedsBip39'],
   [/^accounts: invalid name$/u, 'error.invalidName'],
   [/^accounts: cannot remove a derived account$/u, 'error.cannotRemove'],
 ];
 
-/** counterblock のエラー理由の文字列（`create_send`・`broadcast_tx`）。 */
+/** サーバーのエラー理由の文字列（v1 の `create_send`・v2 の compose・`broadcast_tx`・API の判定）。 */
 function fromReason(reason: string): ErrorText | null {
   const mona = /Insufficient MONA[\s\S]*?Need approximately ([0-9.]+) MONA/iu.exec(reason);
   if (mona) return { key: 'error.insufficientMona', params: { value: mona[1] ?? '' } };
-  if (/insufficient funds/iu.test(reason)) return { key: 'error.insufficientFunds' };
+  // v2 の compose: アセットの不足は「insufficient funds」、MONA の不足は「Insufficient funds for the target amount」、MONA が無ければ「No UTXOs found」
+  if (/insufficient funds|No UTXOs found/iu.test(reason)) return { key: 'error.insufficientFunds' };
+  if (/^(Not a Counterblock API|No Counterparty API)$/u.test(reason)) return { key: 'error.apiUnsupported' };
+  if (reason === 'API network mismatch') return { key: 'error.apiNetworkMismatch' };
   if (/txn-mempool-conflict/u.test(reason)) return { key: 'error.mempoolConflict' };
   return null;
 }
@@ -78,7 +88,7 @@ export function describeError(e: unknown): ErrorText {
       }
       if (typeof err.message === 'string') return fromReason(err.message) ?? unknown(err.message);
     }
-    if (typeof o.error === 'string') return unknown(o.error);
+    if (typeof o.error === 'string') return fromReason(o.error) ?? unknown(o.error);
   }
   return unknown(String(e));
 }

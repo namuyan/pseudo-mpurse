@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sweepFeeEstimateSat, ASSET_SELECT_MAX, assetLabel, searchAssets, assetList, assetNote, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, parseSeedQr, parseWifQr, wordCandidates, wordMatches, readPhrase, amountText, escapeInvisible, historyTime, parsePayment, paymentAsset, trimAmount, remainingMinutes } from '../src/ui-logic.ts';
+import { sweepFeeEstimateSat, ASSET_SELECT_MAX, assetLabel, searchAssets, assetList, assetNote, cleanPasted, maxPhraseWords, monaToSat, passwordState, phraseState, pickPositions, remainingMona, satToMona, sendFormProblem, splitAddress, resolveWord, takeWords, parseSeedQr, parseWifQr, wordCandidates, wordMatches, readPhrase, amountText, escapeInvisible, historyTime, parsePayment, paymentAsset, trimAmount, remainingMinutes, pendingMonaText, pendingOnlyAssets } from '../src/ui-logic.ts';
 
 test('控えの確認の位置: 重ならず昇順。乱数に依らず条件を満たす', () => {
   for (let i = 0; i < 200; i++) {
@@ -28,7 +28,10 @@ test('パスワードの状態: 条件と確認入力', () => {
 });
 
 test('アドレスの分割と金額', () => {
-  assert.deepEqual(splitAddress('MKdqxpWJ1ZbtBhwjV7f61BrHFACtSfe4Jn'), { head: 'MKdqxp', middle: 'WJ1ZbtBhwjV7f61BrHFACt', tail: 'Sfe4Jn' });
+  assert.deepEqual(splitAddress('MKdqxpWJ1ZbtBhwjV7f61BrHFACtSfe4Jn'), { prefix: '', head: 'MKdqxp', middle: 'WJ1ZbtBhwjV7f61BrHFACt', tail: 'Sfe4Jn' });
+  // segwit: 共通の mona1q は強調しない
+  assert.deepEqual(splitAddress('mona1q694wf8gx9jh09vfklu2dsgl0r7zqszeu2jq6rs'), { prefix: 'mona1q', head: '694wf8', middle: 'gx9jh09vfklu2dsgl0r7zqszeu', tail: '2jq6rs' });
+  assert.equal(splitAddress('mona1qxxxxxxxxxxxxxxxxxxxxxx').prefix, ''); // 読めないものは分けない
   assert.equal(splitAddress('short').middle, '');
   assert.equal(monaToSat('1.5'), 150_000_000n);
   assert.equal(monaToSat('0'), 0n);
@@ -283,4 +286,16 @@ test('残りの時間（分）: 1 件あたりの時間 × 残り。1 分未満�
   assert.equal(remainingMinutes(30_000, 1, 11), 5); // 30 秒 × 10 件
   assert.equal(remainingMinutes(61_000, 2, 4), 2); // 30.5 秒 × 2 件 → 61 秒 → 2 分
   assert.equal(remainingMinutes(Number.NaN, 1, 3), null);
+});
+
+test('未承認の表示: MONA は 0 なら出さず、符号を付ける。残高に無いアセットの未承認は数量 0 の行にする', () => {
+  assert.equal(pendingMonaText('0'), null);
+  assert.equal(pendingMonaText('0.00000000'), null);
+  assert.equal(pendingMonaText('-0.00000000'), null);
+  assert.equal(pendingMonaText('0.10000000'), '+0.10000000');
+  assert.equal(pendingMonaText('-0.25000000'), '-0.25000000');
+  assert.equal(pendingMonaText('abc'), null);
+  const held = [{ asset: 'XMP', quantity: '0' }, { asset: 'CARD', quantity: 5 }];
+  const deltas = new Map([['XMP', '+0.50000000'], ['CARD', '+1'], ['NEW', '+2']]);
+  assert.deepEqual(pendingOnlyAssets(held, deltas), [{ asset: 'XMP', quantity: '0' }, { asset: 'NEW', quantity: '0' }]);
 });

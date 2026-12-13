@@ -21,7 +21,7 @@ import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { concatBytes, randomBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 import { base58, utf8 } from '@scure/base';
-import { address, privateKeyFromWif } from './address.ts';
+import { address, privateKeyFromWif, type AccountType } from './address.ts';
 import type { NetworkName } from './networks.ts';
 import { subtle } from './webcrypto.ts';
 
@@ -51,6 +51,11 @@ export interface TransferAccount {
   readonly name: string;
   readonly source: 'hd' | 'wif';
   readonly index: number;
+  /**
+   * アドレスの種類（無ければ P2PKH）。P2WPKH のアカウントだけ入れる（06 章 2.6）。この項目を知らない古い取り込み側は、
+   * P2PKH のアドレスを作って `address mismatch` で拒否する（誤って別のアドレスとして取り込まない）。
+   */
+  readonly type?: AccountType;
 }
 
 export interface TransferBundle {
@@ -149,7 +154,7 @@ function checkAccounts(accounts: readonly TransferAccount[], network: NetworkNam
   for (const a of accounts) {
     let derived: string;
     try {
-      derived = address(privateKeyFromWif(a.wif, network), network);
+      derived = address(privateKeyFromWif(a.wif, network), network, a.type ?? 'p2pkh');
     } catch {
       return fail('invalid format');
     }
@@ -174,6 +179,7 @@ interface RawAccount {
   name?: unknown;
   source?: unknown;
   index?: unknown;
+  type?: unknown;
 }
 
 function readAccounts(parsed: unknown, network: NetworkName): TransferAccount[] {
@@ -192,11 +198,13 @@ function readAccounts(parsed: unknown, network: NetworkName): TransferAccount[] 
     if (
       typeof x !== 'object' || x === null || typeof x.address !== 'string' || typeof x.wif !== 'string' ||
       typeof x.name !== 'string' || (x.source !== 'hd' && x.source !== 'wif') ||
-      typeof x.index !== 'number' || !Number.isSafeInteger(x.index) || x.index < 0
+      typeof x.index !== 'number' || !Number.isSafeInteger(x.index) || x.index < 0 ||
+      (x.type !== undefined && x.type !== 'p2pkh' && x.type !== 'p2wpkh')
     ) {
       return fail('invalid format');
     }
-    accounts.push({ address: x.address, wif: x.wif, name: x.name, source: x.source, index: x.index });
+    const base: TransferAccount = { address: x.address, wif: x.wif, name: x.name, source: x.source, index: x.index };
+    accounts.push(x.type === 'p2wpkh' ? { ...base, type: 'p2wpkh' } : base);
   }
   if (new Set(accounts.map((a) => a.address)).size !== accounts.length) return fail('invalid format');
   return accounts;

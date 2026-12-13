@@ -71,7 +71,8 @@ function start(): void {
   });
   const cache = new AddressCache(shimInfo.walletOrigin, storage);
   const force = new ForceFlag(shimInfo.walletOrigin, storage);
-  const cb = new Counterblock(shimInfo.apiUrl, (url, init) => fetch(url, { ...init, credentials: 'omit', referrerPolicy: 'no-referrer' }));
+  // API v1 / v2 は、最初に使うときに判定する（monapablock は v2。`counterParty()` の API v1 の中継は、サーバーが拒否する）
+  const cb = new Counterblock(shimInfo.apiUrl, (url, init) => fetch(url, { ...init, credentials: 'omit', referrerPolicy: 'no-referrer' }), { network: shimInfo.network });
   const emit = (kind: ReadyKind): void => {
     log(`mpurse#ready: ${kind}`, kind === 'pseudo' && force.get() ? '（pseudoForce が有効）' : undefined);
     win.dispatchEvent(new CustomEvent('mpurse#ready', { detail: { kind, version: shimInfo.version, network: shimInfo.network } }));

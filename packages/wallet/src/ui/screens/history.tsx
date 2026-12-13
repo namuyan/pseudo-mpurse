@@ -74,8 +74,13 @@ function useHistory(address: string | undefined) {
       })
       .catch((e: unknown) => {
         if (run !== current.current) return;
-        if (e instanceof EsploraError) setAskFallback(count);
-        else setError(describeError(e));
+        // 従来の経路は API v1 だけ。API v2 のサーバーでは、停止の可能性を知らせるだけ
+        if (e instanceof EsploraError) {
+          cb.apiVersion().then(
+            (v) => run === current.current && (v === 'v1' ? setAskFallback(count) : setError({ key: 'history.esploraDownV2' })),
+            (err: unknown) => run === current.current && setError(describeError(err)),
+          );
+        } else setError(describeError(e));
       })
       .finally(() => run === current.current && setLoading(false));
   };

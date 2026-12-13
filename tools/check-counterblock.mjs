@@ -1,16 +1,17 @@
 // counterblock のエンドポイントが、core（`packages/core/src/counterblock.ts` など）の想定どおりに答えるかを確かめる。
 // 参照実装の `tools/check-counterblock.js` の移植に、Phase 2 で使う呼び出し（アカウント探索の `last_txns`、
-// 生の tx の取得）と、CORS のプリフライトの確認を足した。状態を変えるメソッド（create_send・broadcast_tx）は呼ばない。
+// 生の tx の取得）と、使う API（v2 / v1 の判定）と、CORS のプリフライトの確認を足した。取引の組み立て・broadcast_tx は呼ばない。
 //
 //   node tools/check-counterblock.mjs <MONA アドレス> [エンドポイント] [txid]
 //
 // 例:  node tools/check-counterblock.mjs MBHesbYxwZeBU5CCsrsvQzEcjeit5U62ca
-//      node tools/check-counterblock.mjs <testnet アドレス> https://testnet-monapa.electrum-mona.org/_t_api
-// 各応答と、OK / NG（任意の項目は WARN）を表示する。呼び出しは 7 回（サーバーに負担をかけないよう、3 秒おく）。
+//      node tools/check-counterblock.mjs <アドレス> https://monapa.electrum-mona.org/_api   （旧来の Counterblock。API v1）
+//      node tools/check-counterblock.mjs <testnet アドレス> https://mb-t.monachaya.party/api
+// 各応答と、OK / NG（任意の項目は WARN）を表示する。呼び出しは 10 回ほど（サーバーに負担をかけないよう、3 秒おく）。
 // 終了コード: 必須の項目がすべて OK なら 0、そうでなければ 1。
 import { Counterblock } from '../packages/core/src/counterblock.ts';
 
-const DEFAULT_ENDPOINT = 'https://monapa.electrum-mona.org/_api';
+const DEFAULT_ENDPOINT = 'https://mb.monachaya.party/api';
 const PAUSE_MS = 3000;
 const isNumberLike = (v) => v !== undefined && v !== null && v !== '' && !Number.isNaN(Number(v));
 const isHex = (v) => typeof v === 'string' && /^(?:[0-9a-f]{2})+$/u.test(v);
@@ -46,10 +47,11 @@ function checks(address, txid) {
       const xmp = Array.isArray(list) ? list.find((a) => a && a.asset === 'XMP') : undefined;
       return [['returns a list', Array.isArray(list)], ['contains XMP', !!xmp], ['XMP has boolean `divisible`', !!xmp && typeof xmp.divisible === 'boolean']];
     }],
-    ['proxy_to_counterpartyd', { method: 'get_mempool', params: {} }, (list) => [['get_mempool returns a list', Array.isArray(list)]]],
+    ['apiVersion', {}, (v) => [[`uses Counterparty API ${v} (v2: monapablock, v1: proxy_to_counterpartyd)`, v === 'v2' || v === 'v1']]],
+    ['mempool', { address }, (r) => [['mempool returns a list', Array.isArray(r?.data)]]],
   ];
   if (txid) {
-    list.push(['proxy_to_counterpartyd', { method: 'getrawtransaction', params: { tx_hash: txid, verbose: false } }, (hex) => [['getrawtransaction returns a hex string', isHex(hex)]]]);
+    list.push(['raw', { txid }, (map) => [['the raw transaction is a hex string', isHex(map?.[txid])]]]);
   }
   return list;
 }
@@ -80,7 +82,11 @@ async function main() {
   for (const [method, params, assess] of checks(address, txid)) {
     let items;
     try {
-      const result = method === 'proxy_to_counterpartyd' ? await cb.cp(params.method, params.params) : await cb.cb(method, params);
+      const result =
+        method === 'apiVersion' ? await cb.apiVersion()
+        : method === 'mempool' ? await cb.mp('mempool', { address: params.address, limit: 5 })
+        : method === 'raw' ? await cb.getRawTransactions([params.txid])
+        : await cb.cb(method, params);
       const text = JSON.stringify(result);
       console.log(`=== ${method} ${params.method ?? ''} ===\n${text.length > 1500 ? `${text.slice(0, 1500)}\n... (truncated)` : text}\n`);
       items = assess(result);
@@ -95,7 +101,7 @@ async function main() {
   console.log('=== Result ===');
   for (const r of rows) console.log(`${r.ok ? 'OK  ' : r.optional ? 'WARN' : 'NG  '} ${r.label}`);
   const ng = rows.filter((r) => !r.ok && !r.optional);
-  console.log('\nNot called here (they change state): create_send, broadcast_tx');
+  console.log('\nNot called here (they compose or change state): compose / create_send, broadcast_tx');
   console.log(ng.length ? `\n${ng.length} required check(s) failed.` : '\nAll required checks passed.');
   process.exit(ng.length ? 1 : 0);
 }

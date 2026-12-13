@@ -45,6 +45,7 @@ test('受け取る: 請求書（既定は閉じてアドレスだけ）。アセ
 
 test('履歴: 送金・受取・MP の送金（複数）。相手のアドレス、数量、時刻、未承認', async ({ browser }) => {
   const { page } = await newContext(browser, 'app', {
+    v1: true, // 従来の経路（esplora の無い履歴）は API v1 だけ
     history: (me) => ({
       txids: [T_MP, T_IN, T_OUT],
       txs: {
@@ -84,6 +85,7 @@ test('履歴: 送金・受取・MP の送金（複数）。相手のアドレス
 test('履歴: 保存する。開き直しても取得しない。「更新する」を押したときだけ取得する。承認済みを「未承認」と表示しない', async ({ browser }) => {
   const calls: string[] = [];
   const { page } = await newContext(browser, 'app', {
+    v1: true, // 従来の経路（esplora の無い履歴）は API v1 だけ
     calls,
     history: (me) => ({
       txids: [T_IN],
@@ -111,6 +113,7 @@ test('履歴: 保存する。開き直しても取得しない。「更新する
 
 test('履歴: MONA だけの取引の時刻は search_raw_transactions の blocktime から出す。blocktime の無い取引は未承認', async ({ browser }) => {
   const { page } = await newContext(browser, 'app', {
+    v1: true, // 従来の経路（esplora の無い履歴）は API v1 だけ
     history: (me) => ({
       txids: [T_IN],
       txs: { [T_IN]: tx(P_OTHER, [out(0, 0.5, me)]), [T_NEW]: tx(P_OTHER, [out(0, 0.25, me)]), [P_OTHER]: tx(P_OTHER, [out(0, 1, ADDRESS_1)], 1) },
@@ -167,9 +170,17 @@ test('履歴（esplora）: MONA は esplora、アセットは Counterblock。警
   for (const heavy of ['cp:search_raw_transactions', 'cp:getrawtransaction_batch']) expect(calls).not.toContain(heavy);
 });
 
-test('履歴（esplora が落ちている）: 警告を出し、利用者が選ぶまで重い取得をしない。「取得しない」で閉じる', async ({ browser }) => {
+test('履歴（esplora が落ちている。API v2）: 停止の可能性を知らせるだけで、別の方法（API v1 の経路）は出さない', async ({ browser }) => {
+  const { page } = await newContext(browser, 'app', { history: () => ({ txids: [], txs: {}, sends: [] }) });
+  await createWallet(page);
+  await page.getByRole('link', { name: '履歴' }).click();
+  await expect(page.getByText('設定で esplora の URL を変えてください')).toBeVisible();
+  await expect(page.getByRole('button', { name: '別の方法で取得する' })).toHaveCount(0);
+});
+
+test('履歴（esplora が落ちている。API v1）: 警告を出し、利用者が選ぶまで重い取得をしない。「取得しない」で閉じる', async ({ browser }) => {
   const calls: string[] = [];
-  const { page } = await newContext(browser, 'app', { calls, history: () => ({ txids: [], txs: {}, sends: [] }) });
+  const { page } = await newContext(browser, 'app', { v1: true, calls, history: () => ({ txids: [], txs: {}, sends: [] }) });
   await createWallet(page);
   await page.getByRole('link', { name: '履歴' }).click();
   const warning = page.getByRole('alert').filter({ hasText: 'esplora' });
@@ -251,7 +262,7 @@ test('設定: esplora の URL を、API の URL と同じように保存・既�
   const { page } = await newContext(browser, 'app');
   await createWallet(page);
   await page.getByRole('link', { name: '設定' }).click();
-  const bb = page.getByPlaceholder('https://esplora.electrum-mona.org/api');
+  const bb = page.getByPlaceholder('https://mb.monachaya.party/esplora');
   await bb.fill('http://example.com/api'); // http は不可
   await page.getByRole('button', { name: '適用する' }).click();
   await expect(page.getByText('API の URL が正しくありません')).toBeVisible();
@@ -317,7 +328,7 @@ test('API が応答しない: 残高の読み込みが 2 分以上終わらな�
   await expect(page.getByRole('status')).toBeVisible();
   await page.clock.fastForward(70_000);
   await expect(page).toHaveURL(/#\/?settings/u);
-  const notice = page.getByRole('alert').filter({ hasText: 'Counterblock APIがオフラインです' });
+  const notice = page.getByRole('alert').filter({ hasText: 'API のサーバー（Counterblock）がオフラインです' });
   await expect(notice).toBeVisible();
   await expect(notice).toHaveClass(/warn/u);
 });
@@ -487,4 +498,14 @@ test('アセット送信: 50 件以下は選択式（検索欄なし）。50 件
   await pick.selectOption('AST073');
   await expect(page.getByText('選択中のアセット')).toContainText('AST073');
   await expect(page.locator('p.muted', { hasText: /^残高/u })).toContainText('1');
+});
+
+test('設定: API の判定の結果を出す（既定の monapablock は API v2、旧来の counterblock は API v1）', async ({ browser }) => {
+  for (const [v1, text] of [[false, 'Counterparty API v2'], [true, 'Counterparty API v1']] as const) {
+    const { page } = await newContext(browser, 'app', { v1 });
+    await createWallet(page);
+    await page.getByRole('link', { name: '設定' }).click();
+    await expect(page.getByTestId('api-version')).toContainText(text);
+    await expect(page.getByPlaceholder('https://mb.monachaya.party/api')).toBeVisible();
+  }
 });

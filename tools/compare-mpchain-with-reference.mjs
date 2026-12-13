@@ -73,7 +73,7 @@ async function run(f, data) {
 let n = 0;
 for (const [name, data] of [['rich', rich], ['alt', alt], ['empty', empty]]) {
   const ref = await run((fetch) => { globalThis.fetch = fetch; return (m, p) => MpchainUtil.mp(m, p); }, data);
-  const mine = await run((fetch) => { const c = new Counterblock('http://x', fetch); return (m, p) => c.mp(m, p); }, data);
+  const mine = await run((fetch) => { const c = new Counterblock('http://x', fetch, { version: 'v1' }); // 参照実装と同じ API v1 return (m, p) => c.mp(m, p); }, data);
   for (let i = 0; i < ref.length; i++) {
     try { assert.deepEqual(mine[i], ref[i]); n++; } catch (e) { console.log('DIFF', name, JSON.stringify(ref[i][0]), JSON.stringify(ref[i][1]), '\nref ', JSON.stringify(ref[i][2]), '\nmine', JSON.stringify(mine[i][2])); }
   }

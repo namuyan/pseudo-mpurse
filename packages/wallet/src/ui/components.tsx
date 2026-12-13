@@ -90,11 +90,12 @@ export function Field(props: { label: string; children: ComponentChildren }) {
 
 /** アドレス（先頭 6 文字と末尾 6 文字を強調）。先頭に、アドレスから決まる色の丸（DAM と同じ目印。本人確認には使えない）。 */
 export function Addr(props: { address: string }) {
-  const { head, middle, tail } = splitAddress(props.address);
+  const { prefix, head, middle, tail } = splitAddress(props.address);
   const color = addressColor(props.address);
   return (
     <span class="addr mono">
       {color !== null && <span class="dot" style={{ background: color }} aria-hidden="true" />}
+      {prefix}
       <strong>{head}</strong>
       {middle}
       <strong>{tail}</strong>
@@ -223,8 +224,10 @@ export function ExternalLink(props: { href: string; children: ComponentChildren 
   );
 }
 
-/** 渦巻きを画面全体に出して、操作をロックする（アカウントの切り替えなど、待つ間）。`progress` があれば、進み具合も出す（progress.tsx）。 */
-export function Spinner(props: { progress?: ProgressInfo | null; limiters?: readonly RateLimiter[] } = {}) {
+/** 渦巻きを画面全体に出して、操作をロックする（アカウントの切り替えなど、待つ間）。`progress` があれば、進み具合も出す（progress.tsx）。
+ * `inline` は、画面を覆わず、その場に渦巻きだけを出す（待つ間も、同じ画面のボタン・リンクを操作できるとき。待機の画面など）。 */
+export function Spinner(props: { progress?: ProgressInfo | null; limiters?: readonly RateLimiter[]; inline?: boolean } = {}) {
+  if (props.inline) return <div class="spinner-inline" role="status" aria-busy="true"><div class="spinner" /></div>;
   return (
     <div class="overlay" role="status" aria-busy="true">
       <div class="overlay-box">

@@ -154,20 +154,30 @@ test('署名: ロック中は unlock: locked。解錠後は検証できる署名
   await assert.rejects(service.sign('MNOPE', 'hello'), /unknown address/);
 });
 
+/** 送り元の UTXO（vout 0）を作った元の取引と、それを返す `getrawtransaction_batch` の応答。 */
+function funding(sat: bigint, script: Uint8Array): { txid: string; answer: (params: any) => unknown } {
+  const tx = { version: 1, lockTime: 0, inputs: [{ txid: '99'.repeat(32), vout: 0, script: Uint8Array.of(0x51), sequence: 0xffffffff }], outputs: [{ value: sat, script }] };
+  const id = txid(tx);
+  return { txid: id, answer: (params) => Object.fromEntries((params.params.txhash_list as string[]).filter((t) => t === id).map((t) => [t, serializeTxHex(tx)])) };
+}
+
 test('送金: 解錠した鍵で署名して送る。ロック中は unlock: locked', async () => {
   const key = deriveAccountKey(spec, 0);
   const src = address(key, 'mainnet');
   const dst = address(deriveAccountKey(spec, 1), 'mainnet');
   const script = (k: Uint8Array) => p2pkhScript(hash160(publicKey(k)));
+  // 入力 150,022,600 sat − 出力 150,000,000 sat = 手数料 22,600 sat
+  const fund = funding(150_022_600n, script(key));
   const unsigned = serializeTxHex({
     version: 1, lockTime: 0,
-    inputs: [{ txid: 'ab'.repeat(32), vout: 0, script: script(key), sequence: 0xffffffff }],
+    inputs: [{ txid: fund.txid, vout: 0, script: script(key), sequence: 0xffffffff }],
     outputs: [{ value: 100_000_000n, script: script(deriveAccountKey(spec, 1)) }, { value: 50_000_000n, script: script(key) }],
   });
   let broadcast = '';
   const { cb } = fakeCb(new Set(), (method, params) => {
     if (method === 'get_assets_info') return params.assetsList.map((a: string) => ({ asset: a, divisible: true }));
-    if (method === 'proxy_to_counterpartyd') return { tx_hex: unsigned, btc_fee: 22600 };
+    if (method === 'proxy_to_counterpartyd' && params.method === 'getrawtransaction_batch') return fund.answer(params);
+    if (method === 'proxy_to_counterpartyd') return { tx_hex: unsigned, btc_fee: 1 }; // 申告の手数料は使わない
     if (method === 'broadcast_tx') {
       broadcast = params.signed_tx_hex;
       return txid(parseTx(broadcast));
@@ -192,8 +202,11 @@ test('見積もり: 鍵を使わず手数料を返す。全額は、残高から
   const dst = address(deriveAccountKey(spec, 1), 'mainnet');
   const script = (k: Uint8Array) => p2pkhScript(hash160(publicKey(k)));
   const calls: unknown[] = [];
+  // 入力 100,020,000 sat。1 MONA を送る tx の手数料は 20,000 sat
+  const fund = funding(100_020_000n, script(key));
   const { cb } = fakeCb(new Set(), (method, params) => {
     if (method === 'get_assets_info') return params.assetsList.map((a: string) => ({ asset: a, divisible: true }));
+    if (method === 'proxy_to_counterpartyd' && params.method === 'getrawtransaction_batch') return fund.answer(params);
     if (method === 'proxy_to_counterpartyd') {
       calls.push(params.params.quantity);
       const q = BigInt(params.params.quantity);
@@ -201,7 +214,7 @@ test('見積もり: 鍵を使わず手数料を返す。全額は、残高から
         btc_fee: 20_000,
         tx_hex: serializeTxHex({
           version: 1, lockTime: 0,
-          inputs: [{ txid: 'ab'.repeat(32), vout: 0, script: script(key), sequence: 0xffffffff }],
+          inputs: [{ txid: fund.txid, vout: 0, script: script(key), sequence: 0xffffffff }],
           outputs: [{ value: q, script: script(deriveAccountKey(spec, 1)) }],
         }),
       };
@@ -216,6 +229,26 @@ test('見積もり: 鍵を使わず手数料を返す。全額は、残高から
   const max = await service.maxMona(base, 100_000_000);
   assert.equal(max, 100_000_000 - 20_000);
   assert.ok(calls.length >= 2);
+});
+
+test('見積もり・送金: 保存したアセットの分割の可否と、サーバーの答えが違えば送らない', async () => {
+  const key = deriveAccountKey(spec, 0);
+  const src = address(key, 'mainnet');
+  const dst = address(deriveAccountKey(spec, 1), 'mainnet');
+  let created = 0;
+  const { cb } = fakeCb(new Set(), (method, params) => {
+    if (method === 'get_assets_info') return params.assetsList.map((a: string) => ({ asset: a, divisible: true })); // 分割できると偽る
+    if (method === 'proxy_to_counterpartyd') created++;
+    return undefined;
+  });
+  const asked: string[] = [];
+  const { service } = setup({ gate: BROWSER, cb, knownDivisible: (a) => (asked.push(a), false) });
+  await service.restoreFromSeed(spec, PASSWORD);
+  const params = { source: src, destination: dst, asset: 'INDIV', amount: '3', feeRate: 101 };
+  await assert.rejects(service.estimate(params), /divisibility changed/);
+  await assert.rejects(service.send(params), /divisibility changed/);
+  assert.deepEqual(asked, ['INDIV', 'INDIV']);
+  assert.equal(created, 0); // create_send を呼ぶ前に止める
 });
 
 test('Vault の削除（初期化）: ロックして保存を消す', async () => {

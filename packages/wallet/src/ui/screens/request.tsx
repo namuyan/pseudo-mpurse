@@ -5,6 +5,7 @@ import { ERRORS } from '@pseudo-mpurse/protocol';
 import { useApp } from '../app.ts';
 import type { NetworkName } from '@pseudo-mpurse/core';
 import { Addr, Screen, Spinner } from '../components.tsx';
+import { accountLabel } from '../../ui-logic.ts';
 import { RawTx } from './raw-tx.tsx';
 import { Send, Sign } from './wallet.tsx';
 
@@ -20,10 +21,11 @@ function Approve(props: { origin: string; onApprove: (address: string) => void; 
       <label>
         {t('approve.account')}
         <select value={address} onChange={(e) => setAddress(e.currentTarget.value)}>
-          {accounts.map((a) => <option key={a.address} value={a.address}>{a.name}</option>)}
+          {accounts.map((a) => <option key={a.address} value={a.address}>{accountLabel(a)}</option>)}
         </select>
       </label>
       <p class="mono"><Addr address={address} /></p>
+      {accounts.find((a) => a.address === address)?.type === 'p2wpkh' && <p class="warn">{t('approve.segwitNote')}</p>}
       <p class="muted">{t('approve.note')}</p>
       <button disabled={address === ''} onClick={() => props.onApprove(address)}>{t('approve.approve')}</button>
       <button class="secondary" onClick={props.onCancel}>{t('common.cancel')}</button>
@@ -188,7 +190,7 @@ export function Request() {
         <label class="request-account">
           {t('request.switchAccount')}
           <select value={account.address} onChange={(e) => { setDecided(cur.id); select(e.currentTarget.value); }}>
-            {accounts.map((a) => <option key={a.address} value={a.address}>{a.name}</option>)}
+            {accounts.map((a) => <option key={a.address} value={a.address}>{accountLabel(a)}</option>)}
           </select>
         </label>
       )}
@@ -223,7 +225,8 @@ export function Wait() {
       <p>{t('wait.message')}</p>
       {/* 別のタブで開く。ポップアップとは別の文脈なので opener は渡さない。アプリのスコープの外の URL（04 章）。 */}
       <a class="btn" href={walletUrl} target="_blank" rel="noopener noreferrer">{t('wait.open')}</a>
-      <Spinner />
+      {/* 画面を覆う渦巻きにすると、上のリンクが押せなくなる（待ったまま先へ進めない） */}
+      <Spinner inline />
     </Screen>
   );
 }
