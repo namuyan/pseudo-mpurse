@@ -444,19 +444,6 @@ export class Counterblock {
   }
 }
 
-/**
- * monapablock の v9 との照合（`MB_V9_URL`）で、台帳を使う API が止まっているときのエラーか。
- * JSON-RPC は `{ error: { data: { v9_guard } } }`、API v2 は `{ error, v9_guard }`（HTTP 503）。
- * 止まっている間も、MONA だけのメソッド（`get_chain_*`・`broadcast_tx`）・`/v2/`・`/v2/bitcoin/*`・MONA の compose/send は動く。
- */
-export function isLedgerStopped(e: unknown): boolean {
-  if (!isObject(e)) return false;
-  if (isObject(e['v9_guard'])) return true;
-  const err = e['error'];
-  const data = isObject(err) ? err['data'] : undefined;
-  return isObject(data) && isObject(data['v9_guard']);
-}
-
 function chainInfo(chain: unknown, address: string): Json {
   if (!Array.isArray(chain)) return {};
   const entry = chain.find((c) => c && c.addr === address) ?? chain[0];

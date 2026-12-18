@@ -23,7 +23,8 @@
 //   `HistoryLedgerStopped` で投げる（アセットの送金は分からないので、MP の取引は `other`。呼び出し側は保存しない）。
 
 import type { Esplora, EsploraTx } from './esplora.ts';
-import { isLedgerStopped, type Counterblock } from './counterblock.ts';
+import type { Counterblock } from './counterblock.ts';
+import { isLedgerStopped } from './ledger-stop.ts';
 import { loadPendingAssets, type PendingSend } from './pending.ts';
 
 export interface HistoryLeg {

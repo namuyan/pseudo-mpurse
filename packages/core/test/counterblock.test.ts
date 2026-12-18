@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Counterblock, isLedgerStopped, type FetchLike } from '../src/counterblock.ts';
+import { Counterblock, type FetchLike } from '../src/counterblock.ts';
+import { isLedgerStopped } from '../src/ledger-stop.ts';
 import { ApiError, fakeFetch, fakeServer, type Call } from './_server.ts';
 
 const ADDR = 'MTestAddress1';
