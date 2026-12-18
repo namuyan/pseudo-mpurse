@@ -40,3 +40,9 @@ test('api dead・サービス層の例外', () => {
   assert.deepEqual(describeError(new Error('sendAsset: insufficient asset balance')), { key: 'error.insufficientFunds' });
   assert.deepEqual(describeError(new Error('transfer: code mismatch')), { key: 'error.transferMismatch' });
 });
+
+test('monapablock の v9 との照合で止まっている（JSON-RPC・API v2）', () => {
+  const guard = { status: 'mismatch', blocking: true };
+  assert.deepEqual(describeError({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Stopped by the v9 reference check', data: { v9_guard: guard } } }), { key: 'error.ledgerStopped' });
+  assert.deepEqual(describeError({ error: 'Stopped by the v9 reference check', v9_guard: guard }), { key: 'error.ledgerStopped' });
+});
