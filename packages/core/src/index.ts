@@ -53,7 +53,7 @@ export { addDecimal, compareDecimal, parseDecimal, shiftDecimal, toBigInt, toFix
 export type { Decimal } from './decimal.ts';
 export { isAmountWithin, isFeeCovered, SATOSHI, toDecimal, toFeePerKb, toQuantity } from './amount.ts';
 export { findMaxSendAmount } from './max-send.ts';
-export { Counterblock } from './counterblock.ts';
+export { Counterblock, isLedgerStopped } from './counterblock.ts';
 export type { ApiVersion, AssetInfoCache, CachedAssetInfo, ComposeParams, Composed, CounterblockError, FetchLike, MpchainParams, RawBalance } from './counterblock.ts';
 export { MAX_TX_BYTES, parseTx, serializeTx, serializeTxHex, txid, vsize } from './tx.ts';
 export type { Tx, TxInput, TxOutput } from './tx.ts';

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Counterblock, type FetchLike } from '../src/counterblock.ts';
+import { Counterblock, isLedgerStopped, type FetchLike } from '../src/counterblock.ts';
 import { ApiError, fakeFetch, fakeServer, type Call } from './_server.ts';
 
 const ADDR = 'MTestAddress1';
@@ -273,4 +273,17 @@ test('monaBalanceSat: 承認済みの MONA の残高（satoshi）', async () => 
   assert.equal(await cb.monaBalanceSat(ADDR), 98568725);
   const coin = new Counterblock('http://x', server({ get_chain_address_info: [{ addr: ADDR, info: { balance: 1.5 } }] }));
   assert.equal(await coin.monaBalanceSat(ADDR), 150_000_000);
+});
+
+test('isLedgerStopped: monapablock の v9 との照合で止まっているときのエラーを見分ける', async () => {
+  const guard = { status: 'mismatch', blocking: true };
+  const rpcBody = { jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Stopped by the v9 reference check: …', data: { v9_guard: guard } } };
+  assert.equal(isLedgerStopped(rpcBody), true);
+  assert.equal(isLedgerStopped({ error: 'Stopped by the v9 reference check: …', v9_guard: guard }), true);
+  assert.equal(isLedgerStopped({ error: { code: -32000, message: 'Server error', data: { message: 'x' } } }), false);
+  assert.equal(isLedgerStopped(new Error('api dead')), false);
+  assert.equal(isLedgerStopped(null), false);
+  // 実際の cb() は、503 の本文をそのまま投げる
+  const cb = new Counterblock('https://mb.example/api', (async () => ({ json: async () => rpcBody })) as unknown as FetchLike);
+  await assert.rejects(cb.getAllBalances('MTestAddress1'), (e: unknown) => isLedgerStopped(e));
 });
