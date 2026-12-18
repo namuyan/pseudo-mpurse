@@ -19,9 +19,11 @@
 // - MP の送金（`get_sends` にある取引）は、アセットの行だけを出す（MONA の出力は、受取人への少額と、おつり）。
 // - MONA だけの取引は、自分の入力があれば「送金」（自分以外への出力の額）、なければ「受取」（自分への出力の額。相手は入力の元の送り主）。
 // - MP・DAM の他の取引（OP_RETURN・マルチシグのデータを持つもの）は、額を出さず `other` にする（意味を取り違えないため）。
+// - monapablock が v9 との照合で台帳の API を止めているとき（`isLedgerStopped`）は、MONA の取引だけの途中の結果を
+//   `HistoryLedgerStopped` で投げる（アセットの送金は分からないので、MP の取引は `other`。呼び出し側は保存しない）。
 
-import type { Esplora } from './esplora.ts';
-import type { Counterblock } from './counterblock.ts';
+import type { Esplora, EsploraTx } from './esplora.ts';
+import { isLedgerStopped, type Counterblock } from './counterblock.ts';
 import { loadPendingAssets, type PendingSend } from './pending.ts';
 
 export interface HistoryLeg {
@@ -271,9 +273,32 @@ function monaItem(txid: string, time: number | null, pending: boolean, address: 
  */
 async function loadViaEsplora(client: Client, esplora: Esplora, address: string, limit: number, known: readonly HistoryItem[]): Promise<HistoryItem[]> {
   const txs = await esplora.addressTxs(address, limit);
-  const sends = parseSends(await fetchSends(client, address, limit));
+  // 台帳の API が止まっていれば、アセットの送金は無しとして MONA の取引だけを並べ、最後に `HistoryLedgerStopped` で返す
+  let stopped = false;
+  let sends: Map<string, Send[]>;
+  try {
+    sends = parseSends(await fetchSends(client, address, limit));
+  } catch (e) {
+    if (!isLedgerStopped(e)) throw e;
+    stopped = true;
+    sends = new Map();
+  }
   // 未承認の MP の送金（API v2 の mempool のイベント。取れなければ無し）。承認済みの行が先にあれば、そちらを使う
-  const pendingSends = await fetchPendingSends(client, address, sends);
+  const pendingSends = stopped ? new Map<string, Send[]>() : await fetchPendingSends(client, address, sends);
+  const result = await esploraItems(client, txs, sends, pendingSends, address, limit, known);
+  if (stopped) throw new HistoryLedgerStopped(result);
+  return result;
+}
+
+async function esploraItems(
+  client: Client,
+  txs: readonly EsploraTx[],
+  sends: ReadonlyMap<string, Send[]>,
+  pendingSends: ReadonlyMap<string, Send[]>,
+  address: string,
+  limit: number,
+  known: readonly HistoryItem[],
+): Promise<HistoryItem[]> {
   if (txs.length === 0 && sends.size === 0 && pendingSends.size === 0) return stillPending(client, known.filter((i) => i.pending));
   const inEsplora = new Set(txs.map((t) => t.txid));
   const extra = [...sends].filter(([txid]) => !inEsplora.has(txid));
@@ -303,6 +328,19 @@ async function loadViaEsplora(client: Client, esplora: Esplora, address: string,
   // esplora に出ない保存済みの未承認（承認済みだけを返す esplora もある）は、まだ未承認なら先頭に残す
   const seen = new Set(found.map((i) => i.txid));
   return [...(await stillPending(client, known.filter((i) => i.pending && !seen.has(i.txid)))), ...found];
+}
+
+/**
+ * 台帳の API が止まっていて（monapablock の v9 との照合）、アセットの送金を取れなかった。`items` は MONA の取引（esplora）だけの途中の結果で、
+ * MP の取引はデータを持つ `other` として並ぶ。表示だけに使い、保存しない（台帳が戻れば、正しい行で取り直せる）。
+ */
+export class HistoryLedgerStopped extends Error {
+  readonly items: HistoryItem[];
+  constructor(items: HistoryItem[]) {
+    super('history: ledger stopped');
+    this.name = 'HistoryLedgerStopped';
+    this.items = items;
+  }
 }
 
 /** 未承認の MP の送金（`Send` の形。承認済みの `sends` にある取引は除く）。API v1・失敗は空。 */

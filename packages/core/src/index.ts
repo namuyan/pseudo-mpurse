@@ -68,7 +68,7 @@ export { Esplora, EsploraError, ESPLORA_PAGE } from './esplora.ts';
 export type { EsploraFetch } from './esplora.ts';
 export { RateLimiter, rateLimited } from './rate-limit.ts';
 export type { RateLimiterOptions } from './rate-limit.ts';
-export { formatUnits, loadHistory } from './history.ts';
+export { formatUnits, HistoryLedgerStopped, loadHistory } from './history.ts';
 export type { HistoryItem, HistoryLeg } from './history.ts';
 export { countUsedAccounts, GAP_LIMIT, MAX_SCAN } from './discover.ts';
 export {
