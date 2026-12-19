@@ -4,6 +4,8 @@
 // 入力は、`Error`（core・サービス層のもの）、`{ error: '…' }`（API v2 のエラーもこの形）、JSON-RPC の応答（`error.data.message` の中に JSON 文字列）、
 // 文字列のいずれか。出力は、翻訳のキーとパラメータ（文言は i18n）。読めなければ `error.unknown` に生の文字列を渡す。
 
+import { isLedgerStopped } from '@pseudo-mpurse/core';
+
 export interface ErrorText {
   readonly key: string;
   readonly params?: Readonly<Record<string, string>>;
@@ -71,6 +73,7 @@ function reasonOf(dataMessage: string): string {
 }
 
 export function describeError(e: unknown): ErrorText {
+  if (isLedgerStopped(e)) return { key: 'error.ledgerStopped' };
   if (e instanceof Error) {
     const hit = KNOWN.find(([re]) => re.test(e.message));
     return hit ? { key: hit[1] } : unknown(e.message);

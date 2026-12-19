@@ -54,6 +54,7 @@ export type { Decimal } from './decimal.ts';
 export { isAmountWithin, isFeeCovered, SATOSHI, toDecimal, toFeePerKb, toQuantity } from './amount.ts';
 export { findMaxSendAmount } from './max-send.ts';
 export { Counterblock } from './counterblock.ts';
+export { isLedgerStopped } from './ledger-stop.ts';
 export type { ApiVersion, AssetInfoCache, CachedAssetInfo, ComposeParams, Composed, CounterblockError, FetchLike, MpchainParams, RawBalance } from './counterblock.ts';
 export { MAX_TX_BYTES, parseTx, serializeTx, serializeTxHex, txid, vsize } from './tx.ts';
 export type { Tx, TxInput, TxOutput } from './tx.ts';
@@ -68,7 +69,7 @@ export { Esplora, EsploraError, ESPLORA_PAGE } from './esplora.ts';
 export type { EsploraFetch } from './esplora.ts';
 export { RateLimiter, rateLimited } from './rate-limit.ts';
 export type { RateLimiterOptions } from './rate-limit.ts';
-export { formatUnits, loadHistory } from './history.ts';
+export { formatUnits, HistoryLedgerStopped, loadHistory } from './history.ts';
 export type { HistoryItem, HistoryLeg } from './history.ts';
 export { countUsedAccounts, GAP_LIMIT, MAX_SCAN } from './discover.ts';
 export {

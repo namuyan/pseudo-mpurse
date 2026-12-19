@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Esplora, EsploraError, ESPLORA_PAGE } from '../src/esplora.ts';
 import { Counterblock, type FetchLike } from '../src/counterblock.ts';
-import { loadHistory, type HistoryItem } from '../src/history.ts';
+import { HistoryLedgerStopped, loadHistory, type HistoryItem } from '../src/history.ts';
 import { fakeServer, type Call } from './_server.ts';
 
 const ME = 'MMeAddress';
@@ -206,4 +206,30 @@ test('履歴（v2）: 未承認の MP の送金（mempool のイベント）は�
     [IN, true, 'asset', 'in', 'ZZZ:3'],
     [A, false, 'mona', 'out', 'MONA:0.10000000'],
   ]);
+});
+
+test('履歴（v2）: 台帳の API が止まっている（v9 との照合）: MONA の取引だけの途中の結果を HistoryLedgerStopped で返す。MP の取引は other', async () => {
+  const guard = { status: 'mismatch', blocking: true };
+  const calls: string[] = [];
+  const fetchFn: FetchLike = async (url, init) => {
+    calls.push(init === undefined ? new URL(url).pathname : JSON.parse(init.body).method);
+    // 台帳を読む API は 503 と v9_guard（MONA だけのものは止まらない）
+    if (init === undefined) return { json: async () => ({ error: 'Stopped by the v9 reference check: test', v9_guard: guard }) };
+    return { json: async () => ({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Stopped by the v9 reference check: test', data: { v9_guard: guard } } }) };
+  };
+  const cb = new Counterblock('http://fake/api', fetchFn, { version: 'v2' });
+  const MP = id('e');
+  const txs = [tx(MP, [vin(ME)], [data(), vout(10000000, ME)], 3000), tx(A, [vin(ME)], [vout(10000000, X), vout(20000000, ME)], 1000)];
+  const error = await loadHistory(cb, ME, 20, [], es(txs)).then(
+    () => assert.fail('should throw'),
+    (e: unknown) => e,
+  );
+  assert.ok(error instanceof HistoryLedgerStopped);
+  assert.deepEqual(error.items.map((i) => [i.txid, i.kind, i.direction]), [[MP, 'other', 'out'], [A, 'mona', 'out']]);
+  assert.deepEqual(calls, ['/v2/addresses/MMeAddress/sends']); // 未承認の送金（mempool）・分割の可否は問い合わせない
+});
+
+test('履歴（v2）: 台帳の API 以外の失敗は、そのまま投げる', async () => {
+  const cb = new Counterblock('http://fake/api', (async () => ({ json: async () => ({ error: 'boom' }) })) as FetchLike, { version: 'v2' });
+  await assert.rejects(loadHistory(cb, ME, 20, [], es([])), { error: 'boom' });
 });

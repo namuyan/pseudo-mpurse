@@ -4,7 +4,7 @@
 // MONA の情報源は esplora（軽い）。使えないときは、サーバーが落ちていることと、遅くなることを知らせ、利用者が選んだときだけ、
 // 従来の経路（Counterblock の全取引。取引の多いアドレスでは大幅に遅い）で取得する。
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { Esplora, EsploraError, loadHistory, rateLimited, type HistoryItem } from '@pseudo-mpurse/core';
+import { Esplora, EsploraError, HistoryLedgerStopped, loadHistory, rateLimited, type HistoryItem } from '@pseudo-mpurse/core';
 import { ESPLORA_API } from '../../config.ts';
 import { describeError, type ErrorText } from '../../errors.ts';
 import { counterblockLimiter, historyLimiter } from '../../limiters.ts';
@@ -54,6 +54,7 @@ function useHistory(address: string | undefined) {
   const [loading, setLoading] = useState(false);
   const [limit, setLimit] = useState(PAGE);
   const [askFallback, setAskFallback] = useState<number | null>(null); // esplora が使えない。従来の経路で取得するか、利用者に確かめている件数
+  const [ledgerStopped, setLedgerStopped] = useState(false); // 台帳の API が止まっていて、MONA の取引だけを出している（保存しない）
   const current = useRef(0); // 古い取得の結果を捨てる（アドレスを変えたとき）
 
   /** `viaEsplora`: false は従来の経路（利用者が確かめたあとだけ）。保存済みの承認済みは、その経路でだけ取り直さない。 */
@@ -62,6 +63,7 @@ function useHistory(address: string | undefined) {
     const run = ++current.current;
     setError(null);
     setAskFallback(null);
+    setLedgerStopped(false);
     setLoading(true);
     const stored = store.load(network, address) ?? [];
     loadHistory(cb, address, count, stored, viaEsplora ? esplora : undefined)
@@ -74,6 +76,15 @@ function useHistory(address: string | undefined) {
       })
       .catch((e: unknown) => {
         if (run !== current.current) return;
+        // 台帳の API が止まっている（v9 との照合）: MONA の取引だけを出す。MP の取引は「その他」になるので、保存済みの行があればそちらを出す。
+        // 途中の結果は保存しない（台帳が戻ってから「更新する」で正しい行を取り直す）
+        if (e instanceof HistoryLedgerStopped) {
+          const saved = new Map(stored.filter((i) => !i.pending).map((i) => [i.txid, i]));
+          setItems(mergeHistory(e.items.map((i) => saved.get(i.txid) ?? i), stored));
+          setLimit(count);
+          setLedgerStopped(true);
+          return;
+        }
         // 従来の経路は API v1 だけ。API v2 のサーバーでは、停止の可能性を知らせるだけ
         if (e instanceof EsploraError) {
           cb.apiVersion().then(
@@ -93,13 +104,14 @@ function useHistory(address: string | undefined) {
     setItems(saved);
     setError(null);
     setAskFallback(null);
+    setLedgerStopped(false);
     setLoading(false);
     setLimit(Math.max(PAGE, saved?.length ?? 0));
     if (saved === null) fetchLatest(PAGE);
   }, [address, network]);
 
   return {
-    items, error, loading, limit, askFallback,
+    items, error, loading, limit, askFallback, ledgerStopped,
     refresh: () => fetchLatest(PAGE),
     more: () => fetchLatest(Math.min(limit + PAGE, HISTORY_MAX)),
     useFallback: () => askFallback !== null && fetchLatest(askFallback, false),
@@ -110,7 +122,7 @@ function useHistory(address: string | undefined) {
 function HistoryApp() {
   const { t, selected, lang } = useApp();
   const { monaTxUrl, explorer } = useApp();
-  const { items, error, loading, limit, askFallback, refresh, more, useFallback, cancelFallback } = useHistory(selected?.address);
+  const { items, error, loading, limit, askFallback, ledgerStopped, refresh, more, useFallback, cancelFallback } = useHistory(selected?.address);
   const nameOf = useAssetNames(items);
   if (!selected) return null;
   const label = { in: t('history.in'), out: t('history.out'), self: t('history.self') } as const;
@@ -125,6 +137,7 @@ function HistoryApp() {
       {loading && items === null && <Spinner progress={HISTORY_PROGRESS} limiters={LIMITERS} />}
       <p class="muted">{selected.name}</p>
       <ErrorLine error={error} />
+      {ledgerStopped && <p class="notice" role="alert">{t('history.ledgerStopped')}</p>}
       {askFallback !== null && (
         <div class="notice" role="alert">
           <p>{t('history.esploraDown')}</p>
