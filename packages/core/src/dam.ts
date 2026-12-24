@@ -126,7 +126,7 @@ function parseBody(type: number, body: Uint8Array): DamMessage | null {
       const title = blob.subarray(0, nl);
       if (title.length < 1 || title.length > 96) return null;
       const t = checkedText(title);
-      const d = checkedText(blob.subarray(nl + 1));
+      const d = checkedText(blob.subarray(nl + 1), true);
       return t === null || d === null ? null : { type: 'thread_create', title: t, description: d };
     }
     case 0x02: {

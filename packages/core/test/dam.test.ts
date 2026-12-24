@@ -94,6 +94,8 @@ test('THREAD_CREATE: title は 1〜96 バイト、区切りの改行が必須。
   };
   assert.deepEqual(parseDam(tx(opReturn(create('題名\n説明'))))?.message, { type: 'thread_create', title: '題名', description: '説明' });
   assert.deepEqual(parseDam(tx(opReturn(create('題名\n'))))?.message, { type: 'thread_create', title: '題名', description: '' });
+  assert.deepEqual(parseDam(tx(opReturn(create('題名\n1行目\n2行目'))))?.message, { type: 'thread_create', title: '題名', description: '1行目\n2行目' });
+  assert.deepEqual(parseDam(tx(opReturn(create('題名\n説明\n'))))?.message, { type: 'thread_create', title: '題名', description: '説明\n' });
   assert.equal(parseDam(tx(opReturn(create('題名')))), null); // 改行なし
   assert.equal(parseDam(tx(opReturn(create('\n説明')))), null); // title が空
   const tip = Uint8Array.from([0xde, 0xde, 0x11, 1, 0, 9, 0, 0, 0, 1, 0x49, 0xfc, 0xf7, 0x31, 0]);
