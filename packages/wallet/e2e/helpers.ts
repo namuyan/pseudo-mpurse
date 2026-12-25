@@ -48,9 +48,19 @@ interface MockOptions {
   /** サブアセット 1 つを持っている（API ではアセット ID `A` + 数字。表示名 `longname`・説明 `description`）。 */
   readonly sub?: { readonly asset: string; readonly longname: string; readonly description: string };
   readonly history?: (me: string) => { txids: string[]; txs: Record<string, unknown>; sends: unknown[]; mempool?: string[]; search?: unknown[] };
+  /**
+   * true にすると、monapablock が v9 との照合で台帳の API を止めている（HTTP 503 と `v9_guard`）。
+   * 止めないのは、MONA だけの JSON-RPC（`get_chain_*`・`broadcast_tx` など）、`/v2/`、`/v2/bitcoin/*`、`asset=MONA` の compose/send。
+   */
+  readonly ledgerStopped?: boolean;
   /** 未承認（mempool）: MONA の未承認の増減（satoshi）と、API v2 の `/addresses/mempool` のイベント。 */
   readonly pending?: { readonly unconfirmedSat?: number; readonly events?: (me: string) => unknown[] };
 }
+
+/** monapablock が照合で止めているときの `v9_guard`（中身はウォレットは読まない）。 */
+const GUARD = { status: 'mismatch', blocking: true, reason: 'test' };
+/** monapablock が照合で止めている間も答える JSON-RPC のメソッド（MONA だけを読むもの）。 */
+const GUARD_EXEMPT_METHODS = new Set(['is_ready', 'get_chain_block_height', 'get_chain_address_info', 'get_chain_txns_status', 'get_optimal_fee_per_kb', 'get_pubkey_for_address', 'get_script_pub_key', 'get_insight_block_info', 'broadcast_tx']);
 
 /** 履歴の画面で、esplora が落ちているときの警告に答えて、従来の経路（Counterblock）で取得する。 */
 export async function fallbackHistory(page: Page): Promise<void> {
@@ -118,6 +128,10 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
     const address = parts[0] === 'addresses' && parts.length > 2 ? parts[1]! : '';
     const path = parts[0] === 'bitcoin' ? 'bitcoin/transactions' : address ? ['addresses', ...parts.slice(2)].join('/') : parts.join('/');
     opts.calls?.push(`v2:${path}`);
+    const monaOnly = path === '' || path === 'bitcoin/transactions' || (path === 'addresses/compose/send' && q['asset'] === 'MONA');
+    if (opts.ledgerStopped && !monaOnly) {
+      return route.fulfill(json({ error: 'Stopped by the v9 reference check: test', v9_guard: GUARD }, 503));
+    }
     switch (path) {
       case '':
         return route.fulfill(json({ result: { server_ready: true, network: url.hostname.startsWith('mb-t.') ? 'testnet' : 'mainnet', version: '11.5.0' } }));
@@ -143,6 +157,9 @@ export async function mockApi(context: BrowserContext, opts: MockOptions = {}): 
     const body = JSON.parse(req.postData() ?? '{}') as { method: string; params: any };
     opts.calls?.push(body.method === 'proxy_to_counterpartyd' ? `cp:${body.params.method}` : body.method);
     if (opts.hang) return; // 応答しない（API が死んでいる）
+    if (opts.ledgerStopped && !GUARD_EXEMPT_METHODS.has(body.method)) {
+      return route.fulfill(json({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Stopped by the v9 reference check: test', data: { v9_guard: GUARD } } }, 503));
+    }
     let result: unknown = null;
     // monapablock は API v1 を中継しない（実サーバーと同じエラー）
     if (body.method === 'proxy_to_counterpartyd' && !opts.v1) {

@@ -151,6 +151,9 @@ export function RawTx(props: { request: RawRequest }) {
       <p class="notice">{t(request.send ? 'raw.noteSend' : 'raw.noteSign')}</p>
       {verdict.mp && <p><strong>{t('raw.kindMp')}</strong> {mpText(t, verdict.mp)}</p>}
       {verdict.dam && <p><strong>{t('raw.kindDam')}</strong> {damText(t, verdict.dam)}</p>}
+      {verdict.dam?.type === 'thread_create' && verdict.dam.description !== '' && (
+        <pre class="message">{escapeInvisible(verdict.dam.description)}</pre>
+      )}
       {verdict.kind === 'plain' && <p>{t('raw.kindPlain')}</p>}
       {verdict.recipients.length > 0 && (
         <>

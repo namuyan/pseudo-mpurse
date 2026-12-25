@@ -1,7 +1,7 @@
 // ホーム・受け取り・送金・メッセージ署名の画面。残高は API から取得するので、どちらの文脈でも見られる。
 import { hasSweepJob } from './sweep.tsx';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { formatDelta, loadPendingAssets, monacardCid, type RawBalance } from '@pseudo-mpurse/core';
+import { formatDelta, isLedgerStopped, loadPendingAssets, monacardCid, type RawBalance } from '@pseudo-mpurse/core';
 import type { SendAssetParams } from '@pseudo-mpurse/protocol';
 import type { AccountInfo } from '../../accounts.ts';
 import { describeError, type ErrorText } from '../../errors.ts';
@@ -37,6 +37,11 @@ interface Balances {
   pending: ReadonlyMap<string, string>;
   /** 未承認の増減だけがあって、まだ残高に無いアセット（数量 0 として並べる）。 */
   pendingOnly: AssetBalance[];
+  /**
+   * サーバー（monapablock）が v9 との照合で、台帳を使う API を止めている。MONA の残高・送金だけを使う
+   * （アセット・XMP は分からないので出さない）。
+   */
+  ledgerStopped: boolean;
 }
 
 /** 残高画面で、1 回に取るアセットの数（`get_assets_info` の 1 回分）。 */
@@ -98,12 +103,24 @@ function useBalances(address: string | undefined, options: { all?: boolean } = {
         await assetInfo.ready; // 保存済みのアセットの情報を読んでから（読めていれば、アセットの情報の API は呼ばない）
         // 未承認の増減（表示だけ。取れなければ null）。残高の表示は待たせず、届いたら足す
         const pendingP = loadPendingAssets(cb, address);
-        const list = await cb.getAllBalances(address);
+        // 台帳の API が止まっていても（v9 との照合）、MONA の残高と送金は使えるようにする。
+        // 残高の一覧のあと、最初のページ（アセットの情報）の取得中に止まったときも同じ（アセットは出さない）
+        let ledgerStopped = false;
+        let list: RawBalance[] = [];
+        let page: { total: number; data: BalanceRow[] } = { total: 0, data: [] };
+        try {
+          list = await cb.getAllBalances(address);
+          page = await fetchPage(address, list, 1, 'progress.assets');
+        } catch (e) {
+          if (!isLedgerStopped(e)) throw e;
+          ledgerStopped = true;
+          list = [];
+          page = { total: 0, data: [] };
+        }
         const info = await cb.getAddressInfo(address, list);
         let pending: ReadonlyMap<string, string> = new Map();
         let pendingOnly: AssetBalance[] = [];
         held.current = { address, list, pages: 0 };
-        let page = await fetchPage(address, list, 1, 'progress.assets');
         let assets = rowsOf(page.data);
         let cards = cardsOf(page.data);
         held.current.pages = 1;
@@ -114,7 +131,7 @@ function useBalances(address: string | undefined, options: { all?: boolean } = {
           setState({
             address,
             complete,
-            balances: { mona: String(info.mona_balance), unconfirmed: String(info.unconfirmed_mona_balance), xmp: String(info.xmp_balance), assets, cards, total: page.total, pending, pendingOnly },
+            balances: { mona: String(info.mona_balance), unconfirmed: String(info.unconfirmed_mona_balance), xmp: String(info.xmp_balance), assets, cards, total: page.total, pending, pendingOnly, ledgerStopped },
           });
         };
         publish(assets.length >= page.total);
@@ -218,7 +235,7 @@ export function Home() {
   const thumbUrls = useThumbnails(data?.cards);
   if (!selected) return null;
   const link = explorerUrl(explorer, 'address', selected.address);
-  const assets = data ? [...assetList(data.xmp, data.assets), ...data.pendingOnly] : [];
+  const assets = data && !data.ledgerStopped ? [...assetList(data.xmp, data.assets), ...data.pendingOnly] : [];
   const incoming = data ? [...data.pending.values()].some((v) => v.startsWith('+')) : false;
   return (
     <Screen title={t('nav.balance')}>
@@ -250,7 +267,8 @@ export function Home() {
           )}
           <h2>{t('home.assets')}</h2>
           {data.total > BALANCE_PAGE && <p class="muted">{t('home.assetCount', { total: String(data.total) })}</p>}
-          {assets.length === 0 && <p class="muted">{t('home.noAssets')}</p>}
+          {data.ledgerStopped && <p class="notice">{t('home.ledgerStopped')}</p>}
+          {!data.ledgerStopped && assets.length === 0 && <p class="muted">{t('home.noAssets')}</p>}
           {assets.map((a) => (
             <div class="balance" key={a.asset}>
               <span class="asset-name">
@@ -399,7 +417,7 @@ export function Send(props: { request?: SendRequest } = {}) {
     setForm({ ...form, [k]: v });
     setFee(null); // 内容を変えたら、見積もりをやり直す
   };
-  const assets = data ? assetList(data.xmp, data.assets) : [];
+  const assets = data && !data.ledgerStopped ? assetList(data.xmp, data.assets) : [];
   // アセットが多いとき（50 件より多い）は、一覧から選ばせず、検索で絞り込ませる。サイトがアセットを指定したときは、どちらも使わない
   const searchMode = !lockAsset && assets.length > ASSET_SELECT_MAX;
   const matches = searchMode ? searchAssets(assets, query) : [];
@@ -523,7 +541,7 @@ export function Send(props: { request?: SendRequest } = {}) {
           <div class="with-button">
             {lockAsset ? (
               <input class="mono" readOnly value={assetLabel(asset, assets.find((a) => a.asset === asset)?.longname)} />
-            ) : assets.length === 0 ? (
+            ) : data?.ledgerStopped ? null : assets.length === 0 ? (
               <p class="muted">{data ? t('send.noAssets') : t('common.loading')}</p>
             ) : searchMode ? (
               <input type="search" class="mono" disabled={!complete} autocomplete="off" spellcheck={false} placeholder={t('send.assetSearch')} value={query} onInput={(e) => setQuery(e.currentTarget.value)} />
@@ -536,6 +554,7 @@ export function Send(props: { request?: SendRequest } = {}) {
           </div>
         </Field>
       )}
+      {kind === 'asset' && data?.ledgerStopped && <p class="notice">{t('send.ledgerStopped')}</p>}
       {kind === 'asset' && searchMode && !lockAsset && assets.length > 0 && (
         <>
           {/* 下の段: 候補（入力が 2 文字以上で、候補が 50 件以下になるまでは、空で選べない） */}

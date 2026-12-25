@@ -311,6 +311,26 @@ test('signRawTransaction: enhanced send の送り先（データの中）と数�
   await popup.waitForEvent('close');
 });
 
+test('signRawTransaction: DeAskMona のスレ立ては、題名と、改行を含む説明が、承認画面に出る。署名した hex が返る', async ({ browser }) => {
+  const { context, site, address } = await setup(browser);
+  const fund = funding(address);
+  await mockPrevout(context, fund);
+  const blob = Buffer.from('テスト\n1行目\n2行目\u200B');
+  const data = [0xde, 0xde, 0x01, 1, 0, blob.length + 1, 0, ...blob]; // ヘッダ（magic・type・proto_ver・body_size）+ compress_ver + 題名・改行・説明
+  const plain = parseTx(plainTx(address, address, fund));
+  const hex = serializeTxHex({ ...plain, outputs: [{ value: 0n, script: Uint8Array.from([0x6a, data.length, ...data]) }, ...plain.outputs] });
+  await site.evaluate((h) => ((window as unknown as { RAW: string }).RAW = h), hex);
+  const popup = await openPopup(site, 'raw');
+  await unlock(popup);
+  await popup.getByRole('button', { name: '承認' }).click();
+  await expect(popup.getByText('スレッドの作成「テスト」')).toBeVisible();
+  await expect(popup.locator('pre.message')).toBeVisible();
+  expect(await popup.locator('pre.message').innerText()).toBe('1行目\n2行目\\u{200B}'); // 改行は保ち、見えない文字は見える形にする
+  await popup.getByRole('button', { name: '署名', exact: true }).click();
+  await expect(site.locator('#out')).toHaveText(/^ok:"[0-9a-f]+"$/u);
+  await popup.waitForEvent('close');
+});
+
 // Q39: シムのネットワークとウォレットの選択中のネットワークが違うときは、処理せず、切り替えるか拒否するかを選ばせる
 test('ネットワークの食い違い: 承認済みでも処理せず、拒否すると Network mismatch。切り替えると読み込み直す', async ({ browser }) => {
   const { site } = await setup(browser, true);
